@@ -1,13 +1,21 @@
 namespace GranblueRelink;
 use Wraith;
 
-[Features(Wraith.HideHud, Wraith.Speed, Wraith.Studio.FreeCamera, Wraith.Studio.Posing)]
 const plugin: Wraith.Plugin = {
     title: "Granblue Relink",
     summary: "Granblue Fantasy: Relink.",
     author: "Wraith",
     native: { x64: "wraith-granblue_relink_x64.dll" },
     depends: { { id: "granite" } },
+    features: {
+        "wraith.shell.hide-hud",
+        "wraith.shell.speed",
+        "wraith.studio.free-camera",
+        "wraith.studio.posing",
+        "wraith.workbench.archives",
+        "wraith.workbench.activity",
+        "wraith.workbench.textures",
+    },
 };
 
 targets Granblue {

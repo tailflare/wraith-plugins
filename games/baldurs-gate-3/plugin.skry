@@ -7,6 +7,7 @@ const plugin: Wraith.Plugin = {
     author: "Wraith",
     native: { x64: "wraith-baldurs_gate_3_x64.dll" },
     depends: { { id: "granite" } },
+    features: { "wraith.workbench.archives", "wraith.workbench.activity", "wraith.workbench.textures" },
 };
 
 targets BaldursGate {

@@ -11,9 +11,9 @@ const plugin: Wraith.Plugin = {
 };
 
 targets BaldursGate {
-    [GameId("steam-1086940"), Exes("bg3.exe")]
+    [GameId("steam.1086940"), Exes("bg3.exe")]
     Vulkan: windows-x64,
 
-    [GameId("steam-1086940"), Exes("bg3_dx11.exe")]
+    [GameId("steam.1086940"), Exes("bg3_dx11.exe")]
     D3D11: windows-x64,
 }

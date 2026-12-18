@@ -6,6 +6,12 @@ Plugins for [Wraith](https://wraith.io) in any language it runs: TypeScript, Jav
 
 Get the Wraith app from [wraith.io](https://wraith.io). It installs Wraith, finds your games, and installs mods from the [Hub](https://wraith.io). New to it? [Start here](https://wraith.io/docs/).
 
+## Building
+
+`node scripts/build.mjs` builds every plugin for debugging, each after what it depends on, with the installed Wraith.
+`--optimize fast` builds them as they're released, and `--wraith ..\wraith` builds against a Wraith checkout's own
+build and SDK.
+
 ## License
 
 AGPL-3.0, see [LICENSE](LICENSE), unless a package has a license of its own.

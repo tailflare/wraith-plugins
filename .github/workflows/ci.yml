@@ -65,9 +65,8 @@ jobs:
       - name: build
         shell: bash
         env:
-          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
-          ALL: ${{ inputs.all && '--all' || '' }}
-        run: node scripts/ci.mjs --base "$BASE" $ALL
+          SINCE: ${{ !inputs.all && (github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before) || '' }}
+        run: node scripts/build.mjs --optimize fast ${SINCE:+--since "$SINCE"}
 
   publish:
     name: publish new versions
@@ -118,4 +117,4 @@ jobs:
         shell: bash
         env:
           ONLY: ${{ inputs.publish }}
-        run: node scripts/ci.mjs --publish ${ONLY:+--only "$ONLY"}
+        run: node scripts/publish.mjs ${ONLY:+--only "$ONLY"}

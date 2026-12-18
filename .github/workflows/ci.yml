@@ -1,0 +1,64 @@
+name: ci
+
+# Builds the plugins that changed and those depending on them, with the newest Wraith's CLI and SDK
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      all:
+        description: Build every plugin
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.head_ref || github.run_id }}-${{ github.actor }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build changed plugins
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v7
+        with:
+          # The whole history, so the script can diff against the base
+          fetch-depth: 0
+
+      # Its framework has the CLI in bin, and the SDK beside it
+      - name: install wraith
+        id: wraith
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R tailflare/wraith -p 'framework-*.zip' -D "$env:RUNNER_TEMP"
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\framework-*.zip"
+          echo "Wraith $($zip.BaseName -replace '^framework-', '')"
+          Expand-Archive $zip "$env:RUNNER_TEMP\wraith"
+          echo "$env:RUNNER_TEMP\wraith\bin" >> $env:GITHUB_PATH
+          $zig = & "$env:RUNNER_TEMP\wraith\bin\wraith.exe" --zig-version
+          if ($LASTEXITCODE -ne 0 -or -not $zig) { echo "::error::This Wraith can't say which Zig it's built with"; exit 1 }
+          echo "zig=$zig" >> $env:GITHUB_OUTPUT
+
+      # The one Wraith was built with
+      - name: install zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ steps.wraith.outputs.zig }}
+          cache-key: plugins
+
+      - name: build
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+          ALL: ${{ inputs.all && '--all' || '' }}
+        run: node scripts/ci.mjs --base "$BASE" $ALL

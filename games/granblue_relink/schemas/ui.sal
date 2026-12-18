@@ -1,6 +1,0 @@
-// The render pass that draws all of the UI, HUD and menus alike, over the finished picture.
-struct UIPass {
-    // Its draw callback, a `std::function`'s call.
-    [Sig("41 56 56 57 53 48 81 EC ?? ?? ?? ?? C5 F8 29 B4 24 ?? ?? ?? ?? 49 8B 30 48 8B 3A 48 89 F9 E8")]
-    static void draw(void* callback, void* builder, void* resources);
-}

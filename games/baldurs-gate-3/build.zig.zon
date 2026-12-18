@@ -1,0 +1,10 @@
+.{
+    .name = .baldurs_gate_3,
+    .version = "0.0.0",
+    .fingerprint = 0x025e209b4b9d0372,
+    .minimum_zig_version = "0.18.0-dev.1829+2d368e17e",
+    .dependencies = .{
+        .wraith = .{ .path = ".wraith/zig" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "skry.json", "plugin.skry", "src" },
+}

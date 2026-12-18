@@ -1,16 +1,20 @@
 #!/usr/bin/env node
-// Builds and tests the packages that changed, and checks their versions. A package is a folder
-// with a wraith.json, in groups like `games/<game>/` or `util/`, see findPackages.
+// Builds the plugins that changed, and those that depend on them. A plugin is a folder with a skry.json and a
+// plugin.skry, under libraries/, games/ or engines/.
 //
 //   node scripts/ci.mjs [--base <git ref>] [--all] [--only <folder>] [--dry-run]
 //
-// Without --base, or if the ref isn't there, everything builds. So does a change outside the
-// packages, like to these scripts.
+// Without --base, or if the ref isn't there, everything builds. So does a change outside the plugins, like to
+// this script. `wraith` and `zig` come from PATH.
 
-import { buildNative, checkZigDependencies, compareVersions, error, findPackages, git, group, hasZigTests, manifestName, npmScripts, packageFiles, packageOf, publishedVersions, run, versionPattern, warning } from "./lib.mjs";
-import { existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const github = !!process.env.GITHUB_ACTIONS;
+const groups = ["libraries", "games", "engines"];
 
 function parseArgs(argv) {
     const options = { base: null, all: false, only: null, dryRun: false };
@@ -25,6 +29,53 @@ function parseArgs(argv) {
     return options;
 }
 
+function git(...args) {
+    const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    return r.status === 0 ? r.stdout : null;
+}
+
+function run(cwd, command, args) {
+    console.log(`> ${command} ${args.join(" ")}`);
+    const r = spawnSync(command, args, { cwd, stdio: "inherit" });
+    if (r.error) throw new Error(`${command}: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`${command} ${args.join(" ")} exited with ${r.status}`);
+}
+
+/** The ids in plugin.skry's `depends`. */
+function dependsOf(text) {
+    const at = text.search(/\bdepends\s*:\s*\{/);
+    if (at < 0) return [];
+    let depth = 0;
+    let end = text.indexOf("{", at);
+    for (; end < text.length; end++) {
+        if (text[end] === "{") depth++;
+        else if (text[end] === "}" && --depth === 0) break;
+    }
+    return [...text.slice(at, end).matchAll(/\bid\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+}
+
+/** Every plugin by folder, like `games/granblue-relink`. */
+function findPlugins() {
+    const plugins = new Map();
+    const ids = new Map();
+    const walk = (rel) => {
+        const path = join(root, rel);
+        if (existsSync(join(path, "skry.json")) && existsSync(join(path, "plugin.skry"))) {
+            const id = JSON.parse(readFileSync(join(path, "skry.json"), "utf8")).name.toLowerCase();
+            if (ids.has(id)) throw new Error(`${rel} and ${ids.get(id)} are both ${id}`);
+            ids.set(id, rel);
+            plugins.set(rel, { dir: rel, path, id, depends: dependsOf(readFileSync(join(path, "plugin.skry"), "utf8")) });
+            return;
+        }
+        for (const name of readdirSync(path).sort()) {
+            if (name.startsWith(".") || name === "src" || name === "dist" || name === "zig-out") continue;
+            if (statSync(join(path, name)).isDirectory()) walk(`${rel}/${name}`);
+        }
+    };
+    for (const g of groups) if (existsSync(join(root, g))) walk(g);
+    return plugins;
+}
+
 /** Null if there's nothing to diff against. */
 function usableBase(base) {
     // A new branch's push has no before
@@ -36,95 +87,75 @@ function usableBase(base) {
     return base;
 }
 
-/** Changed package folders, or null for all of them. */
-function changedPackages(base, packages) {
+/** Changed plugin folders, or null for all of them. */
+function changedPlugins(base, plugins) {
     const diff = git("diff", "--name-only", `${base}...HEAD`);
     if (diff === null) return null;
     const changed = new Set();
     for (const file of diff.split("\n").filter(Boolean)) {
-        const dir = packageOf(packages, file);
+        const dir = [...plugins.keys()].find((d) => file.startsWith(`${d}/`));
         if (dir) changed.add(dir);
-        // Shared files like these scripts or the workflows can break any of them
+        // Shared files like this script or the workflows can break any of them
         else if (file.startsWith("scripts/") || file.startsWith(".github/")) return null;
     }
     return changed;
 }
 
-/** Problems that stop a release. Warns about changes that won't ship. */
-async function checkVersion(plugin, base, changed) {
-    if (!plugin.version || !versionPattern.test(plugin.version)) {
-        throw new Error(`${plugin.manifestFile} needs a "version" like "1.2.3"`);
+/** `picked` and what depends on it, each after what it depends on. */
+function withDependents(plugins, picked) {
+    const byId = new Map([...plugins.values()].map((p) => [p.id, p]));
+    const all = new Set(picked);
+    for (let grew = true; grew; ) {
+        grew = false;
+        for (const p of plugins.values()) {
+            if (all.has(p.dir) || !p.depends.some((id) => byId.has(id) && all.has(byId.get(id).dir))) continue;
+            all.add(p.dir);
+            grew = true;
+        }
     }
-    const before = base && git("show", `${base}:${plugin.manifestFile}`);
-    let old;
+    const ordered = [];
+    const visit = (p) => {
+        if (ordered.includes(p)) return;
+        for (const id of p.depends) if (byId.has(id) && all.has(byId.get(id).dir)) visit(byId.get(id));
+        ordered.push(p);
+    };
+    for (const p of plugins.values()) if (all.has(p.dir)) visit(p);
+    return ordered;
+}
+
+function group(name, body) {
+    if (github) console.log(`::group::${name}`);
+    else console.log(`\n== ${name}`);
     try {
-        // Only its version, so one from before a schema change still compares
-        old = before ? JSON.parse(before.replace(/^\uFEFF/, "")).version : undefined;
-    } catch {
-        // Broken at the base, so nothing to compare with
-    }
-    if (old && versionPattern.test(old) && compareVersions(plugin.version, old) < 0) {
-        throw new Error(`its version went back from ${old} to ${plugin.version}`);
-    }
-    if (changed && (await publishedVersions(plugin.name)).includes(plugin.version)) {
-        warning(plugin.dir, `changed, but ${plugin.version} is released already. Bump its "version" to ship it`);
+        body();
+    } finally {
+        if (github) console.log("::endgroup::");
     }
 }
 
-const builders = {
-    zig(plugin) {
-        checkZigDependencies(plugin);
-        run(plugin.path, "zig", ["fmt", "--check", "."]);
-        run(plugin.path, "zig", ["build", "--summary", "all"]);
-        if (hasZigTests(plugin)) run(plugin.path, "zig", ["build", "test", "--summary", "all"]);
-    },
-    js(plugin) {
-        run(plugin.path, "npm", [existsSync(join(plugin.path, "package-lock.json")) ? "ci" : "install"]);
-        run(plugin.path, "npm", ["run", "build"]);
-        if (npmScripts(plugin).test) run(plugin.path, "npm", ["test"]);
-    },
-    async rust(plugin) {
-        run(plugin.path, "cargo", ["fmt", "--check"]);
-        await native(plugin);
-        run(plugin.path, "cargo", ["test"]);
-    },
-    cmake: native,
-    cs: native,
-    /** Nothing to build, but it has to have something to run. */
-    files(plugin) {
-        const files = packageFiles(plugin.path);
-        if (!files.includes(manifestName)) throw new Error(`no ${manifestName}`);
-        if (plugin.kind === "plugin" && !files.some((f) => f === "main.lua" || f === "main.js")) throw new Error("a plugin with nothing to build needs a main.lua or main.js");
-    },
-};
-
-/** A debug build, put somewhere it's thrown away. */
-async function native(plugin) {
-    await buildNative(plugin, { release: false, out: join(tmpdir(), "wraith-mods-ci", plugin.name) });
-}
-
-async function main(argv) {
+function main(argv) {
     const options = parseArgs(argv);
-    const packages = findPackages();
+    const plugins = findPlugins();
+    if (options.only && !plugins.has(options.only)) throw new Error(`No plugin in ${options.only}`);
     const base = usableBase(options.base);
-    const changed = options.all || !base ? null : changedPackages(base, packages);
-    if (options.only && !packages.has(options.only)) throw new Error(`No package in ${options.only}`);
-    const picked = [...packages.values()].filter((p) => (options.only ? p.dir === options.only : !changed || changed.has(p.dir)));
+    const changed = options.only ? new Set([options.only]) : options.all || !base ? null : changedPlugins(base, plugins);
+    const picked = changed ? withDependents(plugins, changed) : withDependents(plugins, plugins.keys());
     if (picked.length === 0) {
-        console.log("No packages changed");
+        console.log("No plugins changed");
         return 0;
     }
-    console.log(`Building ${picked.map((p) => `${p.dir} (${p.builder})`).join(", ")}`);
+    console.log(`Building ${picked.map((p) => p.dir).join(", ")}`);
+    if (options.dryRun) return 0;
 
     const failed = [];
-    for (const pkg of picked) {
-        await group(`${pkg.dir} (${pkg.builder})`, async () => {
+    for (const p of picked) {
+        group(p.dir, () => {
             try {
-                await checkVersion(pkg, base, changed !== null);
-                if (!options.dryRun) await builders[pkg.builder](pkg);
+                run(p.path, "zig", ["fmt", "--check", "build.zig", "build.zig.zon", "src"]);
+                run(root, "wraith", ["build", p.dir]);
             } catch (e) {
-                failed.push(pkg.dir);
-                error(pkg.dir, e.message);
+                failed.push(p.dir);
+                console.log(github ? `::error title=${p.dir}::${e.message}` : e.message);
             }
         });
     }
@@ -137,7 +168,7 @@ async function main(argv) {
 }
 
 try {
-    process.exitCode = await main(process.argv.slice(2));
+    process.exitCode = main(process.argv.slice(2));
 } catch (e) {
     console.error(e.message);
     process.exitCode = 1;

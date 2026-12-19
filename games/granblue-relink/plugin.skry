@@ -8,6 +8,7 @@ const plugin: Wraith.Plugin = {
     native: { x64: "wraith-granblue_relink_x64.dll" },
     depends: { { id: "granite" } },
     features: {
+        "wraith.game-loop",
         "wraith.scene",
         "wraith.camera",
         "wraith.hide-hud",
@@ -15,7 +16,7 @@ const plugin: Wraith.Plugin = {
         "wraith.archives",
         "wraith.activity",
         "wraith.textures",
-        "wraith.studio.posing",
+        "wraith.posing",
     },
 };
 

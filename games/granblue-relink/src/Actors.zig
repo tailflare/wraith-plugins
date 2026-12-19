@@ -15,8 +15,12 @@ const Actors = @This();
 created: W.Hook = .none,
 freed: W.Hook = .none,
 
+/// Lists those already there, on the game's thread.
+listing: wraith.Skry.Queue = .none,
+
 /// There before their detours' first calls.
 var create: usize = 0;
+
 var free: usize = 0;
 var scene: W.Scene = .none;
 var parents: *Parents = undefined;
@@ -37,9 +41,8 @@ pub fn start(x: *Actors, wraith_: W.Api, under: *Parents, jointed: *Skeletons, p
     x.freed = hooks.add(@intFromPtr(frees), @intFromPtr(&onFree), .{ .original = &free, .direct = true }).get() catch |err| return failed(wraith_, err);
     x.created = hooks.add(@intFromPtr(creates), @intFromPtr(&onCreate), .{ .original = &create, .direct = true }).get() catch |err| return failed(wraith_, err);
     // Existing ones, which can only be listed on the game's thread
-    const queue = wraith_.phases().queue(W.Update, .before);
-    defer queue.drop();
-    _ = queue.post(.init(list, addAll));
+    x.listing = wraith_.phases().queue(W.Update, .before);
+    _ = x.listing.post(.init(list, addAll));
 }
 
 fn failed(wraith_: W.Api, err: anyerror) void {
@@ -49,6 +52,7 @@ fn failed(wraith_: W.Api, err: anyerror) void {
 
 pub fn stop(x: *Actors) void {
     for ([_]W.Hook{ x.created, x.freed }) |hook| if (hook.table != null) hook.drop();
+    if (x.listing.table != null) x.listing.drop();
     x.* = .{};
 }
 

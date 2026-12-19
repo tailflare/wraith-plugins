@@ -3,11 +3,11 @@
 const std = @import("std");
 const Pak = @import("Pak.zig");
 const Paks = @import("Paks.zig");
-const Tiles = @import("Tiles.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
 const Game = @import("baldursgate3").BaldursGate3;
+const Granite = @import("granite").Granite;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
@@ -20,14 +20,17 @@ log: W.Log = .none,
 
 /// Opens its textures, including those streamed in tiles.
 pictures: Skry.Owned = .none,
-tiles: Tiles = .{},
+
+tiles: Skry.Owned = .none,
 
 /// What says all there is.
 listing: W.TaskGroup = .none,
+
 lister: Lister = undefined,
 
 /// For finished work, or on a thread that can block.
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("io.zig").io;
+
 const a = memory.allocator;
 
 /// There before the detours' first calls.
@@ -35,6 +38,7 @@ var said: W.AssetSource = .none;
 
 /// The game's `Data` folder, with `/` and one on its end.
 var folder: []const u8 = "";
+
 var dataPath: ?*?*Game.Text = null;
 var open: usize = 0;
 var stream: usize = 0;
@@ -43,7 +47,7 @@ var stream: usize = 0;
 var paks: Paks = .{ .allocator = a };
 var files: W.Files = .none;
 var images: W.Images = .none;
-pub var runtime: rt.Runtime = undefined;
+var runtime: rt.Runtime = undefined;
 
 /// If anything it needs is missing, it does nothing, and the log says why.
 pub fn start(x: *Assets, given: W.Api) void {
@@ -62,7 +66,9 @@ pub fn start(x: *Assets, given: W.Api) void {
     said = given.assets().addSource(.from("Files"), .{}, .from(readOne));
     if (said.table == null) return;
     x.pictures = given.assets().handle(.from(&[_]W.AssetType{.{ .name = .from("dds"), .label = .from("Textures"), .icon = .from("image") }}), .from(openTexture), .none);
-    x.tiles.start(given);
+    // 16 Granite tile sets, each a `.gts` beside its `.gtp` page files
+    const granite = given.plugins().get(Granite.TileSets);
+    if (granite.table != null) x.tiles = granite.show(.beside, .from(readTile));
     x.listing = x.tasks.group();
     x.lister = .{ .assets = x, .packages = all, .lock = lock, .unlock = unlock };
     if (x.listing.table != null) _ = x.listing.start(.init(&x.lister, Lister.run));
@@ -82,7 +88,7 @@ pub fn stop(x: *Assets) void {
         x.listing.drop();
     }
     if (x.pictures.table != null) x.pictures.drop();
-    x.tiles.stop();
+    if (x.tiles.table != null) x.tiles.drop();
     if (said.table != null) said.drop();
     said = .none;
     paks.deinit();
@@ -114,7 +120,7 @@ fn readOne(ids: skry.ConstSlice(W.AssetId), offset: u64, into: skry.Slice(u8)) R
 }
 
 /// Reads from `offset` in the file at `path` into `into`, and returns how much.
-pub fn read(path: []const u8, offset: u64, into: []u8) ReadError!usize {
+fn read(path: []const u8, offset: u64, into: []u8) ReadError!usize {
     const found = (paks.find(path) catch return noMemory()) orelse return rt.explain(runtime, error.NotFound, "not found in any pak listed so far", .{});
     defer found.deinit();
     switch (found.kind) {
@@ -138,11 +144,15 @@ fn explained(err: Pak.Error, path: []const u8) ReadError {
     };
 }
 
-pub fn noMemory() ReadError {
+fn readTile(path: skry.String, offset: u64, into: skry.Slice(u8)) Granite.TileError.Error!u64 {
+    return read(path.slice(), offset, into.slice());
+}
+
+fn noMemory() ReadError {
     return rt.explain(runtime, error.Failed, "out of memory", .{});
 }
 
-pub fn pathOf(asset: W.Asset) ReadError![]const u8 {
+fn pathOf(asset: W.Asset) ReadError![]const u8 {
     for (asset.ids.slice()) |id| if (id.kind == .path) return id.text.slice();
     return error.NotFound;
 }
@@ -270,6 +280,7 @@ const Batch = struct {
 
     /// What they're all from.
     from: []const u8,
+
     count: usize = 0,
     paths: [most][]const u8 = undefined,
     files: [most]Paks.File = undefined,
@@ -299,13 +310,20 @@ const Batch = struct {
         var n: usize = 0;
         for (b.paths[0..b.count], b.files[0..b.count], is_first[0..b.count]) |path, file, is| if (is) {
             ids[n] = idsOf(path);
-            entries[n] = .{ .kind = .file, .ids = .from(&ids[n]), .type = .empty, .from = .from(b.from), .size = .from(file.place.size) };
+            entries[n] = .{ .kind = .file, .ids = .from(&ids[n]), .type = .empty, .from = .from(b.from), .size = .from(file.place.size), .key = keyOf(path) };
             n += 1;
         };
         said.list(.from(entries[0..n]));
         b.count = 0;
     }
 };
+
+/// A hash of the path, ignoring case and slash direction.
+fn keyOf(path: []const u8) u64 {
+    var h: u64 = 14695981039346656037;
+    for (path) |c| h = (h ^ std.ascii.toLower(if (c == '\\') '/' else c)) *% 1099511628211;
+    return h;
+}
 
 fn idsOf(path: []const u8) [1]W.AssetId {
     return .{.{ .kind = .path, .scope = .empty, .text = .from(path), .value = 0 }};
@@ -337,6 +355,7 @@ fn onStream(file: *Game.StreamedFile) callconv(.c) bool {
 const Asked = struct {
     /// Empty if it shouldn't be logged: it's outside `Data`, a pak, or we're out of memory.
     path: []const u8,
+
     memory: ?[]u8,
     short: [512]u8,
 
@@ -359,7 +378,7 @@ const Asked = struct {
     fn say(q: *const Asked, is_there: bool) void {
         if (q.path.len == 0) return;
         const ids = idsOf(q.path);
-        _ = said.used(.{ .kind = .file, .ids = .from(&ids), .type = .empty, .from = .empty, .outcome = if (is_there) .loaded else .missing, .onlyChecked = false });
+        _ = said.used(.{ .kind = .file, .ids = .from(&ids), .type = .empty, .from = .empty, .outcome = if (is_there) .loaded else .missing, .onlyChecked = false, .key = keyOf(q.path) });
     }
 };
 

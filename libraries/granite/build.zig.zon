@@ -2,7 +2,7 @@
     .name = .granite,
     .version = "0.0.0",
     .fingerprint = 0xdbb10698bfd5cf07,
-    .minimum_zig_version = "0.18.0-dev.1829+2d368e17e",
+    .minimum_zig_version = "0.18.0-dev.1851+6d8f45aa1",
     .dependencies = .{
         .wraith = .{ .path = ".wraith/zig" },
     },

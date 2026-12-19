@@ -1,0 +1,41 @@
+//! What the finder needs to know of this Unity before it can call the rest.
+
+internal namespace Unity.Engine;
+use Wraith;
+
+/// Unity 6 and up's arrays and strings, which Unity allocates and the caller frees by `owner`.
+struct MarshalledArray { data: usize = 0, size: i32 = 0, capacity: i32 = 0, owner: i32 = 0 }
+
+/// From Unity 7: each object's `EntityId`.
+[ManagedOffset("UnityEngine.Object::m_EntityId")]
+static entityId: u32;
+
+/// Before Unity 7: each object's native one.
+[ManagedOffset("UnityEngine.Object::m_CachedPtr")]
+static cachedPtr: u32;
+
+/// Before Unity 7: each object's id, which Unity never gives another.
+[ManagedOffset("UnityEngine.Object::m_InstanceID")]
+static instanceId: u32;
+
+/// Where its native object keeps it too, for when IL2CPP stripped the field.
+[Unity.Unity("UnityEngine.Object::GetOffsetOfInstanceIDInCPlusPlusObject", exact: true)]
+fn nativeInstanceId() i32;
+
+/// Only Unity 6 has it, of those before 7.
+[Unity.Unity("UnityEngine.Camera::get_main_Injected", exact: true)]
+fn mainInjected() usize;
+
+[Unity.Unity("UnityEngine.Object::DoesObjectWithEntityIdExist_Injected", exact: true)]
+fn exists(id: *const u64) bool;
+
+/// CoreCLR gives one of its handles on the C# object, for us to free, and IL2CPP the object.
+[Unity.Unity("UnityEngine.Object::FindObjectFromEntityIdThreadSafe_Injected", exact: true)]
+fn findObject(id: *const u64) usize;
+
+/// Unity 6 and up's frees for what its calls allocate.
+[Unity.Unity("UnityEngine.Bindings.BindingsAllocator::Free_Injected", "UnityEngine.Bindings.BindingsAllocator::Free", exact: true)]
+fn free(at: *const void) void;
+
+[Unity.Unity("UnityEngine.Bindings.BindingsAllocator::FreeNativeOwnedMemory_Injected", "UnityEngine.Bindings.BindingsAllocator::FreeNativeOwnedMemory", exact: true)]
+fn freeNative(at: *const void) void;

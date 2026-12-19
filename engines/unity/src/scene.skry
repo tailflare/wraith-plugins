@@ -1,0 +1,80 @@
+//! What the scene hooks to follow Unity's GameObjects and their components, and what it calls to list them.
+
+internal namespace Unity.Scene;
+
+/// What a hooked call says happened.
+enum Saw {
+    /// To its first argument, a new GameObject.
+    create,
+
+    /// It gives a copy of an object.
+    clone,
+
+    /// To its first argument. `Object.Destroy`'s second is its delay, a float.
+    destroy,
+
+    destroyLater,
+
+    /// Its first argument, a Transform, has a new parent.
+    parent,
+
+    /// Its first argument, a GameObject, gets the component it gives.
+    attach,
+
+    /// Its first argument has a new name.
+    rename,
+
+    /// Its first argument, a GameObject at the top, is in another scene.
+    rescene,
+
+    /// It may change which camera is on screen, or where its picture is.
+    view,
+
+    /// `Behaviour.set_enabled`, a `view` whose second argument is the new value.
+    enable,
+
+    loaded,
+    unloaded,
+}
+
+/// A call hooked after it runs, or a destroy before. A native one is named with `::`, a C# one with `:`.
+struct Site { name: string, saw: Saw }
+
+const hooked: []const Site = {
+    { name: "UnityEngine.GameObject::Internal_CreateGameObject", saw: create },
+    { name: "UnityEngine.Object::Internal_CloneSingle", saw: clone },
+    { name: "UnityEngine.Object::Internal_CloneSingleWithParent", saw: clone },
+    { name: "UnityEngine.Object::Internal_InstantiateSingle", saw: clone },
+    { name: "UnityEngine.Object::Internal_InstantiateSingleWithParent", saw: clone },
+    { name: "UnityEngine.Object::Destroy", saw: destroyLater },
+    { name: "UnityEngine.Object::DestroyImmediate", saw: destroy },
+    { name: "UnityEngine.Transform::SetParent", saw: parent },
+    { name: "UnityEngine.Transform::set_parentInternal", saw: parent },
+    { name: "UnityEngine.GameObject::Internal_AddComponentWithType", saw: attach },
+    { name: "UnityEngine.Object::SetName", saw: rename },
+    { name: "UnityEngine.Object::DontDestroyOnLoad", saw: rescene },
+    { name: "UnityEngine.SceneManagement.SceneManager::MoveGameObjectToScene", saw: rescene },
+    { name: "UnityEngine.Behaviour::set_enabled", saw: enable },
+    { name: "UnityEngine.GameObject::SetActive", saw: view },
+    { name: "UnityEngine.GameObject::set_tag", saw: view },
+    { name: "UnityEngine.Camera::set_targetTexture", saw: view },
+    { name: "UnityEngine.Camera::set_depth", saw: view },
+    { name: "UnityEngine.Camera::set_rect", saw: view },
+    { name: "UnityEngine.UI.RawImage:set_texture(UnityEngine.Texture)", saw: view },
+    { name: "UnityEngine.SceneManagement.SceneManager:Internal_SceneLoaded(UnityEngine.SceneManagement.Scene, UnityEngine.SceneManagement.LoadSceneMode)", saw: loaded },
+    { name: "UnityEngine.SceneManagement.SceneManager:Internal_SceneUnloaded(UnityEngine.SceneManagement.Scene)", saw: unloaded },
+};
+
+/// A loaded scene.
+struct Loaded { handle: i32 }
+
+[Unity.Unity("UnityEngine.GameObject::get_scene", "UnityEngine.GameObject::get_scene_Injected")]
+fn sceneOf(this: *Unity.GameObject) Loaded;
+
+/// For an object a Unity 6 hook gave as a native one.
+[Unity.Unity("UnityEngine.Object::FindObjectFromInstanceID")]
+fn fromInstanceId(id: i32) ?*Unity.Object;
+
+/// `this`'s components of `type`. From Unity 7 it has no `resultList`.
+[Unity.Unity("UnityEngine.GameObject::GetComponentsInternal")]
+fn components(this: *Unity.GameObject, type: string, useSearchTypeAsArrayReturnType: bool, recursive: bool, includeInactive: bool, reverse: bool, resultList: ?*Unity.Object) []*Unity.Component;

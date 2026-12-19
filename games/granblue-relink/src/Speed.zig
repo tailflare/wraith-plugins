@@ -14,6 +14,7 @@ const everyone = 1;
 
 /// Of normal, 0 while it's paused. Set from a task, and read in the game's update.
 ours: f32 = 1,
+
 tasks: W.Tasks = .none,
 scene: W.Scene = .none,
 heap: W.Heap = .none,
@@ -41,6 +42,7 @@ const Paced = struct {
 
     /// The game's rate, and ours. Null while the game's is used.
     was: f32 = 1,
+
     now: ?f32 = null,
 
     /// Its own again, unless the game's given it another since.
@@ -74,7 +76,7 @@ pub fn start(s: *Speed, given: W.Api) void {
         return;
     };
     s.applied = s.scene.components(W.Speed).apply(.init(s, apply));
-    s.ranges = s.scene.components(W.SpeedRange).map(.from(readRange), .none);
+    s.ranges = s.scene.components(W.SpeedRange).map(.from(readRange), .none, .none);
     _ = s.scene.components(W.SpeedRange).add(W.game_entity, .{});
 }
 
@@ -93,7 +95,7 @@ fn apply(s: *Speed, entity: W.EntityId, value: skry.Opt(W.Speed)) !void {
     const asked: W.Speed = given orelse .{};
     const to: f32 = if (asked.paused) 0 else @max(asked.simulation, 0);
     if (entity == W.game_entity) return @atomicStore(f32, &s.ours, to, .monotonic);
-    s.tasks.enter(W.Update, .before).check() catch return error.Failed;
+    s.tasks.toPhase(W.Update, .before).check() catch return error.Failed;
     defer s.tasks.toWorker().check() catch {};
     if (given == null) return s.forget(entity);
     const x = s.find(entity) orelse new: {

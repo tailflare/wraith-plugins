@@ -14,8 +14,20 @@ const Ticks = @import("Ticks.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
+const std = @import("std");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
+
+/// Wraith, for panics, once it starts the plugin.
+var panics_to: W.Api = .none;
+
+pub const panic = std.debug.FullPanic(panicked);
+
+/// A crash whose report says it.
+fn panicked(message: []const u8, _: ?usize) noreturn {
+    if (panics_to.table != null) panics_to.panic(.from(message));
+    @trap();
+}
 
 const Granblue = struct {
     wraith: W.Api = .none,
@@ -30,17 +42,22 @@ const Granblue = struct {
     hud: Hud = .{},
     assets: Assets = .{},
 
+    /// Its characters have no blend shapes.
+    no_shapes: Skry.Owned = .none,
+
     pub fn apiLevel(_: *Granblue) u32 {
         return W.api_level;
     }
 
     pub fn start(g: *Granblue, given: W.Api) Skry.Promise(W.StartError) {
         g.wraith = given;
+        panics_to = given;
         return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(g.open())) catch .none;
     }
 
     fn open(g: *Granblue) W.StartError.Error!void {
-        memory.heap = g.wraith.heap();
+        memory.heap = .{ .heap = g.wraith.heap() };
+        @import("io.zig").tasks = .{ .tasks = g.wraith.tasks() };
         g.ticks.start(g.wraith);
         // Its maps first, as what the game makes is added to them
         g.places.start(g.wraith);
@@ -52,9 +69,12 @@ const Granblue = struct {
         g.speed.start(g.wraith);
         g.hud.start(g.wraith);
         g.assets.start(g.wraith);
+        g.no_shapes = g.wraith.scene().components(W.BlendShapesOverride).unneeded();
     }
 
     pub fn stop(g: *Granblue) Skry.Done {
+        if (g.no_shapes.table != null) g.no_shapes.drop();
+        g.no_shapes = .none;
         g.assets.stop();
         g.hud.stop();
         g.speed.stop();

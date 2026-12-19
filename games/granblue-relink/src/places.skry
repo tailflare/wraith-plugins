@@ -11,6 +11,7 @@ struct Node {
 
     /// Within `parent`, as are the rest.
     [Offset(0x40)] position: Math.Vec3,
+
     [Offset(0x50)] rotation: Math.Quat,
     [Offset(0x60)] scale: Math.Vec3,
 
@@ -45,11 +46,31 @@ trait Model {
     [Slot(81)] fn boxHalf(out: *Math.Vec4) *Math.Vec4;
 }
 
-/// A model drawn from its joints. Others have a different layout.
+/// A model drawn from its joints. Others have a different layout, so check its vtable is `skinnedVtable`.
 struct SkinnedModel {
+    /// Which of its joints its mesh is skinned to.
+    [Offset(0x280)] skin: ?*Skin,
+
+    /// Its inverse bind matrices, one for each joint.
+    [Offset(0x288)] binds: ?*Binds,
+
     /// Forces its drawing data to be recomputed, even if it didn't move.
     [Offset(0x2C6)] isStale: bool,
 }
+
+struct Skin {
+    [Offset(0xB0)] count: i64,
+
+    /// `count` joints' indexes.
+    [Offset(0xD0)] joints: ?*u16,
+}
+
+/// Indexed by joint.
+struct Binds { [Offset(0x78)] inverse: ?*Math.Mat4 }
+
+/// Where a `SkinnedModel`'s vtable is.
+[At(Sig("48 8D 0D ?? ?? ?? ?? 48 89 08 C7 40 08 FF FF FF FF C6 40 0C 00", Rip))]
+static skinnedVtable: usize;
 
 /// Computes a model's drawing data from its joints, each frame and on many threads, if it moved.
 [At(Sig("E8 ?? ?? ?? ?? 4D 8B AC 24 ?? ?? ?? ?? 4D 85 ED 0F 84", Rip))]

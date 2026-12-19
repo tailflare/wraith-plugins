@@ -7,7 +7,7 @@ const memory = @import("memory.zig");
 const W = @import("wraith").Wraith;
 
 /// For finished work, or on a thread that can block.
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("io.zig").io;
 
 /// For `Assets.handle`. A `wtb` has tables of DDS textures. Every one seen so far has a single texture.
 pub fn open(asset: W.Asset, _: u64, _: u32) Assets.ReadError!W.Image {

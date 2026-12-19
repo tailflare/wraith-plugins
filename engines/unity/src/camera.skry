@@ -1,0 +1,35 @@
+//! Where the camera's picture lands, when it doesn't fill the window: its viewport, or a `RawImage`.
+
+internal namespace Unity.Views;
+use Wraith;
+
+[ManagedOffset("UnityEngine.UI.RawImage::m_Texture")]
+static imageTexture: u32;
+
+/// The part of the texture it shows.
+[ManagedOffset("UnityEngine.UI.RawImage::m_UVRect")]
+static imageUv: u32;
+
+/// The canvas it's drawn on, which `Graphic` keeps once it's enabled.
+[ManagedOffset("UnityEngine.UI.Graphic::m_Canvas")]
+static imageCanvas: u32;
+
+enum RenderMode: i32 { ScreenSpaceOverlay, ScreenSpaceCamera, WorldSpace }
+
+[Unity.Unity("UnityEngine.Canvas::get_rootCanvas")]
+fn rootCanvas(this: *Unity.Object) ?*Unity.Object;
+
+[Unity.Unity("UnityEngine.Canvas::get_renderMode")]
+fn renderMode(this: *Unity.Object) RenderMode;
+
+[Unity.Unity("UnityEngine.Canvas::get_worldCamera")]
+fn worldCamera(this: *Unity.Object) ?*Unity.Camera;
+
+[Unity.Unity("UnityEngine.RectTransform::get_rect", "UnityEngine.RectTransform::INTERNAL_get_rect")]
+fn rectOf(this: *Unity.Transform) Unity.Rect;
+
+[Unity.Unity("UnityEngine.Screen::get_width")]
+fn screenWidth() i32;
+
+[Unity.Unity("UnityEngine.Screen::get_height")]
+fn screenHeight() i32;

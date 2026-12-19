@@ -22,13 +22,14 @@ tasks: W.Tasks = .none,
 
 /// Opens its textures, including those streamed in tiles.
 pictures: Skry.Owned = .none,
+
 tiles: Tiles = .{},
 
 /// What says all there is.
 listing: W.TaskGroup = .none,
 
 /// For finished work.
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("io.zig").io;
 
 /// There before the detours' first calls.
 var said: W.AssetSource = .none;
@@ -170,7 +171,7 @@ pub const Batch = struct {
         const i = b.count;
         b.ids[i] = idsOf(hash, name orelse "");
         @memcpy(b.froms[i][0..from.len], from);
-        b.entries[i] = .{ .kind = .file, .ids = .from(b.ids[i][0..if (name == null) 1 else 2]), .type = .empty, .from = .from(b.froms[i][0..from.len]), .size = .from(bytes) };
+        b.entries[i] = .{ .kind = .file, .ids = .from(b.ids[i][0..if (name == null) 1 else 2]), .type = .empty, .from = .from(b.froms[i][0..from.len]), .size = .from(bytes), .key = hash };
         b.count += 1;
         if (b.count == most) try b.flush();
     }
@@ -304,10 +305,12 @@ fn onListed(_: *Assets, cpu: *W.Cpu) void {
 const Asked = struct {
     /// Empty if it shouldn't be reported: the archives aren't open, or out of memory.
     path: []const u8,
+
     hash: ?u64,
 
     /// Where it's from, or null if it doesn't exist.
     place: ?[]const u8,
+
     memory: ?[]u8,
     short: [512]u8,
     place_text: [16]u8,
@@ -317,7 +320,7 @@ const Asked = struct {
         const text = given.slice();
         if (archives.isOpen != 1 or text.len == 0) return;
         const into = if (text.len <= a.short.len) a.short[0..text.len] else more: {
-            a.memory = @as([*]u8, @ptrCast(memory.heap.alloc(text.len, 1) orelse return))[0..text.len];
+            a.memory = @as([*]u8, @ptrCast(memory.heap.heap.alloc(text.len, 1) orelse return))[0..text.len];
             break :more a.memory.?;
         };
         a.path = normal(text, into) orelse {
@@ -355,7 +358,7 @@ const Asked = struct {
     }
 
     fn deinit(a: *Asked) void {
-        if (a.memory) |m| memory.heap.free(m.ptr, m.len, 1);
+        if (a.memory) |m| memory.heap.heap.free(m.ptr, m.len, 1);
     }
 
     fn isLoose(a: *const Asked) bool {
@@ -384,6 +387,7 @@ const Asked = struct {
             .from = .from(a.place orelse ""),
             .outcome = how,
             .onlyChecked = only_checked,
+            .key = a.hash orelse hashOf(a.path),
         });
     }
 };

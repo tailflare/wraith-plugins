@@ -2,7 +2,7 @@
     .name = .granblue_relink,
     .version = "0.0.0",
     .fingerprint = 0x23faea3dabc39a36,
-    .minimum_zig_version = "0.18.0-dev.1829+2d368e17e",
+    .minimum_zig_version = "0.18.0-dev.1851+6d8f45aa1",
     .dependencies = .{
         .wraith = .{ .path = ".wraith/zig" },
     },

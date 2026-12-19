@@ -23,9 +23,10 @@ maps: [2]Skry.Owned = @splat(.none),
 
 /// For `known`, as they're freed in the game's update but can be read on any thread.
 lock: std.Io.Mutex = .init,
+
 known: std.hash_map.Auto(*const Actor, *Known) = .empty,
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("io.zig").io;
 
 /// An actor's bones, and its old ones, until it's freed.
 const Known = struct {
@@ -46,8 +47,8 @@ pub fn start(s: *Skeletons, given: W.Api, places: *const Places, posing: *Posing
     s.posing = posing;
     s.parents = parents;
     s.maps = .{
-        s.scene.components(W.Skeleton).map(.init(s, read), .none),
-        s.scene.components(W.Pose).map(.init(s, readPose), .none),
+        s.scene.components(W.Skeleton).map(.init(s, read), .none, .none),
+        s.scene.components(W.Pose).map(.init(s, readPose), .none, .none),
     };
 }
 
@@ -169,6 +170,7 @@ fn learn(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const
     const places = try a.alloc(u32, joints.len);
     for (0..joints.len) |i| places[if (order.len > 0) order[i] else i] = @intCast(i);
     const skeletons = s.scene.components(W.Skeleton);
+    const rests = try restOf(a, actor, joints);
     s.parents.lock.lockUncancelable(io);
     defer s.parents.lock.unlock(io);
     const copied = s.parents.copiesOf(actor, joints);
@@ -183,6 +185,7 @@ fn learn(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const
             .id = skeletons.addPart(entity, .of(.{ .number = number })),
             .name = .from(&names[number % names.len]),
             .parent = if (parent) |p| .from(p) else .none,
+            .rest = .from(rests[if (order.len > 0) order[i] else i]),
         };
         if (copied) |x| {
             const of = x.copies[if (order.len > 0) order[i] else i];
@@ -203,6 +206,45 @@ fn learn(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const
     k.ordered = ordered;
     k.bones = bones;
     return k;
+}
+
+/// Each joint at rest relative to its parent, from its model's inverse bind matrices.
+fn restOf(a: std.mem.Allocator, actor: *const Actor, joints: []const Node) error{OutOfMemory}![]?Mat4 {
+    const out = try a.alloc(?Mat4, joints.len);
+    @memset(out, null);
+    const model = Places.modelOf(actor) orelse return out;
+    const vtable = Relink.skinnedVtable_find() orelse return out;
+    if (@as(*const usize, @ptrCast(@alignCast(model))).* != @intFromPtr(vtable)) return out;
+    const skinned: *const Relink.SkinnedModel = @ptrCast(@alignCast(model));
+    const skin = skinned.skin orelse return out;
+    const inverse: [*]const Mat4 = @ptrCast((skinned.binds orelse return out).inverse orelse return out);
+    const listed: [*]const u16 = @ptrCast(skin.joints orelse return out);
+    if (skin.count <= 0) return out;
+    // Where each was bound, in the model's space
+    const bound = try a.alloc(?Mat4, joints.len);
+    @memset(bound, null);
+    for (listed[0..@intCast(skin.count)]) |j| if (j < joints.len) {
+        bound[j] = inverse[j].inverse();
+    };
+    const locals = try a.alloc(Mat4, joints.len);
+    for (joints, locals) |*joint, *m| m.* = .transform(joint.position, joint.rotation, joint.scale);
+    for (out, bound, joints) |*rest, bind_, *joint| {
+        const bind = bind_ orelse continue;
+        var between: Mat4 = .identity;
+        var at = parentOf(joints, joint);
+        var climbed: usize = 0;
+        while (at) |k| : (at = parentOf(joints, &joints[k])) {
+            if (bound[k]) |up| {
+                rest.* = bind.mul(between.mul(up).inverse() orelse break);
+                break;
+            }
+            between = between.mul(locals[k]);
+            climbed += 1;
+            // Some are on each other
+            if (climbed > joints.len) break;
+        }
+    }
+    return out;
 }
 
 /// Null if its parent isn't in `joints`.

@@ -39,7 +39,7 @@ pub const same = 1e-3;
 /// How many times a face is checked for joints it copies, before assuming there are none.
 const most_tries = 120;
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("io.zig").io;
 
 const One = struct {
     actor: *Actor,
@@ -55,6 +55,7 @@ const One = struct {
 
     /// Which joint each of its own copies, or `none`, and the model this was computed for.
     copies: []u32 = &.{},
+
     of: ?[2][*]const Node = null,
     tries: u8 = 0,
 
@@ -76,7 +77,7 @@ pub fn start(p: *Parents, given: W.Api) void {
     p.face = Relink.faceClass_find() orelse return;
     p.weapon = Relink.weaponClass_find() orelse return;
     p.shot = Relink.shotClass_find() orelse return;
-    p.map = p.scene.components(W.Parent).map(.init(p, read), .none);
+    p.map = p.scene.components(W.Parent).map(.init(p, read), .none, .none);
     p.ticking = given.phases().after(W.Update, .init(p, look));
 }
 

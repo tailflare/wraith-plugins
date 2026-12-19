@@ -50,7 +50,7 @@ numbered: [0x1000]u16 = undefined,
 /// As many as `targets`, so most models are passed by without the lock.
 count: usize = 0,
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("io.zig").io;
 
 const Target = struct {
     actor: *Actor,
@@ -70,6 +70,7 @@ const Target = struct {
 
 /// There before the detour's first call.
 var posing: *Posing = undefined;
+
 var original: usize = 0;
 
 /// Without what works a model out, nothing applies it. Why is in the log.

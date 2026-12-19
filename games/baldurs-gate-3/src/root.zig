@@ -3,12 +3,23 @@
 const Assets = @import("Assets.zig");
 const Pak = @import("Pak.zig");
 const Paks = @import("Paks.zig");
-const Tiles = @import("Tiles.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
+const std = @import("std");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
+
+/// Wraith, for panics, once it starts the plugin.
+var panics_to: W.Api = .none;
+
+pub const panic = std.debug.FullPanic(panicked);
+
+/// A crash whose report says it.
+fn panicked(message: []const u8, _: ?usize) noreturn {
+    if (panics_to.table != null) panics_to.panic(.from(message));
+    @trap();
+}
 
 const BaldursGate = struct {
     wraith: W.Api = .none,
@@ -20,7 +31,9 @@ const BaldursGate = struct {
 
     pub fn start(g: *BaldursGate, given: W.Api) Skry.Promise(W.StartError) {
         g.wraith = given;
-        memory.heap = given.heap();
+        panics_to = given;
+        memory.heap = .{ .heap = given.heap() };
+        @import("io.zig").tasks = .{ .tasks = given.tasks() };
         g.assets.start(given);
         return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(@as(W.StartError.Error!void, {}))) catch .none;
     }
@@ -46,5 +59,4 @@ test {
     _ = Assets;
     _ = Pak;
     _ = Paks;
-    _ = Tiles;
 }

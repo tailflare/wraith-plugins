@@ -1,0 +1,213 @@
+//! Unity's engine, as its C# API has it, for plugins to call. Its calls are Unity's main thread's only.
+
+namespace Unity;
+use Wraith.Math;
+
+/// Unity's engine call, the first of `names` this Unity has, like `UnityEngine.Transform::get_position`.
+[Locates, On(fn)]
+attribute Unity { names: []string, exact: ?bool }
+
+/// A box, by its center and half its size.
+struct Bounds { center: Vec3, extents: Vec3 }
+
+/// A rectangle, by its corner and size.
+struct Rect { x: f32, y: f32, width: f32, height: f32 }
+
+enum FindObjectsInactive: i32 { Exclude, Include }
+
+enum FindObjectsSortMode: i32 { None, InstanceID }
+
+enum CameraClearFlags: i32 { Skybox = 1, SolidColor = 2, Depth = 3, Nothing = 4 }
+
+opaque Object {
+    [Unity("UnityEngine.Object::GetName")]
+    fn get_name() string;
+
+    [Unity("UnityEngine.Object::FindObjectsByType")]
+    static fn FindObjectsByType(type: string, findObjectsInactive: FindObjectsInactive, sortMode: FindObjectsSortMode) []*Object;
+
+    [Unity("UnityEngine.Object::FindObjectsOfType")]
+    static fn FindObjectsOfType(type: string, includeInactive: bool) []*Object;
+}
+
+opaque GameObject: Object {
+    [Unity("UnityEngine.GameObject::get_transform")]
+    fn get_transform() ?*Transform;
+
+    [Unity("UnityEngine.GameObject::get_layer")]
+    fn get_layer() i32;
+}
+
+opaque Component: Object {
+    [Unity("UnityEngine.Component::get_gameObject", "UnityEngine.Component::GetGameObject")]
+    fn get_gameObject() ?*GameObject;
+
+    [Unity("UnityEngine.Component::get_transform")]
+    fn get_transform() ?*Transform;
+}
+
+opaque Behaviour: Component {
+    [Unity("UnityEngine.Behaviour::get_isActiveAndEnabled")]
+    fn get_isActiveAndEnabled() bool;
+
+    [Unity("UnityEngine.Behaviour::get_enabled")]
+    fn get_enabled() bool;
+
+    [Unity("UnityEngine.Behaviour::set_enabled")]
+    fn set_enabled(value: bool) void;
+}
+
+opaque Transform: Component {
+    [Unity("UnityEngine.Transform::GetParent", "UnityEngine.Transform::get_parentInternal")]
+    fn get_parent() ?*Transform;
+
+    [Unity("UnityEngine.Transform::get_childCount")]
+    fn get_childCount() i32;
+
+    [Unity("UnityEngine.Transform::GetChild")]
+    fn GetChild(index: i32) ?*Transform;
+
+    [Unity("UnityEngine.Transform::get_position", "UnityEngine.Transform::INTERNAL_get_position")]
+    fn get_position() Vec3;
+
+    [Unity("UnityEngine.Transform::set_position", "UnityEngine.Transform::INTERNAL_set_position")]
+    fn set_position(value: Vec3) void;
+
+    [Unity("UnityEngine.Transform::get_rotation", "UnityEngine.Transform::INTERNAL_get_rotation")]
+    fn get_rotation() Quat;
+
+    [Unity("UnityEngine.Transform::set_rotation", "UnityEngine.Transform::INTERNAL_set_rotation")]
+    fn set_rotation(value: Quat) void;
+
+    [Unity("UnityEngine.Transform::get_localPosition", "UnityEngine.Transform::INTERNAL_get_localPosition", "UnityEngine.Transform::GetLocalPositionInternal")]
+    fn get_localPosition() Vec3;
+
+    [Unity("UnityEngine.Transform::set_localPosition", "UnityEngine.Transform::INTERNAL_set_localPosition", "UnityEngine.Transform::SetLocalPositionInternal")]
+    fn set_localPosition(value: Vec3) void;
+
+    [Unity("UnityEngine.Transform::get_localRotation", "UnityEngine.Transform::INTERNAL_get_localRotation", "UnityEngine.Transform::GetLocalRotationInternal")]
+    fn get_localRotation() Quat;
+
+    [Unity("UnityEngine.Transform::set_localRotation", "UnityEngine.Transform::INTERNAL_set_localRotation", "UnityEngine.Transform::SetLocalRotationInternal")]
+    fn set_localRotation(value: Quat) void;
+
+    [Unity("UnityEngine.Transform::get_localScale", "UnityEngine.Transform::INTERNAL_get_localScale", "UnityEngine.Transform::GetLocalScaleInternal")]
+    fn get_localScale() Vec3;
+
+    [Unity("UnityEngine.Transform::set_localScale", "UnityEngine.Transform::INTERNAL_set_localScale", "UnityEngine.Transform::SetLocalScaleInternal")]
+    fn set_localScale(value: Vec3) void;
+
+    [Unity("UnityEngine.Transform::get_localToWorldMatrix", "UnityEngine.Transform::INTERNAL_get_localToWorldMatrix")]
+    fn get_localToWorldMatrix() Mat4;
+}
+
+opaque Renderer: Component {
+    [Unity("UnityEngine.Renderer::get_bounds", "UnityEngine.Renderer::INTERNAL_get_bounds")]
+    fn get_bounds() Bounds;
+}
+
+opaque SkinnedMeshRenderer: Renderer {
+    /// Null where one's gone, so they still line up with its mesh's bind poses.
+    [Unity("UnityEngine.SkinnedMeshRenderer::get_bones")]
+    fn get_bones() []?*Transform;
+
+    [Unity("UnityEngine.SkinnedMeshRenderer::get_sharedMesh")]
+    fn get_sharedMesh() ?*Mesh;
+
+    /// From 0 to 100.
+    [Unity("UnityEngine.SkinnedMeshRenderer::GetBlendShapeWeight")]
+    fn GetBlendShapeWeight(index: i32) f32;
+
+    [Unity("UnityEngine.SkinnedMeshRenderer::SetBlendShapeWeight")]
+    fn SetBlendShapeWeight(index: i32, value: f32) void;
+}
+
+opaque Mesh: Object {
+    /// Each bone's inverse as the mesh was bound, in its renderer's order.
+    [Unity("UnityEngine.Mesh::GetBindposes", "UnityEngine.Mesh::get_bindposes")]
+    fn get_bindposes() []Mat4;
+
+    [Unity("UnityEngine.Mesh::get_blendShapeCount")]
+    fn get_blendShapeCount() i32;
+
+    [Unity("UnityEngine.Mesh::GetBlendShapeName")]
+    fn GetBlendShapeName(shapeIndex: i32) string;
+}
+
+opaque Animator: Behaviour {
+    [Unity("UnityEngine.Animator::get_runtimeAnimatorController", "UnityEngine.Animator::get_runtimeAnimatorController_Injected")]
+    fn get_runtimeAnimatorController() ?*RuntimeAnimatorController;
+}
+
+opaque RuntimeAnimatorController: Object {
+    /// A clip can be in several states, so in this more than once.
+    [Unity("UnityEngine.RuntimeAnimatorController::get_animationClips", "UnityEngine.RuntimeAnimatorController::get_animationClips_Injected")]
+    fn get_animationClips() []*AnimationClip;
+}
+
+opaque Motion: Object {
+    [Unity("UnityEngine.Motion::get_isLooping", "UnityEngine.Motion::get_isLooping_Injected")]
+    fn get_isLooping() bool;
+}
+
+opaque AnimationClip: Motion {
+    /// In seconds.
+    [Unity("UnityEngine.AnimationClip::get_length", "UnityEngine.AnimationClip::get_length_Injected")]
+    fn get_length() f32;
+
+    /// Puts it at `inTime` seconds on `go` and what's under it, which its paths start from.
+    [Unity("UnityEngine.AnimationClip::SampleAnimation", "UnityEngine.AnimationClip::SampleAnimation_Injected")]
+    static fn SampleAnimation(go: *GameObject, clip: *AnimationClip, inTime: f32, wrapMode: i32) void;
+}
+
+opaque Texture: Object {}
+
+opaque RenderTexture: Texture {}
+
+opaque Camera: Behaviour {
+    [Unity("UnityEngine.Camera::get_main")]
+    static fn get_main() ?*Camera;
+
+    [Unity("UnityEngine.Camera::get_fieldOfView")]
+    fn get_fieldOfView() f32;
+
+    [Unity("UnityEngine.Camera::set_fieldOfView")]
+    fn set_fieldOfView(value: f32) void;
+
+    [Unity("UnityEngine.Camera::get_nearClipPlane")]
+    fn get_nearClipPlane() f32;
+
+    [Unity("UnityEngine.Camera::get_farClipPlane")]
+    fn get_farClipPlane() f32;
+
+    [Unity("UnityEngine.Camera::get_depth")]
+    fn get_depth() f32;
+
+    [Unity("UnityEngine.Camera::set_depth")]
+    fn set_depth(value: f32) void;
+
+    [Unity("UnityEngine.Camera::get_cullingMask")]
+    fn get_cullingMask() i32;
+
+    [Unity("UnityEngine.Camera::get_clearFlags")]
+    fn get_clearFlags() CameraClearFlags;
+
+    [Unity("UnityEngine.Camera::get_targetTexture")]
+    fn get_targetTexture() ?*RenderTexture;
+
+    [Unity("UnityEngine.Camera::set_targetTexture")]
+    fn set_targetTexture(value: ?*RenderTexture) void;
+
+    /// Its part of what it renders to, from 0 to 1.
+    [Unity("UnityEngine.Camera::get_rect", "UnityEngine.Camera::INTERNAL_get_rect")]
+    fn get_rect() Rect;
+
+    [Unity("UnityEngine.Camera::get_worldToCameraMatrix", "UnityEngine.Camera::INTERNAL_get_worldToCameraMatrix")]
+    fn get_worldToCameraMatrix() Mat4;
+
+    [Unity("UnityEngine.Camera::get_projectionMatrix", "UnityEngine.Camera::INTERNAL_get_projectionMatrix")]
+    fn get_projectionMatrix() Mat4;
+
+    [Unity("UnityEngine.Camera::get_nonJitteredProjectionMatrix", "UnityEngine.Camera::INTERNAL_get_nonJitteredProjectionMatrix")]
+    fn get_nonJitteredProjectionMatrix() Mat4;
+}

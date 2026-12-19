@@ -1,0 +1,19 @@
+namespace Unity;
+use Wraith;
+
+const plugin: Wraith.Plugin = {
+    title: "Unity",
+    summary: "Games made with Unity, on Mono, IL2CPP or CoreCLR.",
+    author: "Wraith",
+    native: { x64: "wraith-unity_x64.dll", x86: "wraith-unity_x86.dll", fibers: false },
+    depends: { { id: "wraith.managed" } },
+    features: { "wraith.game-loop", "wraith.scene", "wraith.camera", "wraith.hide-hud", "wraith.speed", "wraith.activity", "wraith.textures", "wraith.posing", "wraith.blend-shapes", "wraith.animation" },
+};
+
+targets UnityPlayer {
+    [Engine(unity)]
+    X64: windows-x64,
+
+    [Engine(unity)]
+    X86: windows-x86,
+}

@@ -1,0 +1,10 @@
+.{
+    .name = .unity,
+    .version = "0.0.0",
+    .fingerprint = 0x09659d5795df5a0a,
+    .minimum_zig_version = "0.18.0-dev.1851+6d8f45aa1",
+    .dependencies = .{
+        .wraith = .{ .path = ".wraith/zig" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "skry.json", "plugin.skry", "src" },
+}

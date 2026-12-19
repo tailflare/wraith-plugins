@@ -6,8 +6,20 @@ const wraith = @import("wraith");
 const Api = @import("granite").Granite;
 const Set = @import("Set.zig");
 const W = wraith.Wraith;
+const Gpu = @import("wraith_gpu").Wraith.Gpu;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
+
+/// Wraith, for panics, once it starts the plugin.
+var panics_to: W.Api = .none;
+
+pub const panic = std.debug.FullPanic(panicked);
+
+/// A crash whose report says it.
+fn panicked(message: []const u8, _: ?usize) noreturn {
+    if (panics_to.table != null) panics_to.panic(.from(message));
+    @trap();
+}
 
 const Plugin = struct {
     wraith: W.Api = .none,
@@ -19,7 +31,9 @@ const Plugin = struct {
 
     pub fn start(p: *Plugin, given: W.Api) Skry.Promise(W.StartError) {
         p.wraith = given;
-        heap = given.heap();
+        panics_to = given;
+        heap = .{ .heap = given.heap() };
+        tasks = .{ .tasks = given.tasks() };
         p.provided = given.plugins().provide(Api.TileSets, .from(p));
         return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(@as(W.StartError.Error!void, {}))) catch .none;
     }
@@ -34,12 +48,203 @@ const Plugin = struct {
         return .from(Tiles.create(p.wraith, read) catch |err| p.fail(err));
     }
 
+    /// For `Granite`.
+    pub fn show(p: *Plugin, layout: Api.TileLayout, read: ShowRead) Skry.Owned {
+        return Shown.create(p.wraith, layout, read) catch .none;
+    }
+
     fn fail(p: *const Plugin, err: Set.Error) Api.TileError.Error {
         return explained(p.wraith, err);
     }
 };
 
 const Read = @typeInfo(@TypeOf(Api.TileSets.open)).@"fn".param_types[1].?;
+
+const ShowRead = @typeInfo(@TypeOf(Api.TileSets.show)).@"fn".param_types[2].?;
+
+const AssetError = W.AssetError.Error;
+
+/// What `show` gives.
+const Shown = struct {
+    wraith: W.Api,
+    layout: Api.TileLayout,
+    read: ShowRead,
+    handler: Skry.Owned = .none,
+
+    /// Guards the fields below.
+    lock: std.Io.Mutex = .init,
+
+    /// The last opened, as the next is often the same.
+    last: ?*Opened = null,
+
+    is_over: bool = false,
+
+    /// Takes over `read`, even if it fails.
+    fn create(given: W.Api, layout: Api.TileLayout, read: ShowRead) error{OutOfMemory}!Skry.Owned {
+        const s = allocator.create(Shown) catch |err| {
+            read.drop();
+            return err;
+        };
+        s.* = .{ .wraith = given, .layout = layout, .read = read };
+        s.handler = given.assets().handle(.from(&[_]W.AssetType{
+            .{ .name = .from("gts"), .label = .from("Texture sets"), .icon = .from("images") },
+            // The same textures again, by the file that has their tiles
+            .{ .name = .from("gtp"), .label = .from("Texture set pages"), .icon = .from("layers"), .isShown = false },
+        }), .init(s, open), .init(s, items));
+        return .from(s);
+    }
+
+    pub fn drop(s: *Shown) void {
+        if (s.handler.table != null) s.handler.drop();
+        s.lock.lockUncancelable(io);
+        s.is_over = true;
+        if (s.last) |o| o.destroy();
+        s.last = null;
+        s.lock.unlock(io);
+        s.read.drop();
+        allocator.destroy(s);
+    }
+
+    /// The set that file `path` is part of. Call with `lock` held.
+    fn setOf(s: *Shown, path: []const u8) AssetError!*Opened {
+        if (s.is_over) return error.Failed;
+        const gts = (switch (s.layout) {
+            .beside => std.mem.concat(allocator, u8, &.{ setName(path), ".gts" }),
+            .folder => folder: {
+                const folder = std.fs.path.dirnamePosix(path) orelse return error.NotFound;
+                break :folder std.fmt.allocPrint(allocator, "{s}/{s}.gts", .{ folder, std.fs.path.basenamePosix(folder) });
+            },
+            else => return rt.explain(s.wraith.runtime(), error.Unsupported, "unknown tile set layout {d}", .{@backingInt(s.layout)}),
+        }) catch return noMemory(s.wraith);
+        defer allocator.free(gts);
+        if (s.last) |o| {
+            if (std.ascii.eqlIgnoreCase(o.path, gts)) return o;
+            o.destroy();
+            s.last = null;
+        }
+        s.last = try .create(s, gts);
+        return s.last.?;
+    }
+
+    /// Everything in a set, or only what has tiles in one of its page files.
+    fn items(s: *Shown, asset: W.Asset, into: W.AssetItems) AssetError!void {
+        const path = try s.pathOf(asset);
+        s.lock.lockUncancelable(io);
+        defer s.lock.unlock(io);
+        const o = try s.setOf(path);
+        var arena: std.heap.ArenaAllocator = .init(allocator);
+        defer arena.deinit();
+        addItems(arena.allocator(), o, path, into) catch |err| return switch (err) {
+            error.OutOfMemory => noMemory(s.wraith),
+            else => |e| assetError(s.wraith, e),
+        };
+    }
+
+    fn open(s: *Shown, asset: W.Asset, item: u64, layer: u32) AssetError!W.Image {
+        const path = try s.pathOf(asset);
+        s.lock.lockUncancelable(io);
+        defer s.lock.unlock(io);
+        const set = (try s.setOf(path)).set;
+        return set.open(std.math.cast(u32, item) orelse return error.NotFound, layer).get() catch |err| assetError(s.wraith, err);
+    }
+
+    fn pathOf(s: *Shown, asset: W.Asset) AssetError![]const u8 {
+        for (asset.ids.slice()) |id| if (id.kind == .path) return id.text.slice();
+        return rt.explain(s.wraith.runtime(), error.Unsupported, "its name isn't known yet, so its other files can't be found", .{});
+    }
+};
+
+/// A set `Shown` opened.
+const Opened = struct {
+    shown: *Shown,
+    path: []const u8,
+    set: Api.TileSet = .none,
+
+    fn create(s: *Shown, path: []const u8) AssetError!*Opened {
+        const o = allocator.create(Opened) catch return noMemory(s.wraith);
+        errdefer allocator.destroy(o);
+        o.* = .{ .shown = s, .path = allocator.dupe(u8, path) catch return noMemory(s.wraith) };
+        errdefer allocator.free(o.path);
+        o.set = Tiles.create(s.wraith, .init(o, read)) catch |err| return assetError(s.wraith, explained(s.wraith, err));
+        return o;
+    }
+
+    fn destroy(o: *Opened) void {
+        o.set.drop();
+        allocator.free(o.path);
+        allocator.destroy(o);
+    }
+
+    fn read(o: *Opened, file: skry.String, offset: u64, into: skry.Slice(u8)) Api.TileError.Error!u64 {
+        const path = if (file.len == 0) o.path else std.mem.concat(allocator, u8, &.{ o.path[0 .. o.path.len - std.fs.path.basenamePosix(o.path).len], file.slice() }) catch return explained(o.shown.wraith, error.OutOfMemory);
+        defer if (file.len != 0) allocator.free(path);
+        return o.shown.read.call(.{ skry.String.from(path), offset, into }).get() catch |err| switch (err) {
+            error.Unexpected => error.Failed,
+            else => |e| e,
+        };
+    }
+};
+
+/// A file's set path with no ending, for `beside`.
+fn setName(path: []const u8) []const u8 {
+    const name = path[0 .. path.len - std.fs.path.extension(path).len];
+    if (std.ascii.endsWithIgnoreCase(path, ".gts")) return name;
+    return name[0 .. std.mem.lastIndexOfScalar(u8, name, '_') orelse name.len];
+}
+
+fn addItems(arena: std.mem.Allocator, o: *Opened, path: []const u8, into: W.AssetItems) (Api.TileError.Error || error{OutOfMemory})!void {
+    const set = o.set;
+    const textures = set.textures().slice();
+    const there = try arena.alloc(bool, textures.len);
+    @memset(there, true);
+    if (!std.ascii.endsWithIgnoreCase(path, ".gts")) {
+        const name = std.fs.path.basenamePosix(path);
+        const file = for (set.files().slice(), 0..) |f, i| {
+            if (std.ascii.eqlIgnoreCase(f.slice(), name)) break i;
+        } else return error.NotFound;
+        try set.findIn(@intCast(file), .from(there)).check();
+    }
+    const gts = std.fs.path.basenamePosix(o.path);
+    const layers = try layerNames(arena, gts[0 .. gts.len - std.fs.path.extension(gts).len], set.layers().slice());
+    var all: std.ArrayList(W.AssetItem) = .empty;
+    for (textures, there, 0..) |x, is, i| if (is) try all.append(arena, .{ .id = i, .name = x.name, .size = .from(x.size), .layers = .from(layers) });
+    into.add(.from(@as([]const W.AssetItem, all.items)));
+}
+
+/// Named by the set if it says, else by format.
+fn layerNames(arena: std.mem.Allocator, set: []const u8, layers: []const Gpu.Format) error{OutOfMemory}![]const skry.String {
+    const names = try arena.alloc(skry.String, layers.len);
+    if (std.mem.countScalar(u8, set, '_') == layers.len) {
+        var words = std.mem.splitScalar(u8, set, '_');
+        for (names) |*to| to.* = .from(words.next().?);
+        return names;
+    }
+    for (names, layers, 0..) |*to, l, i| {
+        const name = switch (l) {
+            .bc7_srgb => "Colour",
+            .bc5_unorm => "Normals",
+            else => "Values",
+        };
+        const before = std.mem.countScalar(Gpu.Format, layers[0..i], l);
+        to.* = .from(if (std.mem.countScalar(Gpu.Format, layers, l) == 1) name else try std.fmt.allocPrint(arena, "{s} {d}", .{ name, before + 1 }));
+    }
+    return names;
+}
+
+fn noMemory(given: W.Api) AssetError {
+    return rt.explain(given.runtime(), error.Failed, "out of memory", .{});
+}
+
+/// As an asset's error, explained.
+fn assetError(given: W.Api, err: anyerror) AssetError {
+    const runtime = given.runtime();
+    const as: AssetError = switch (err) {
+        error.NotFound => error.NotFound,
+        error.Unsupported => error.Unsupported,
+        else => error.Failed,
+    };
+    return rt.explain(runtime, as, "{s}", .{rt.explanation(runtime, err)});
+}
 
 /// A `TileSet`.
 const Tiles = struct {
@@ -50,7 +255,7 @@ const Tiles = struct {
 
     // What its lists give
     its_textures: []const Api.TileTexture = &.{},
-    its_layers: []const W.PixelFormat = &.{},
+    its_layers: []const Gpu.Format = &.{},
     its_files: []const skry.String = &.{},
 
     /// Takes over `read`, even if it fails.
@@ -70,7 +275,7 @@ const Tiles = struct {
         const a = t.arena.allocator();
         const all = try a.alloc(Api.TileTexture, t.set.textures.len);
         for (all, t.set.textures) |*to, x| to.* = .{ .name = .from(x.name), .size = .{ .width = x.width, .height = x.height } };
-        const formats = try a.alloc(W.PixelFormat, t.set.layers.len);
+        const formats = try a.alloc(Gpu.Format, t.set.layers.len);
         for (formats, t.set.layers) |*to, x| to.* = formatOf(x);
         const names = try a.alloc(skry.String, t.set.files.len);
         for (names, t.set.files) |*to, x| to.* = .from(x);
@@ -99,7 +304,7 @@ const Tiles = struct {
         return .from(t.its_textures);
     }
 
-    pub fn layers(t: *Tiles) skry.ConstSlice(W.PixelFormat) {
+    pub fn layers(t: *Tiles) skry.ConstSlice(Gpu.Format) {
         return .from(t.its_layers);
     }
 
@@ -133,13 +338,13 @@ const Tiles = struct {
     }
 };
 
-fn formatOf(f: Set.Format) W.PixelFormat {
+fn formatOf(f: Set.Format) Gpu.Format {
     return switch (f) {
-        .bc3 => .bc3,
-        .bc3_srgb => .bc3Srgb,
-        .bc5 => .bc5,
-        .bc7 => .bc7,
-        .bc7_srgb => .bc7Srgb,
+        .bc3 => .bc3_unorm,
+        .bc3_srgb => .bc3_srgb,
+        .bc5 => .bc5_unorm,
+        .bc7 => .bc7_unorm,
+        .bc7_srgb => .bc7_srgb,
     };
 }
 
@@ -162,16 +367,12 @@ fn explained(given: W.Api, err: Set.Error) Api.TileError.Error {
 }
 
 /// The plugin's heap, as Zig has one.
-const allocator: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{ .alloc = alloc, .resize = std.mem.Allocator.noResize, .remap = std.mem.Allocator.noRemap, .free = free } };
-var heap: W.Heap = .none;
+var heap: @import("wraith_sdk").Heap = .{ .heap = .none };
+const allocator = heap.allocator();
 
-fn alloc(_: *anyopaque, len: usize, alignment: std.mem.Alignment, _: usize) ?[*]u8 {
-    return @ptrCast(heap.alloc(len, alignment.toByteUnits()) orelse return null);
-}
-
-fn free(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, _: usize) void {
-    heap.free(memory.ptr, memory.len, alignment.toByteUnits());
-}
+/// The plugin's tasks, as Zig's `std.Io`, so its locks suspend tasks. Only on threads that may block.
+var tasks: @import("wraith_sdk").Io = .{ .tasks = .none };
+const io = tasks.io();
 
 var plugin: Plugin = .{};
 
@@ -186,4 +387,16 @@ comptime {
 
 test {
     _ = Set;
+}
+
+test layerNames {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (try layerNames(a, "Albedo_Normal_Physical_3", &.{ .bc7_srgb, .bc5_unorm, .bc7_unorm }), [_][]const u8{ "Albedo", "Normal", "Physical" }) |name, is| try std.testing.expectEqualStrings(is, name.slice());
+    for (try layerNames(a, "3", &.{ .bc7_srgb, .bc5_unorm, .bc7_unorm, .bc7_unorm }), [_][]const u8{ "Colour", "Normals", "Values 1", "Values 2" }) |name, is| try std.testing.expectEqualStrings(is, name.slice());
+}
+
+test setName {
+    for ([_][]const u8{ "Example/A_B_3.gts", "Example/A_B_3_0123.gtp" }) |path| try std.testing.expectEqualStrings("Example/A_B_3", setName(path));
 }

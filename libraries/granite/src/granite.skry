@@ -11,6 +11,7 @@ error TileError {
 
     /// There's no such texture, layer or file, or none of it is there.
     NotFound,
+
     Failed,
 }
 
@@ -26,7 +27,7 @@ trait TileSet: Skry.Owned {
     fn textures() []const TileTexture;
 
     /// Each texture has all of these, like its colour and normals.
-    fn layers() []const PixelFormat;
+    fn layers() []const Gpu.Format;
 
     /// Its page files' names.
     fn files() []const string;
@@ -38,8 +39,20 @@ trait TileSet: Skry.Owned {
     fn open(texture: u32, layer: u32) TileError!Image;
 }
 
+/// Where a set's `.gts` is.
+enum TileLayout {
+    /// Beside its pages, named as them without their `_` number.
+    beside,
+
+    /// In its pages' folder, named as it.
+    folder,
+}
+
 /// Graphine's Granite texture streaming, used by Unreal and other games. Game plugins `get` this and give it their files.
 trait TileSets {
     /// `read` fills `into` from `offset` in page file `file`, or the `.gts` if empty, and returns the bytes read. Called from any thread, several at once, until the result is dropped.
     fn open(read: fn(file: string, offset: u64, into: []u8) TileError!u64) TileError!TileSet;
+
+    /// Shows the game's tile sets as assets. `read` reads a game file by path. Dropping it stops.
+    fn show(layout: TileLayout, read: fn(path: string, offset: u64, into: []u8) TileError!u64) ?Skry.Owned;
 }

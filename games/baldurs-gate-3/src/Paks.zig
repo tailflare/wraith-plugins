@@ -9,16 +9,18 @@ allocator: std.mem.Allocator,
 
 /// Over the rest, as several threads read while more is listed.
 lock: std.Io.Mutex = .init,
+
 sources: std.ArrayList(Source) = .empty,
 
 /// By `keyOf` its path.
 files: std.hash_map.Auto(u64, File) = .empty,
 
-const io = std.Io.Threaded.global_single_threaded.io();
+const io = @import("io.zig").io;
 
 const Source = struct {
     /// The pak, or the folder loose files are in, with a slash on its end.
     path: []const u8,
+
     kind: Kind,
 
     /// The game searches lower ones first.
@@ -79,6 +81,7 @@ pub fn put(p: *Paks, paths: []const []const u8, files: []const File, is_first: [
 pub const Found = struct {
     /// The pak, or the loose file itself.
     path: []const u8,
+
     kind: Kind,
     place: Pak.Place,
     allocator: std.mem.Allocator,

@@ -17,6 +17,7 @@ scene: W.Scene = .none,
 
 /// If any of it is missing at the start, there's no camera.
 drawn: ?*Relink.DrawnCamera = null,
+
 all: *?*Relink.RenderCamera = undefined,
 count: *i32 = undefined,
 
@@ -32,12 +33,12 @@ const Place = struct { position: Vec3, rotation: Quat, scale: Vec3 };
 pub fn start(p: *Places, wraith_: W.Api) void {
     p.scene = wraith_.scene();
     p.maps = .{
-        p.scene.components(W.World).map(.from(readWorld), .none),
-        p.scene.components(W.Name).map(.init(p, readName), .none),
-        p.scene.components(W.Transform).map(.init(p, readTransform), .init(p, writeTransform)),
-        p.scene.components(W.Character).map(.init(p, readCharacter), .none),
-        p.scene.components(W.Bounds).map(.init(p, readBounds), .none),
-        p.scene.components(W.Camera).map(.init(p, readCamera), .none),
+        p.scene.components(W.World).map(.from(readWorld), .none, .none),
+        p.scene.components(W.Name).map(.init(p, readName), .none, .none),
+        p.scene.components(W.Transform).map(.init(p, readTransform), .init(p, writeTransform), .none),
+        p.scene.components(W.Character).map(.init(p, readCharacter), .none, .none),
+        p.scene.components(W.Bounds).map(.init(p, readBounds), .none, .none),
+        p.scene.components(W.Camera).map(.init(p, readCamera), .init(p, writeCamera), .none),
     };
     _ = p.scene.components(W.World).add(W.game_entity, .{});
     p.all = Relink.renderCameras_find() orelse return;
@@ -45,9 +46,9 @@ pub fn start(p: *Places, wraith_: W.Api) void {
     p.drawn = Relink.drawnCamera_find() orelse return;
     const camera = p.scene.addEntity(.of(.{ .pointer = p.drawn.? }));
     _ = p.scene.components(W.Name).add(camera, .{});
-    _ = p.scene.components(W.Camera).add(camera, .{});
-    // The game works it out again each frame
-    _ = p.scene.components(W.Transform).add(camera, .{ .readOnly = true });
+    // The game works it out again each frame, and `Steering` puts edits on as it does
+    _ = p.scene.components(W.Camera).add(camera, .{ .held = .onTop });
+    _ = p.scene.components(W.Transform).add(camera, .{ .held = .onTop });
     p.camera = camera;
     p.active = p.scene.pushActiveCamera(camera);
 }
@@ -143,6 +144,7 @@ fn transformOf(world: Mat4) W.Transform {
 }
 
 fn writeTransform(p: *Places, entity: W.EntityId, to: W.Transform) !void {
+    if (p.isCamera(entity)) return;
     const actor = p.actorOf(entity) orelse return error.NotFound;
     // It has no model yet
     const node = nodeOf(actor) orelse return error.NotFound;
@@ -167,6 +169,11 @@ fn readCamera(p: *Places, _: W.EntityId, into: *W.Camera) bool {
     const c = p.cameraNow() orelse return false;
     into.* = .{ .view = c.view, .projection = c.projection, .fov = c.fov, .near = c.near, .far = c.far };
     return true;
+}
+
+/// `Steering` puts its edits on as the game places it.
+fn writeCamera(p: *Places, entity: W.EntityId, _: W.Camera) !void {
+    if (!p.isCamera(entity)) return error.NotFound;
 }
 
 /// Puts it at `world`, in the world, as the game would be told to.

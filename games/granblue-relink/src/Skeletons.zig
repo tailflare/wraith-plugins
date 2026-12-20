@@ -7,7 +7,8 @@ const Parents = @import("Parents.zig");
 const Places = @import("Places.zig");
 const Posing = @import("Posing.zig");
 const Relink = @import("granbluerelink").GranblueRelink;
-const Mat4 = @import("wraith_math").Wraith.Math.Mat4;
+const Mat4d = @import("wraith_math").Wraith.Math.Mat4d;
+const Mat4f = @import("wraith_math").Wraith.Math.Mat4f;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const Actor = Relink.Actor;
@@ -38,7 +39,7 @@ const Known = struct {
     order: []const u32 = &.{},
 
     /// Their transforms in the bones' order, as they're posed, if that's different.
-    ordered: []Mat4 = &.{},
+    ordered: []Mat4d = &.{},
 };
 
 pub fn start(s: *Skeletons, given: W.Api, places: *const Places, posing: *Posing, parents: *Parents) void {
@@ -113,8 +114,8 @@ fn readPose(s: *Skeletons, entity: W.EntityId, into: *W.Pose) bool {
             if (!into.bones.resize(joints.len)) return false;
             const to = into.bones.items().slice();
             if (k.order.len == 0) {
-                if (posed.worlds) |x| @memcpy(to, x) else for (to, joints) |*world, *joint| world.* = joint.world;
-            } else for (to, k.order) |*world, i| world.* = if (posed.worlds) |x| x[i] else joints[i].world;
+                if (posed.worlds) |x| @memcpy(to, x) else for (to, joints) |*world, *joint| world.* = joint.world.cast(f64);
+            } else for (to, k.order) |*world, i| world.* = if (posed.worlds) |x| x[i] else joints[i].world.cast(f64);
             return true;
         };
     }
@@ -136,7 +137,7 @@ pub fn check(s: *Skeletons, entity: W.EntityId, actor: *const Actor) void {
 }
 
 /// Puts its override on `worlds`, where its `joints` are. False if that changes nothing.
-pub fn pose(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const Node, worlds: []Mat4) bool {
+pub fn pose(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const Node, worlds: []Mat4d) bool {
     s.lock.lockUncancelable(io);
     defer s.lock.unlock(io);
     const k = s.known.get(actor) orelse return false;
@@ -164,7 +165,7 @@ fn learn(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const
     const k = at.value_ptr.*;
     const a = k.arena.allocator();
     const order = try orderOf(a, joints);
-    const ordered = try a.alloc(Mat4, order.len);
+    const ordered = try a.alloc(Mat4d, order.len);
     const bones = try a.alloc(W.Bone, joints.len);
     // Where each joint is in `order`
     const places = try a.alloc(u32, joints.len);
@@ -209,28 +210,28 @@ fn learn(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const
 }
 
 /// Each joint at rest relative to its parent, from its model's inverse bind matrices.
-fn restOf(a: std.mem.Allocator, actor: *const Actor, joints: []const Node) error{OutOfMemory}![]?Mat4 {
-    const out = try a.alloc(?Mat4, joints.len);
+fn restOf(a: std.mem.Allocator, actor: *const Actor, joints: []const Node) error{OutOfMemory}![]?Mat4d {
+    const out = try a.alloc(?Mat4d, joints.len);
     @memset(out, null);
     const model = Places.modelOf(actor) orelse return out;
     const vtable = Relink.skinnedVtable_find() orelse return out;
     if (@as(*const usize, @ptrCast(@alignCast(model))).* != @intFromPtr(vtable)) return out;
     const skinned: *const Relink.SkinnedModel = @ptrCast(@alignCast(model));
     const skin = skinned.skin orelse return out;
-    const inverse: [*]const Mat4 = @ptrCast((skinned.binds orelse return out).inverse orelse return out);
+    const inverse: [*]const Mat4f = @ptrCast((skinned.binds orelse return out).inverse orelse return out);
     const listed: [*]const u16 = @ptrCast(skin.joints orelse return out);
     if (skin.count <= 0) return out;
     // Where each was bound, in the model's space
-    const bound = try a.alloc(?Mat4, joints.len);
+    const bound = try a.alloc(?Mat4d, joints.len);
     @memset(bound, null);
     for (listed[0..@intCast(skin.count)]) |j| if (j < joints.len) {
-        bound[j] = inverse[j].inverse();
+        bound[j] = inverse[j].cast(f64).inverse();
     };
-    const locals = try a.alloc(Mat4, joints.len);
-    for (joints, locals) |*joint, *m| m.* = .transform(joint.position, joint.rotation, joint.scale);
+    const locals = try a.alloc(Mat4d, joints.len);
+    for (joints, locals) |*joint, *m| m.* = .transform(joint.position.cast(f64), joint.rotation.cast(f64), joint.scale.cast(f64));
     for (out, bound, joints) |*rest, bind_, *joint| {
         const bind = bind_ orelse continue;
-        var between: Mat4 = .identity;
+        var between: Mat4d = .identity;
         var at = parentOf(joints, joint);
         var climbed: usize = 0;
         while (at) |k| : (at = parentOf(joints, &joints[k])) {

@@ -8,7 +8,7 @@ use Wraith.Math;
 attribute Unity { names: []string, exact: ?bool }
 
 /// A box, by its center and half its size.
-struct Bounds { center: Vec3, extents: Vec3 }
+struct Bounds { center: Vec3f, extents: Vec3f }
 
 /// A rectangle, by its corner and size.
 struct Rect { x: f32, y: f32, width: f32, height: f32 }
@@ -68,37 +68,37 @@ opaque Transform: Component {
     fn GetChild(index: i32) ?*Transform;
 
     [Unity("UnityEngine.Transform::get_position", "UnityEngine.Transform::INTERNAL_get_position")]
-    fn get_position() Vec3;
+    fn get_position() Vec3f;
 
     [Unity("UnityEngine.Transform::set_position", "UnityEngine.Transform::INTERNAL_set_position")]
-    fn set_position(value: Vec3) void;
+    fn set_position(value: Vec3f) void;
 
     [Unity("UnityEngine.Transform::get_rotation", "UnityEngine.Transform::INTERNAL_get_rotation")]
-    fn get_rotation() Quat;
+    fn get_rotation() Quatf;
 
     [Unity("UnityEngine.Transform::set_rotation", "UnityEngine.Transform::INTERNAL_set_rotation")]
-    fn set_rotation(value: Quat) void;
+    fn set_rotation(value: Quatf) void;
 
     [Unity("UnityEngine.Transform::get_localPosition", "UnityEngine.Transform::INTERNAL_get_localPosition", "UnityEngine.Transform::GetLocalPositionInternal")]
-    fn get_localPosition() Vec3;
+    fn get_localPosition() Vec3f;
 
     [Unity("UnityEngine.Transform::set_localPosition", "UnityEngine.Transform::INTERNAL_set_localPosition", "UnityEngine.Transform::SetLocalPositionInternal")]
-    fn set_localPosition(value: Vec3) void;
+    fn set_localPosition(value: Vec3f) void;
 
     [Unity("UnityEngine.Transform::get_localRotation", "UnityEngine.Transform::INTERNAL_get_localRotation", "UnityEngine.Transform::GetLocalRotationInternal")]
-    fn get_localRotation() Quat;
+    fn get_localRotation() Quatf;
 
     [Unity("UnityEngine.Transform::set_localRotation", "UnityEngine.Transform::INTERNAL_set_localRotation", "UnityEngine.Transform::SetLocalRotationInternal")]
-    fn set_localRotation(value: Quat) void;
+    fn set_localRotation(value: Quatf) void;
 
     [Unity("UnityEngine.Transform::get_localScale", "UnityEngine.Transform::INTERNAL_get_localScale", "UnityEngine.Transform::GetLocalScaleInternal")]
-    fn get_localScale() Vec3;
+    fn get_localScale() Vec3f;
 
     [Unity("UnityEngine.Transform::set_localScale", "UnityEngine.Transform::INTERNAL_set_localScale", "UnityEngine.Transform::SetLocalScaleInternal")]
-    fn set_localScale(value: Vec3) void;
+    fn set_localScale(value: Vec3f) void;
 
     [Unity("UnityEngine.Transform::get_localToWorldMatrix", "UnityEngine.Transform::INTERNAL_get_localToWorldMatrix")]
-    fn get_localToWorldMatrix() Mat4;
+    fn get_localToWorldMatrix() Mat4f;
 }
 
 opaque Renderer: Component {
@@ -125,7 +125,7 @@ opaque SkinnedMeshRenderer: Renderer {
 opaque Mesh: Object {
     /// Each bone's inverse as the mesh was bound, in its renderer's order.
     [Unity("UnityEngine.Mesh::GetBindposes", "UnityEngine.Mesh::get_bindposes")]
-    fn get_bindposes() []Mat4;
+    fn get_bindposes() []Mat4f;
 
     [Unity("UnityEngine.Mesh::get_blendShapeCount")]
     fn get_blendShapeCount() i32;
@@ -203,11 +203,11 @@ opaque Camera: Behaviour {
     fn get_rect() Rect;
 
     [Unity("UnityEngine.Camera::get_worldToCameraMatrix", "UnityEngine.Camera::INTERNAL_get_worldToCameraMatrix")]
-    fn get_worldToCameraMatrix() Mat4;
+    fn get_worldToCameraMatrix() Mat4f;
 
     [Unity("UnityEngine.Camera::get_projectionMatrix", "UnityEngine.Camera::INTERNAL_get_projectionMatrix")]
-    fn get_projectionMatrix() Mat4;
+    fn get_projectionMatrix() Mat4f;
 
     [Unity("UnityEngine.Camera::get_nonJitteredProjectionMatrix", "UnityEngine.Camera::INTERNAL_get_nonJitteredProjectionMatrix")]
-    fn get_nonJitteredProjectionMatrix() Mat4;
+    fn get_nonJitteredProjectionMatrix() Mat4f;
 }

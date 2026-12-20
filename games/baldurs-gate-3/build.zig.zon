@@ -2,7 +2,7 @@
     .name = .baldurs_gate_3,
     .version = "0.0.0",
     .fingerprint = 0x025e209b4b9d0372,
-    .minimum_zig_version = "0.18.0-dev.1851+6d8f45aa1",
+    .minimum_zig_version = "0.18.0-dev.1926+f34eb1057",
     .dependencies = .{
         .wraith = .{ .path = ".wraith/zig" },
     },

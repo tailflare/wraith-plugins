@@ -13,9 +13,9 @@ const Skry = wraith.Skry;
 
 const Declared = U.Views;
 const Handle = Engine.Handle;
-const Mat4 = @FieldType(W.Camera, "view");
-const Vec3 = @FieldType(W.Transform, "position");
-const Quat = @FieldType(W.Transform, "rotation");
+const math = @import("wraith_math").Wraith.Math;
+const Mat4f = math.Mat4f;
+const Vec3f = math.Vec3f;
 const gpa = memory.allocator;
 const io = @import("io.zig").io;
 
@@ -209,8 +209,8 @@ fn targetOf(camera: Handle) Handle {
 // Where its picture lands
 
 /// From `camera`'s clip space to the window's.
-fn screenOf(id: u64, camera: Handle) Mat4 {
-    var m: Mat4 = .identity;
+fn screenOf(id: u64, camera: Handle) Mat4f {
+    var m: Mat4f = .identity;
     // Its part of what it renders to
     if (U.Camera.get_rect_find()) |f| {
         const r = f(Scene.ptr(U.Camera, camera));
@@ -249,7 +249,7 @@ fn uvOf(image: Handle) U.Rect {
 }
 
 /// The image's corners on screen, in clip space, with only the part of the texture it shows.
-fn placed(image: Scene.Image) ?Mat4 {
+fn placed(image: Scene.Image) ?Mat4f {
     const rect_of = Declared.rectOf_find() orelse return null;
     const to_world = U.Transform.get_localToWorldMatrix_find() orelse return null;
     const t = Scene.ptr(U.Transform, image.transform);
@@ -266,7 +266,7 @@ fn placed(image: Scene.Image) ?Mat4 {
     }
     const mode: Declared.RenderMode = if (Declared.renderMode_find()) |f| f(Scene.ptr(U.Object, canvas)) else .ScreenSpaceOverlay;
     const camera: Handle = if (mode != .ScreenSpaceCamera) .none else if (Declared.worldCamera_find()) |f| Scene.handle(f(Scene.ptr(U.Object, canvas))) else .none;
-    const a: Vec3, const b: Vec3 = switch (mode) {
+    const a: Vec3f, const b: Vec3f = switch (mode) {
         // Its world is the screen's pixels, as is a camera's canvas without a camera
         .ScreenSpaceCamera, .ScreenSpaceOverlay => if (camera == .none) blk: {
             const w: f32 = @floatFromInt((Declared.screenWidth_find() orelse return null)());
@@ -292,8 +292,8 @@ fn valid(r: U.Rect) bool {
 }
 
 /// From clip space's -1 to 1 to `x0`..`x1` and `y0`..`y1`.
-fn place(x0: f32, y0: f32, x1: f32, y1: f32) Mat4 {
-    var m: Mat4 = .identity;
+fn place(x0: f32, y0: f32, x1: f32, y1: f32) Mat4f {
+    var m: Mat4f = .identity;
     m.m[0] = (x1 - x0) / 2;
     m.m[12] = (x1 + x0) / 2;
     m.m[5] = (y1 - y0) / 2;
@@ -303,7 +303,7 @@ fn place(x0: f32, y0: f32, x1: f32, y1: f32) Mat4 {
 
 // Reading
 
-fn projectionOf(camera: Handle) ?Mat4 {
+fn projectionOf(camera: Handle) ?Mat4f {
     const at = Scene.ptr(U.Camera, camera);
     if (U.Camera.get_nonJitteredProjectionMatrix_find()) |f| return f(at);
     if (U.Camera.get_projectionMatrix_find()) |f| return f(at);
@@ -316,12 +316,12 @@ fn read(entity: W.EntityId, into: *W.Camera) bool {
     const c = Scene.cameraOf(entity) orelse return false;
     if (!Engine.stillIs(c.camera, c.id)) return false;
     const at = Scene.ptr(U.Camera, c.camera);
-    into.view = (U.Camera.get_worldToCameraMatrix_find() orelse return false)(at);
-    into.projection = projectionOf(c.camera) orelse return false;
+    into.view = (U.Camera.get_worldToCameraMatrix_find() orelse return false)(at).cast(f64);
+    into.projection = (projectionOf(c.camera) orelse return false).cast(f64);
     into.fov = if (U.Camera.get_fieldOfView_find()) |f| std.math.degreesToRadians(f(at)) else 0;
     into.near = if (U.Camera.get_nearClipPlane_find()) |f| f(at) else 0;
     into.far = if (U.Camera.get_farClipPlane_find()) |f| f(at) else 0;
-    into.screen = screenOf(c.id, c.camera);
+    into.screen = screenOf(c.id, c.camera).cast(f64);
     return true;
 }
 
@@ -330,7 +330,7 @@ fn writeFov(entity: W.EntityId, to: W.Camera) W.SceneError.Error!void {
     if (std.Thread.getCurrentId() != Scene.main_id) return error.Failed;
     const c = Scene.cameraOf(entity) orelse return error.NotFound;
     if (!Engine.stillIs(c.camera, c.id)) return error.NotFound;
-    U.Camera.set_fieldOfView_find().?(Scene.ptr(U.Camera, c.camera), std.math.radiansToDegrees(to.fov));
+    U.Camera.set_fieldOfView_find().?(Scene.ptr(U.Camera, c.camera), @floatCast(std.math.radiansToDegrees(to.fov)));
 }
 
 // Showing another

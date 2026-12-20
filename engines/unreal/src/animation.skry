@@ -1,0 +1,19 @@
+//! What animation reads of the engine's clips and slots.
+
+internal namespace Unreal.Animation;
+
+/// A `SkeletalMesh`'s skeleton.
+[UnrealOffset("SkeletalMesh:Skeleton")]
+static meshSkeleton: u32;
+
+/// The skeleton a clip plays on.
+[UnrealOffset("AnimationAsset:Skeleton")]
+static assetSkeleton: u32;
+
+/// In seconds.
+[UnrealOffset("AnimSequenceBase:SequenceLength")]
+static sequenceLength: u32;
+
+/// A slot node's name, in an anim blueprint.
+[UnrealOffset("AnimNode_Slot:SlotName")]
+static slotName: u32;

@@ -94,7 +94,7 @@ fn apply(entity: W.EntityId, value: skry.Opt(W.Speed)) W.SceneError.Error!void {
         }
         return;
     };
-    @atomicStore(f32, &ours, if (to.paused) 0 else @max(to.simulation, 0), .release);
+    @atomicStore(f32, &ours, if (to.paused) 0 else @floatCast(@max(to.simulation, 0)), .release);
     if (!@atomicRmw(bool, &on, .Xchg, true, .acq_rel)) {
         // The game may have set it while the hooks were off
         @atomicStore(u32, &game, unknown, .release);

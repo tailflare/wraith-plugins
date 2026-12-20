@@ -1,0 +1,23 @@
+//! What the game's speed reads and writes of the world.
+
+internal namespace Unreal.Speed;
+
+[UnrealOffset("WorldSettings:TimeDilation")]
+static timeDilation: u32;
+
+[UnrealOffset("WorldSettings:MinGlobalTimeDilation")]
+static minDilation: u32;
+
+[UnrealOffset("WorldSettings:MaxGlobalTimeDilation")]
+static maxDilation: u32;
+
+/// Who paused the world, the engine's way, named `Pauser` in older UE4.
+[UnrealOffset("WorldSettings:PauserPlayerState", "WorldSettings:Pauser")]
+static pauser: u32;
+
+[UnrealOffset("Controller:PlayerState")]
+static playerState: u32;
+
+/// Keeps a controller, and its camera, going while it's paused.
+[UnrealOffset("PlayerController:bShouldPerformFullTickWhenPaused")]
+static fullTick: Unreal.UnrealBit;

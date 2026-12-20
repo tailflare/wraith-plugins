@@ -9,16 +9,14 @@ const Places = @import("Places.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
-const Vec3 = math.Vec3;
-const Vec4 = math.Vec4;
-const Quat = math.Quat;
+const Vec3f = math.Vec3f;
+const Vec4f = math.Vec4f;
+const Quatd = math.Quatd;
 
 const Steering = @This();
 
 places: *const Places = undefined,
 scene: W.Scene = .none,
-transforms: W.Components(W.Transform) = .none,
-cameras: W.Components(W.Camera) = .none,
 hook: W.Hook = .none,
 
 /// The camera whose field of view we changed. Only used by the hook's caller.
@@ -46,8 +44,6 @@ pub fn start(s: *Steering, given: W.Api, places: *const Places) void {
     const function = Relink.lookAt_find() orelse return;
     s.places = places;
     s.scene = given.scene();
-    s.transforms = s.scene.components(W.Transform);
-    s.cameras = s.scene.components(W.Camera);
     steering = s;
     s.hook = given.hooks().add(@intFromPtr(function), @intFromPtr(&placed), .{ .original = &original, .direct = true }).get() catch |err| {
         given.log().write(.err, .from("can't hook the game's camera, so it can't be moved"));
@@ -64,23 +60,19 @@ pub fn stop(s: *Steering) void {
 }
 
 /// Leaves the game's own vectors alone, so it continues from where it would have been.
-fn placed(link: *Relink.CameraLink, eye: ?*const Vec4, target: ?*const Vec4, up: ?*const Vec4, roll: f32, cull: bool, keep: bool) callconv(.c) void {
+fn placed(link: *Relink.CameraLink, eye: ?*const Vec4f, target: ?*const Vec4f, up: ?*const Vec4f, roll: f32, cull: bool, keep: bool) callconv(.c) void {
     const call: Relink.lookAt_fn = @ptrFromInt(original);
     const s = steering;
     if (link.camera) |camera| if (camera == s.places.cameraNow()) if (eye) |e| if (target) |t| if (up) |u| {
-        const game = s.places.camera.?;
         const view: View = .{ .eye = e.*, .target = t.*, .up = u.*, .roll = roll };
-        const drawn = s.scene.drawnFrom(game);
-        const lens: W.Camera = .{ .view = camera.view, .projection = camera.projection, .fov = s.fovOf(camera), .near = camera.near, .far = camera.far };
-        const to: ?W.Transform, const fov: ?f32 = if (drawn == game)
-            .{ s.transforms.edited(game, .from(placeOf(view))).get(), if (s.cameras.edited(game, .from(lens)).get()) |x| x.fov else null }
-        else
-            .{ s.transforms.edited(drawn, .none).get() orelse s.transforms.raw(drawn).get(), if (s.cameras.edited(drawn, .none).get() orelse s.cameras.raw(drawn).get()) |x| x.fov else null };
-        s.setFov(camera, fov);
-        if (to) |x| {
-            const moved = seen(view, x);
-            return call(link, &moved.eye, &moved.target, &moved.up, moved.roll, cull, keep);
-        }
+        const lens: W.Camera = .{ .view = camera.view.cast(f64), .projection = camera.projection.cast(f64), .fov = s.fovOf(camera), .near = camera.near, .far = camera.far };
+        const drawn = s.scene.drawnAs(s.places.camera.?, placeOf(view), lens).get() orelse {
+            s.setFov(camera, null);
+            return call(link, eye, target, up, roll, cull, keep);
+        };
+        s.setFov(camera, @floatCast(drawn.lens.fov));
+        const moved = seen(view, drawn.place);
+        return call(link, &moved.eye, &moved.target, &moved.up, moved.roll, cull, keep);
     };
     call(link, eye, target, up, roll, cull, keep);
 }
@@ -109,9 +101,9 @@ fn zoom(camera: *Relink.RenderCamera, fov: f32) void {
 
 /// What the game places it with, each aligned to 16 bytes.
 const View = struct {
-    eye: Vec4 align(16),
-    target: Vec4 align(16),
-    up: Vec4 align(16),
+    eye: Vec4f align(16),
+    target: Vec4f align(16),
+    up: Vec4f align(16),
 
     /// Tipped by this too, in radians.
     roll: f32,
@@ -119,20 +111,21 @@ const View = struct {
 
 /// Where `view` puts the camera, as its `Transform` has it. Unturned, it looks down -Z.
 fn placeOf(view: View) W.Transform {
-    const back = view.eye.xyz().sub(view.target.xyz()).normalize();
-    const right = view.up.xyz().cross(back).normalize();
-    const turn = Quat.fromAxes(right, back.cross(right), back);
-    return .{ .position = view.eye.xyz(), .rotation = Quat.fromAxisAngle(.init(0, 0, 1), view.roll).mul(turn).normalize() };
+    const eye = view.eye.xyz().cast(f64);
+    const back = eye.sub(view.target.xyz().cast(f64)).normalize();
+    const right = view.up.xyz().cast(f64).cross(back).normalize();
+    const turn = Quatd.fromAxes(right, back.cross(right), back);
+    return .{ .position = eye, .rotation = Quatd.fromAxisAngle(.init(0, 0, 1), view.roll).mul(turn).normalize() };
 }
 
 /// `view` with the camera at `to`, at the game's distance, as it may depend on that.
 fn seen(view: View, to: W.Transform) View {
-    const ahead = view.target.xyz().sub(view.eye.xyz());
+    const ahead = view.target.xyz().sub(view.eye.xyz()).cast(f64);
     const away = to.rotation.rotate(.init(0, 0, -1)).scale(@max(ahead.length(), 0.01));
     return .{
-        .eye = to.position.withW(view.eye.w),
-        .target = to.position.add(away).withW(view.target.w),
-        .up = to.rotation.rotate(.init(0, 1, 0)).withW(view.up.w),
+        .eye = to.position.withW(view.eye.w).cast(f32),
+        .target = to.position.add(away).withW(view.target.w).cast(f32),
+        .up = to.rotation.rotate(.init(0, 1, 0)).withW(view.up.w).cast(f32),
         .roll = 0,
     };
 }
@@ -141,6 +134,6 @@ test "where the game puts its camera comes back as it was" {
     const view: View = .{ .eye = .init(1, 2, 3, 1), .target = .init(1, 2, -1, 1), .up = .init(0, 1, 0, 0), .roll = 0 };
     const same = seen(view, placeOf(view));
     try std.testing.expect(same.eye.approxEql(view.eye, 1e-6) and same.target.approxEql(view.target, 1e-5) and same.up.approxEql(view.up, 1e-5));
-    const moved = seen(view, .{ .position = .init(10, 0, 0), .rotation = Quat.fromAxisAngle(.init(0, 1, 0), std.math.pi) });
+    const moved = seen(view, .{ .position = .init(10, 0, 0), .rotation = Quatd.fromAxisAngle(.init(0, 1, 0), std.math.pi) });
     try std.testing.expect(moved.eye.approxEql(.init(10, 0, 0, 1), 1e-6) and moved.target.approxEql(.init(10, 0, 4, 1), 1e-5));
 }

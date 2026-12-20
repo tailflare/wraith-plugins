@@ -1280,9 +1280,9 @@ fn readTransform(entity: W.EntityId, into: *W.Transform) bool {
     const node = nodeOf(entity) orelse return false;
     if (!Engine.stillIs(node.transform, node.transform_id)) return false;
     const at = ptr(U.Transform, node.transform);
-    into.position = (U.Transform.get_position_find() orelse return false)(at);
-    into.rotation = (U.Transform.get_rotation_find() orelse return false)(at);
-    if (U.Transform.get_localScale_find()) |f| into.scale = f(at);
+    into.position = (U.Transform.get_position_find() orelse return false)(at).cast(f64);
+    into.rotation = (U.Transform.get_rotation_find() orelse return false)(at).cast(f64);
+    if (U.Transform.get_localScale_find()) |f| into.scale = f(at).cast(f64);
     return true;
 }
 
@@ -1299,8 +1299,8 @@ fn readBounds(entity: W.EntityId, into: *W.Bounds) bool {
         const x = attached.get(c) orelse continue;
         if (classes.items[x.class].role != .mesh or !Engine.stillIs(x.component, c)) continue;
         const box = f(ptr(U.Renderer, x.component));
-        const min = box.center.sub(box.extents);
-        const max = box.center.add(box.extents);
+        const min = box.center.sub(box.extents).cast(f64);
+        const max = box.center.add(box.extents).cast(f64);
         into.* = if (any) .{ .min = into.min.min(min), .max = into.max.max(max) } else .{ .min = min, .max = max };
         any = true;
     }
@@ -1313,7 +1313,7 @@ fn writeTransform(entity: W.EntityId, to: W.Transform) !void {
     const node = nodeOf(entity) orelse return error.NotFound;
     if (!Engine.stillIs(node.transform, node.transform_id)) return error.NotFound;
     const at = ptr(U.Transform, node.transform);
-    if (U.Transform.set_position_find()) |f| f(at, to.position);
-    if (U.Transform.set_rotation_find()) |f| f(at, to.rotation);
-    if (U.Transform.set_localScale_find()) |f| f(at, to.scale);
+    if (U.Transform.set_position_find()) |f| f(at, to.position.cast(f32));
+    if (U.Transform.set_rotation_find()) |f| f(at, to.rotation.cast(f32));
+    if (U.Transform.set_localScale_find()) |f| f(at, to.scale.cast(f32));
 }

@@ -1,0 +1,66 @@
+//! What opening a texture reads of the engine's.
+
+internal namespace Unreal.Textures;
+
+/// A material instance's `TextureParameterValue`s.
+[UnrealOffset("MaterialInstance:TextureParameterValues")]
+static params: u32;
+
+[UnrealOffset("MaterialInstance:Parent")]
+static parent: u32;
+
+/// A parameter's name, an `FName` first in its info from 4.19.
+[UnrealOffset("TextureParameterValue:ParameterInfo", "TextureParameterValue:ParameterName")]
+static paramName: u32;
+
+[UnrealOffset("TextureParameterValue:ParameterValue")]
+static paramValue: u32;
+
+/// A base material's textures, 4.26 to 5.1.
+[UnrealOffset("Material:CachedExpressionData")]
+static cached: u32;
+
+[UnrealOffset("MaterialCachedExpressionData:ReferencedTextures")]
+static referenced: u32;
+
+/// Its textures by name, a `TArray` of `MaterialTextureInfo`.
+[UnrealOffset("MaterialInterface:TextureStreamingData")]
+static streaming: u32;
+
+[UnrealOffset("MaterialTextureInfo:TextureName")]
+static infoName: u32;
+
+[UnrealOffset("PaperSprite:BakedSourceTexture", "PaperSprite:SourceTexture")]
+static spriteTexture: u32;
+
+/// Its corner and size in its texture, `Vector2D`s.
+[UnrealOffset("PaperSprite:BakedSourceUV", "PaperSprite:SourceUV")]
+static spriteCorner: u32;
+
+[UnrealOffset("PaperSprite:BakedSourceDimension", "PaperSprite:SourceDimension")]
+static spriteSize: u32;
+
+[UnrealOffset("SlateBrush:ResourceObject")]
+static brushResource: u32;
+
+[UnrealOffset("SlateBrushAsset:Brush")]
+static brushAsset: u32;
+
+[UnrealOffset("/Script/UMG.Image:Brush")]
+static imageBrush: u32;
+
+/// A font's pages, a `TArray` of textures.
+[UnrealOffset("Font:Textures")]
+static fontPages: u32;
+
+[UnrealOffset("TextureRenderTarget2D:SizeX")]
+static targetWidth: u32;
+
+[UnrealOffset("TextureRenderTarget2D:SizeY")]
+static targetHeight: u32;
+
+[UnrealOffset("Texture2DDynamic:SizeX")]
+static dynamicWidth: u32;
+
+[UnrealOffset("Texture2DDynamic:SizeY")]
+static dynamicHeight: u32;

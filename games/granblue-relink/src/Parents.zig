@@ -8,7 +8,7 @@ const Skeletons = @import("Skeletons.zig");
 const Relink = @import("granbluerelink").GranblueRelink;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
-const Mat4 = @import("wraith_math").Wraith.Math.Mat4;
+const Mat4f = @import("wraith_math").Wraith.Math.Mat4f;
 const Actor = Relink.Actor;
 const Node = Relink.Node;
 
@@ -213,7 +213,7 @@ fn hold(x: *One, over: *Actor) void {
     x.joint = wholeOn(at, theirs) orelse x.joint;
 }
 
-fn wholeOn(at: Mat4, theirs: []const Node) ?u32 {
+fn wholeOn(at: Mat4f, theirs: []const Node) ?u32 {
     for (theirs, 0..) |*joint, i| if (joint.world.approxEql(at, same)) return @intCast(i);
     return null;
 }
@@ -311,7 +311,7 @@ test actorIn {
 test copy {
     const testing = std.testing;
     const at = struct {
-        fn at(x: f32) Mat4 {
+        fn at(x: f32) Mat4f {
             return .translation(.init(x, 0, 0));
         }
     }.at;

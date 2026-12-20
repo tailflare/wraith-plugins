@@ -1,22 +1,22 @@
 namespace GranblueRelink;
 use Wraith;
 
-// Transforms. The game's matrices are for row vectors like `Math.Mat4`, and its angles are in radians
+// Transforms. The game's matrices are for row vectors like `Math.Mat4f`, and its angles are in radians
 
 /// A joint's place, or a whole model's.
 [Size(0x110)]
 struct Node {
     /// In the world, worked out from the rest.
-    [Offset(0x00)] world: Math.Mat4,
+    [Offset(0x00)] world: Math.Mat4f,
 
     /// Within `parent`, as are the rest.
-    [Offset(0x40)] position: Math.Vec3,
+    [Offset(0x40)] position: Math.Vec3f,
 
-    [Offset(0x50)] rotation: Math.Quat,
-    [Offset(0x60)] scale: Math.Vec3,
+    [Offset(0x50)] rotation: Math.Quatf,
+    [Offset(0x60)] scale: Math.Vec3f,
 
     /// Turned about x, then y, then z. Some make `rotation` from it each time.
-    [Offset(0x80)] angles: Math.Vec3,
+    [Offset(0x80)] angles: Math.Vec3f,
 
     [Offset(0xF8)] parent: ?*Node,
 
@@ -40,10 +40,10 @@ trait Model {
     [Slot(26)] fn jointCount() i32;
 
     /// The center of its bounding box, in the world. `out` must be aligned to 16 bytes, like the next one's.
-    [Slot(80)] fn boxMiddle(out: *Math.Vec4) *Math.Vec4;
+    [Slot(80)] fn boxMiddle(out: *Math.Vec4f) *Math.Vec4f;
 
     /// From its middle to its corner. Nothing for one with no mesh.
-    [Slot(81)] fn boxHalf(out: *Math.Vec4) *Math.Vec4;
+    [Slot(81)] fn boxHalf(out: *Math.Vec4f) *Math.Vec4f;
 }
 
 /// A model drawn from its joints. Others have a different layout, so check its vtable is `skinnedVtable`.
@@ -66,7 +66,7 @@ struct Skin {
 }
 
 /// Indexed by joint.
-struct Binds { [Offset(0x78)] inverse: ?*Math.Mat4 }
+struct Binds { [Offset(0x78)] inverse: ?*Math.Mat4f }
 
 /// Where a `SkinnedModel`'s vtable is.
 [At(Sig("48 8D 0D ?? ?? ?? ?? 48 89 08 C7 40 08 FF FF FF FF C6 40 0C 00", Rip))]
@@ -81,10 +81,10 @@ struct Behavior { [Offset(0x28)] parts: ?*Parts }
 
 [Size(0x9F0)]
 struct RenderCamera {
-    [Offset(0x00)] view: Math.Mat4,
+    [Offset(0x00)] view: Math.Mat4f,
 
     /// Without TAA's jitter, which the one at 0x40 includes: 0x940 divided by the size at 0x998.
-    [Offset(0x100)] projection: Math.Mat4,
+    [Offset(0x100)] projection: Math.Mat4f,
 
     [Offset(0x9A0)] near: f32,
     [Offset(0x9A4)] far: f32,
@@ -101,7 +101,7 @@ struct CameraLink { camera: ?*RenderCamera }
 
 /// Puts `link`'s camera at `eye`, looking at `target`, then tips it by `roll`, in radians.
 [At(Sig("E8 ?? ?? ?? ?? C5 F8 29 7C 24 ?? 48 8D 4C 24", Rip))]
-fn lookAt(link: *CameraLink, eye: ?*const Math.Vec4, target: ?*const Math.Vec4, up: ?*const Math.Vec4, roll: f32, cull: bool, keepPrevious: bool) void;
+fn lookAt(link: *CameraLink, eye: ?*const Math.Vec4f, target: ?*const Math.Vec4f, up: ?*const Math.Vec4f, roll: f32, cull: bool, keepPrevious: bool) void;
 
 /// Which of them the game's drawn from.
 struct DrawnCamera { index: i32 }

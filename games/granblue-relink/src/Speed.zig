@@ -93,7 +93,7 @@ pub fn stop(s: *Speed) void {
 fn apply(s: *Speed, entity: W.EntityId, value: skry.Opt(W.Speed)) !void {
     const given: ?W.Speed = value.get();
     const asked: W.Speed = given orelse .{};
-    const to: f32 = if (asked.paused) 0 else @max(asked.simulation, 0);
+    const to: f32 = if (asked.paused) 0 else @floatCast(@max(asked.simulation, 0));
     if (entity == W.game_entity) return @atomicStore(f32, &s.ours, to, .monotonic);
     s.tasks.toPhase(W.Update, .before).check() catch return error.Failed;
     defer s.tasks.toWorker().check() catch {};

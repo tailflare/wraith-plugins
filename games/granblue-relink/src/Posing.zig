@@ -12,7 +12,7 @@ const Relink = @import("granbluerelink").GranblueRelink;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
-const Mat4 = math.Mat4;
+const Mat4d = math.Mat4d;
 const Actor = Relink.Actor;
 const Node = Relink.Node;
 
@@ -41,8 +41,8 @@ targets: std.ArrayList(Target) = .empty,
 before: std.ArrayList(Target) = .empty,
 
 // A model's computed joints, then those of its parent, from the game and posed
-worlds: std.ArrayList(Mat4) = .empty,
-body: std.ArrayList(Mat4) = .empty,
+worlds: std.ArrayList(Mat4d) = .empty,
+body: std.ArrayList(Mat4d) = .empty,
 
 /// The joint in `body` with each number. If two share one, the first.
 numbered: [0x1000]u16 = undefined,
@@ -188,7 +188,7 @@ fn skinOf(model: *Relink.Model) *Relink.SkinnedModel {
 }
 
 /// The joints are still the game's while one is held.
-pub const Held = struct { is: bool = false, worlds: ?[]const Mat4 = null };
+pub const Held = struct { is: bool = false, worlds: ?[]const Mat4d = null };
 
 /// The posed joints of `actor`, if it is posed, held until released.
 pub fn holdWorlds(p: *Posing, actor: *const Actor, joints: []const Node) Held {
@@ -204,7 +204,7 @@ pub fn letGo(p: *Posing, held: Held) void {
     if (held.is) p.lock.unlock(io);
 }
 
-fn pose(p: *Posing, t: *const Target, joints: []const Node) error{OutOfMemory}!?[]const Mat4 {
+fn pose(p: *Posing, t: *const Target, joints: []const Node) error{OutOfMemory}!?[]const Mat4d {
     const a = memory.allocator;
     try copy(a, &p.worlds, joints);
     var any = false;
@@ -212,7 +212,7 @@ fn pose(p: *Posing, t: *const Target, joints: []const Node) error{OutOfMemory}!?
         const theirs = Skeletons.jointsOf(on.actor);
         try copy(a, &p.body, theirs);
         if (p.skeletons.pose(on.entity, on.actor, theirs, p.body.items)) {
-            follow(p.worlds.items, joints, if (Places.nodeOf(t.actor)) |root| root.world else null, theirs, p.body.items, &p.numbered);
+            follow(p.worlds.items, joints, if (Places.nodeOf(t.actor)) |root| root.world.cast(f64) else null, theirs, p.body.items, &p.numbered);
             any = true;
         }
     }
@@ -222,20 +222,20 @@ fn pose(p: *Posing, t: *const Target, joints: []const Node) error{OutOfMemory}!?
     return if (any) p.worlds.items else null;
 }
 
-fn copy(a: std.mem.Allocator, to: *std.ArrayList(Mat4), joints: []const Node) error{OutOfMemory}!void {
+fn copy(a: std.mem.Allocator, to: *std.ArrayList(Mat4d), joints: []const Node) error{OutOfMemory}!void {
     try to.resize(a, joints.len);
-    for (to.items, joints) |*world, *joint| world.* = joint.world;
+    for (to.items, joints) |*world, *joint| world.* = joint.world.cast(f64);
 }
 
 /// Moves `worlds` along with the joints they're on, from `theirs` to `posed`. Any that match no joint follow `root`.
-fn follow(worlds: []Mat4, joints: []const Node, root: ?Mat4, theirs: []const Node, posed: []const Mat4, numbered: *[0x1000]u16) void {
+fn follow(worlds: []Mat4d, joints: []const Node, root: ?Mat4d, theirs: []const Node, posed: []const Mat4d, numbered: *[0x1000]u16) void {
     @memset(numbered, none);
     for (theirs, 0..) |*x, i| {
         const at = &numbered[numberOf(x)];
         if (at.* == none) at.* = @intCast(i);
     }
     const whole: ?usize = if (root) |r| for (theirs, 0..) |*x, i| {
-        if (x.world.approxEql(r, same)) break i;
+        if (x.world.cast(f64).approxEql(r, same)) break i;
     } else null else null;
     for (worlds, joints) |*world, *joint| {
         var at: ?*const Node = joint;
@@ -246,9 +246,9 @@ fn follow(worlds: []Mat4, joints: []const Node, root: ?Mat4, theirs: []const Nod
             at = if (Skeletons.parentOf(joints, x)) |i| &joints[i] else null;
         } else null;
         const i = copied orelse whole orelse continue;
-        if (std.meta.eql(theirs[i].world, posed[i])) continue;
-        const undo = theirs[i].world.inverse() orelse continue;
-        world.* = joint.world.mul(undo.mul(posed[i]));
+        if (std.meta.eql(theirs[i].world.cast(f64), posed[i])) continue;
+        const undo = theirs[i].world.cast(f64).inverse() orelse continue;
+        world.* = joint.world.cast(f64).mul(undo.mul(posed[i]));
     }
 }
 
@@ -280,9 +280,9 @@ fn skinned(skin: *Relink.SkinnedModel, frame: u32) callconv(.c) void {
     // Back to the game's, as its parent's are no longer needed
     copy(memory.allocator, &p.body, joints) catch return call(skin, frame);
     defer for (joints, p.body.items) |*joint, world| {
-        joint.world = world;
+        joint.world = world.cast(f32);
     };
-    for (joints, worlds) |*joint, world| joint.world = world;
+    for (joints, worlds) |*joint, world| joint.world = world.cast(f32);
     // So it shows while the game's stopped too
     skin.isStale = true;
     t.skinned = true;
@@ -292,34 +292,34 @@ fn skinned(skin: *Relink.SkinnedModel, frame: u32) callconv(.c) void {
 test follow {
     const testing = std.testing;
     const at = struct {
-        fn at(x: f32, y: f32) Mat4 {
+        fn at(x: f64, y: f64) Mat4d {
             return .translation(.init(x, y, 0));
         }
     }.at;
     var theirs: [2]Node = @splat(std.mem.zeroes(Node));
-    for (&theirs, [_]i16{ 1, 2 }, [_]Mat4{ at(0, 0), at(0, 1) }) |*x, number, world| {
+    for (&theirs, [_]i16{ 1, 2 }, [_]Mat4d{ at(0, 0), at(0, 1) }) |*x, number, world| {
         x.number = number;
-        x.world = world;
+        x.world = world.cast(f32);
     }
     // The second's moved by 5
-    const posed = [_]Mat4{ at(0, 0), at(5, 1) };
+    const posed = [_]Mat4d{ at(0, 0), at(5, 1) };
     var joints: [4]Node = @splat(std.mem.zeroes(Node));
     // Copies of both, one attached to the second, and one with only the first's number
-    for (&joints, [_]i16{ 2, 1, 9, 1 }, [_]Mat4{ at(0, 1), at(0, 0), at(0, 3), at(7, 7) }) |*x, number, world| {
+    for (&joints, [_]i16{ 2, 1, 9, 1 }, [_]Mat4d{ at(0, 1), at(0, 0), at(0, 3), at(7, 7) }) |*x, number, world| {
         x.number = number;
-        x.world = world;
+        x.world = world.cast(f32);
     }
     joints[2].parent = &joints[0];
-    var worlds: [4]Mat4 = undefined;
+    var worlds: [4]Mat4d = undefined;
     var numbered: [0x1000]u16 = undefined;
-    for (&worlds, &joints) |*world, *x| world.* = x.world;
+    for (&worlds, &joints) |*world, *x| world.* = x.world.cast(f64);
     follow(&worlds, &joints, null, &theirs, &posed, &numbered);
-    for (worlds, [_]Mat4{ at(5, 1), at(0, 0), at(5, 3), at(7, 7) }) |got, want| try testing.expect(got.approxEql(want, 1e-5));
+    for (worlds, [_]Mat4d{ at(5, 1), at(0, 0), at(5, 3), at(7, 7) }) |got, want| try testing.expect(got.approxEql(want, 1e-5));
     // Everything attached to the second, whatever its joints are
     for (&worlds, &joints) |*world, *x| {
         x.number = 50;
-        world.* = x.world;
+        world.* = x.world.cast(f64);
     }
     follow(&worlds, &joints, at(0, 1), &theirs, &posed, &numbered);
-    for (worlds, [_]Mat4{ at(5, 1), at(5, 0), at(5, 3), at(12, 7) }) |got, want| try testing.expect(got.approxEql(want, 1e-5));
+    for (worlds, [_]Mat4d{ at(5, 1), at(5, 0), at(5, 3), at(12, 7) }) |got, want| try testing.expect(got.approxEql(want, 1e-5));
 }

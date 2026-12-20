@@ -1,0 +1,244 @@
+//! Unreal's reflection, for plugins to call and read. Calls are the game thread's only.
+
+namespace Unreal;
+use Wraith.Math;
+
+/// A UFunction, the first of `functions` found. Instance functions take the object first.
+///
+///     [Unreal("Actor:K2_GetActorLocation")] fn location() Vec3d;
+///
+/// Vectors are doubles, converted for UE4. A pointer takes an out or ref param.
+[Locates, On(fn)]
+attribute Unreal { functions: []string }
+
+/// A property's or param's offset, or an `UnrealBit` for a bool. The first found counts.
+///
+///     [UnrealOffset("Actor:RootComponent")] static rootOffset: u32;
+///     [UnrealOffset("CameraModifier:BlueprintModifyCamera:FOV")] static fovOffset: u32;
+///     [UnrealOffset("Actor:bHidden")] static hidden: UnrealBit;
+///     [UnrealOffset("MinimalViewInfo:AspectRatio")] static aspectOffset: u32;
+///     [UnrealOffset("WorldSettings:PauserPlayerState", "WorldSettings:Pauser")] static pauserOffset: u32;
+[Locates, On(static)]
+attribute UnrealOffset { properties: []string }
+
+/// A bool property's byte, and its bit there.
+struct UnrealBit {
+    offset: u32,
+    mask: u8,
+}
+
+error UnrealError {
+    /// Unreal's reflection isn't found yet.
+    NotRunning,
+
+    /// An object given isn't live.
+    NotFound,
+
+    /// Called off the game thread.
+    NotGameThread,
+}
+
+
+/// In degrees.
+struct Rotator { pitch: f64, yaw: f64, roll: f64 }
+
+[Align(16)]
+struct Transform {
+    rotation: Quatd,
+    [Align(16)] translation: Vec3d,
+    [Align(16)] scale: Vec3d,
+}
+
+/// A list the engine holds.
+struct TArray<T> { data: ?*T, num: i32, max: i32 }
+
+opaque Object {}
+
+opaque Actor: Object {
+    [Unreal("Actor:GetTransform")]
+    fn GetTransform() UnrealError!Transform;
+
+    /// Moves it at once, through anything in the way.
+    [Unreal("Actor:K2_SetActorTransform")]
+    fn K2_SetActorTransform(newTransform: Transform, sweep: bool, teleport: bool) UnrealError!bool;
+
+    [Unreal("Actor:K2_DestroyActor")]
+    fn K2_DestroyActor() UnrealError!void;
+}
+
+opaque ActorComponent: Object {
+    [Unreal("ActorComponent:SetTickableWhenPaused")]
+    fn SetTickableWhenPaused(tickableWhenPaused: bool) UnrealError!void;
+}
+
+opaque SceneComponent: ActorComponent {
+    /// Where it is in the world.
+    [Unreal("SceneComponent:K2_GetComponentToWorld")]
+    fn K2_GetComponentToWorld() UnrealError!Transform;
+
+    [Unreal("SceneComponent:K2_SetWorldTransform")]
+    fn K2_SetWorldTransform(newTransform: Transform, sweep: bool, teleport: bool) UnrealError!void;
+
+    [Unreal("SceneComponent:IsVisible")]
+    fn IsVisible() UnrealError!bool;
+}
+
+opaque SkinnedMeshComponent: SceneComponent {
+    [Unreal("SkinnedMeshComponent:GetNumBones")]
+    fn GetNumBones() UnrealError!i32;
+
+    [Unreal("SkinnedMeshComponent:GetBoneName")]
+    fn GetBoneName(boneIndex: i32) UnrealError!string;
+
+    /// Empty for a root.
+    [Unreal("SkinnedMeshComponent:GetParentBone")]
+    fn GetParentBone(boneName: string) UnrealError!string;
+
+    /// 1 for the most detail, 0 for the game's choice.
+    [Unreal("SkinnedMeshComponent:SetForcedLOD")]
+    fn SetForcedLOD(inNewForcedLOD: i32) UnrealError!void;
+}
+
+opaque SkeletalMeshComponent: SkinnedMeshComponent {
+    /// Over the animation's, till it's set again with `removeZeroWeight`.
+    [Unreal("SkeletalMeshComponent:SetMorphTarget")]
+    fn SetMorphTarget(morphTargetName: string, value: f32, removeZeroWeight: bool) UnrealError!void;
+}
+
+opaque AnimInstance: Object {
+    /// What the animation has a curve at, like a blend shape's.
+    [Unreal("AnimInstance:GetCurveValue")]
+    fn GetCurveValue(curveName: string) UnrealError!f32;
+
+    /// A montage of `asset` playing in the slot.
+    [Unreal("AnimInstance:PlaySlotAnimationAsDynamicMontage")]
+    fn PlaySlotAnimationAsDynamicMontage(asset: ?*Object, slotNodeName: string, blendInTime: f32, blendOutTime: f32, inPlayRate: f32, loopCount: i32, blendOutTriggerTime: f32) UnrealError!?*Object;
+
+    [Unreal("AnimInstance:Montage_SetPosition")]
+    fn Montage_SetPosition(montage: ?*Object, newPosition: f32) UnrealError!void;
+
+    [Unreal("AnimInstance:Montage_SetPlayRate")]
+    fn Montage_SetPlayRate(montage: ?*Object, newPlayRate: f32) UnrealError!void;
+
+    [Unreal("AnimInstance:Montage_IsPlaying")]
+    fn Montage_IsPlaying(montage: ?*Object) UnrealError!bool;
+
+    [Unreal("AnimInstance:Montage_Stop")]
+    fn Montage_Stop(inBlendOutTime: f32, montage: ?*Object) UnrealError!void;
+}
+
+opaque Widget: Object {
+    /// An `ESlateVisibility`.
+    [Unreal("Widget:GetVisibility")]
+    fn GetVisibility() UnrealError!u8;
+
+    [Unreal("Widget:SetVisibility")]
+    fn SetVisibility(inVisibility: u8) UnrealError!void;
+}
+
+opaque UserWidget: Widget {
+    [Unreal("UserWidget:IsInViewport")]
+    fn IsInViewport() UnrealError!bool;
+}
+
+opaque GameUserSettings: Object {
+    [Unreal("GameUserSettings:GetGameUserSettings")]
+    static fn GetGameUserSettings() UnrealError!?*GameUserSettings;
+
+    [Unreal("GameUserSettings:IsHDREnabled")]
+    fn IsHDREnabled() UnrealError!bool;
+}
+
+opaque AnimSequenceBase: Object {
+    /// In seconds.
+    [Unreal("AnimSequenceBase:GetPlayLength", "AnimationAsset:GetPlayLength")]
+    fn GetPlayLength() UnrealError!f32;
+}
+
+opaque Texture2D: Object {
+    [Unreal("Texture2D:Blueprint_GetSizeX")]
+    fn Blueprint_GetSizeX() UnrealError!i32;
+
+    [Unreal("Texture2D:Blueprint_GetSizeY")]
+    fn Blueprint_GetSizeY() UnrealError!i32;
+
+    /// Streams in all its mips, and holds them for `seconds`.
+    [Unreal("Texture2D:SetForceMipLevelsToBeResident")]
+    fn SetForceMipLevelsToBeResident(seconds: f32) UnrealError!void;
+}
+
+opaque CameraComponent: SceneComponent {
+    /// Horizontal, in degrees.
+    [Unreal("CameraComponent:SetFieldOfView")]
+    fn SetFieldOfView(fov: f32) UnrealError!void;
+}
+
+opaque GameplayStatics: Object {
+    /// An actor of `actorClass`, made but not yet begun, till `FinishSpawningActor`.
+    [Unreal("GameplayStatics:BeginDeferredActorSpawnFromClass")]
+    static fn BeginDeferredActorSpawnFromClass(worldContextObject: ?*Object, actorClass: ?*Object, spawnTransform: Transform, collisionHandlingOverride: u8, owner: ?*Actor) UnrealError!?*Actor;
+
+    [Unreal("GameplayStatics:FinishSpawningActor")]
+    static fn FinishSpawningActor(actor: ?*Actor, spawnTransform: Transform) UnrealError!?*Actor;
+
+    [Unreal("GameplayStatics:GetPlayerCameraManager")]
+    static fn GetPlayerCameraManager(worldContextObject: ?*Object, playerIndex: i32) UnrealError!?*PlayerCameraManager;
+
+    [Unreal("GameplayStatics:GetPlayerController")]
+    static fn GetPlayerController(worldContextObject: ?*Object, playerIndex: i32) UnrealError!?*Actor;
+
+    /// A new object of `objectClass` in `outer`.
+    [Unreal("GameplayStatics:SpawnObject")]
+    static fn SpawnObject(objectClass: ?*Object, outer: ?*Object) UnrealError!?*Object;
+}
+
+opaque PlayerCameraManager: Actor {
+    /// A new modifier of `modifierClass`, run each frame after the game's camera code.
+    [Unreal("PlayerCameraManager:AddNewCameraModifier")]
+    fn AddNewCameraModifier(modifierClass: ?*Object) UnrealError!?*Object;
+
+    [Unreal("PlayerCameraManager:RemoveCameraModifier")]
+    fn RemoveCameraModifier(modifierToRemove: ?*Object) UnrealError!bool;
+}
+
+opaque WidgetLayoutLibrary: Object {
+    /// In pixels.
+    [Unreal("WidgetLayoutLibrary:GetViewportSize")]
+    static fn GetViewportSize(worldContextObject: ?*Object) UnrealError!Vec2d;
+}
+
+opaque KismetSystemLibrary: Object {
+    /// On the next update.
+    [Unreal("KismetSystemLibrary:CollectGarbage")]
+    static fn CollectGarbage() UnrealError!void;
+
+    /// Like `4.27.2-0+++UE4+Release-4.27`.
+    [Unreal("KismetSystemLibrary:GetEngineVersion")]
+    static fn GetEngineVersion() UnrealError!string;
+
+    /// Runs `command` as the console would, in `worldContextObject`'s world.
+    [Unreal("KismetSystemLibrary:ExecuteConsoleCommand")]
+    static fn ExecuteConsoleCommand(worldContextObject: ?*Object, command: string, specificPlayer: ?*Object) UnrealError!void;
+
+    /// From 4.22.
+    [Unreal("KismetSystemLibrary:GetConsoleVariableIntValue")]
+    static fn GetConsoleVariableIntValue(variableName: string) UnrealError!i32;
+
+    /// From 4.22.
+    [Unreal("KismetSystemLibrary:GetConsoleVariableFloatValue")]
+    static fn GetConsoleVariableFloatValue(variableName: string) UnrealError!f32;
+
+    /// From 4.22.
+    [Unreal("KismetSystemLibrary:GetConsoleVariableBoolValue")]
+    static fn GetConsoleVariableBoolValue(variableName: string) UnrealError!bool;
+
+    /// The box around `component`, as its middle and half its size.
+    [Unreal("KismetSystemLibrary:GetComponentBounds")]
+    static fn GetComponentBounds(component: ?*SceneComponent, origin: *Vec3d, boxExtent: *Vec3d) UnrealError!void;
+}
+
+opaque KismetStringLibrary: Object {
+    /// An `FString`, `sourceString` padded with spaces to `chCount` characters.
+    [Unreal("KismetStringLibrary:LeftPad")]
+    static fn LeftPad(sourceString: TArray<u16>, chCount: i32) UnrealError!TArray<u16>;
+}

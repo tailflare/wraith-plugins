@@ -1,0 +1,17 @@
+//! What hiding the HUD reads of the player's HUD and widgets.
+
+internal namespace Unreal.Hud;
+
+[UnrealOffset("PlayerController:MyHUD")]
+static myHud: u32;
+
+[UnrealOffset("HUD:bShowHUD")]
+static showHud: Unreal.UnrealBit;
+
+/// Where a widget sits in its parent, null for one at the top.
+[UnrealOffset("Widget:Slot")]
+static slot: u32;
+
+/// What `SetVisibility` writes.
+[UnrealOffset("Widget:Visibility")]
+static visibility: u32;

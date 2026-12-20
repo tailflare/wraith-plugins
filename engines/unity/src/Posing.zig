@@ -13,9 +13,9 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
 const Handle = Engine.Handle;
-const Mat4 = @FieldType(W.Camera, "view");
-const Vec3 = @FieldType(W.Transform, "position");
-const Quat = @FieldType(W.Transform, "rotation");
+const Mat4d = @FieldType(W.Camera, "view");
+const Vec3d = @FieldType(W.Transform, "position");
+const Quatd = @FieldType(W.Transform, "rotation");
 const gpa = memory.allocator;
 const io = @import("io.zig").io;
 
@@ -62,10 +62,10 @@ var written_shapes: std.ArrayList(WrittenShape) = .empty;
 /// What an update works on, kept for the next.
 var entities: std.ArrayList(W.EntityId) = .empty;
 
-var input: std.ArrayList(Mat4) = .empty;
-var worlds: std.ArrayList(Mat4) = .empty;
-var weights: std.ArrayList(f32) = .empty;
-var weights_in: std.ArrayList(f32) = .empty;
+var input: std.ArrayList(Mat4d) = .empty;
+var worlds: std.ArrayList(Mat4d) = .empty;
+var weights: std.ArrayList(f64) = .empty;
+var weights_in: std.ArrayList(f64) = .empty;
 
 /// A node went, so they're found again after the update.
 var stale: bool = false;
@@ -109,33 +109,33 @@ const WrittenShape = struct { renderer: Handle, id: u64, index: i32, game: f32 }
 
 /// A transform's own position, rotation and scale, relative to its parent.
 const Local = struct {
-    position: Vec3,
-    rotation: Quat,
-    scale: Vec3,
+    position: Vec3d,
+    rotation: Quatd,
+    scale: Vec3d,
 
     fn read(t: Handle) Local {
         const at = Scene.ptr(U.Transform, t);
-        return .{ .position = U.Transform.get_localPosition(at), .rotation = U.Transform.get_localRotation(at), .scale = U.Transform.get_localScale(at) };
+        return .{ .position = U.Transform.get_localPosition(at).cast(f64), .rotation = U.Transform.get_localRotation(at).cast(f64), .scale = U.Transform.get_localScale(at).cast(f64) };
     }
 
     fn write(l: Local, t: Handle) void {
         const at = Scene.ptr(U.Transform, t);
-        U.Transform.set_localPosition(at, l.position);
-        U.Transform.set_localRotation(at, l.rotation);
-        U.Transform.set_localScale(at, l.scale);
+        U.Transform.set_localPosition(at, l.position.cast(f32));
+        U.Transform.set_localRotation(at, l.rotation.cast(f32));
+        U.Transform.set_localScale(at, l.scale.cast(f32));
     }
 
-    fn matrix(l: Local) Mat4 {
+    fn matrix(l: Local) Mat4d {
         return .transform(l.position, l.rotation, l.scale);
     }
 
     /// Out of a matrix with no shear, which is all posing makes.
-    fn of(m: Mat4) Local {
+    fn of(m: Mat4d) Local {
         return .{ .position = m.getTranslation(), .rotation = m.rotation(), .scale = .{ .x = m.row(0).xyz().length(), .y = m.row(1).xyz().length(), .z = m.row(2).xyz().length() } };
     }
 
     fn near(a: Local, b: Local) bool {
-        const flipped: Quat = .{ .x = -b.rotation.x, .y = -b.rotation.y, .z = -b.rotation.z, .w = -b.rotation.w };
+        const flipped: Quatd = .{ .x = -b.rotation.x, .y = -b.rotation.y, .z = -b.rotation.z, .w = -b.rotation.w };
         return a.position.approxEql(b.position, 1e-4) and a.scale.approxEql(b.scale, 1e-5) and (a.rotation.approxEql(b.rotation, 1e-5) or a.rotation.approxEql(flipped, 1e-5));
     }
 };
@@ -314,7 +314,7 @@ fn animateOne(c: *Character, play: W.AnimationPlay) void {
             stale = true;
             return;
         }
-        return U.AnimationClip.SampleAnimation(Scene.ptr(U.GameObject, object.handle), Scene.ptr(U.AnimationClip, x.handle), scene.played(c.entity, play), 0);
+        return U.AnimationClip.SampleAnimation(Scene.ptr(U.GameObject, object.handle), Scene.ptr(U.AnimationClip, x.handle), @floatCast(scene.played(c.entity, play)), 0);
     }
 }
 
@@ -333,12 +333,12 @@ fn poseOne(c: *Character) error{OutOfMemory}!void {
             stale = true;
             return;
         }
-        m.* = to_world(Scene.ptr(U.Transform, node.transform));
+        m.* = to_world(Scene.ptr(U.Transform, node.transform)).cast(f64);
     }
     @memcpy(worlds.items, input.items);
     if (!scene.pose(c.entity, .from(worlds.items))) return;
     // The root's parent isn't in the skeleton, so it's worked out from how the root is
-    var root_parent: ?Mat4 = null;
+    var root_parent: ?Mat4d = null;
     for (c.nodes, worlds.items, input.items) |node, world, was| {
         if (std.meta.eql(world, was)) continue;
         const parent = if (node.parent) |p| worlds.items[p] else root_parent orelse up: {
@@ -374,8 +374,8 @@ fn blendOne(c: *Character) error{OutOfMemory}!void {
         for (0..r.count) |j| {
             const i = r.first + j;
             if (weights.items[i] == weights_in.items[i]) continue;
-            try written_shapes.append(gpa, .{ .renderer = r.component, .id = r.id, .index = @intCast(j), .game = weights_in.items[i] * unity_weight });
-            U.SkinnedMeshRenderer.SetBlendShapeWeight(at, @intCast(j), weights.items[i] * unity_weight);
+            try written_shapes.append(gpa, .{ .renderer = r.component, .id = r.id, .index = @intCast(j), .game = @floatCast(weights_in.items[i] * unity_weight) });
+            U.SkinnedMeshRenderer.SetBlendShapeWeight(at, @intCast(j), @floatCast(weights.items[i] * unity_weight));
         }
     }
 }
@@ -456,7 +456,7 @@ fn readPose(entity: W.EntityId, into: *W.Pose) bool {
             stale = true;
             return false;
         }
-        m.* = to_world(Scene.ptr(U.Transform, node.transform));
+        m.* = to_world(Scene.ptr(U.Transform, node.transform)).cast(f64);
     }
     return true;
 }
@@ -776,21 +776,21 @@ fn join(a: std.mem.Allocator, nodes: *std.ArrayList(Node), index: *std.hash_map.
 }
 
 /// Each node at rest relative to its parent, from its meshes' bind poses.
-fn restOf(a: std.mem.Allocator, c: *const Character, meshes: []const *const Mesh) ![]?Mat4 {
-    const out = try a.alloc(?Mat4, c.nodes.len);
+fn restOf(a: std.mem.Allocator, c: *const Character, meshes: []const *const Mesh) ![]?Mat4d {
+    const out = try a.alloc(?Mat4d, c.nodes.len);
     @memset(out, null);
     if (U.SkinnedMeshRenderer.get_sharedMesh_find() == null or U.Mesh.get_bindposes_find() == null or U.Transform.get_localPosition_find() == null) return out;
     var bound: std.ArrayList(Bound) = .empty;
     for (meshes) |m| if (try boundOf(a, m.skin)) |b| try bound.append(a, b);
     if (bound.items.len == 0) return out;
-    const now = try a.alloc(Mat4, c.nodes.len);
+    const now = try a.alloc(Mat4d, c.nodes.len);
     for (c.nodes, now) |node, *m| m.* = Local.read(node.transform).matrix();
     for (out, 0..) |*r, i| r.* = restAt(c, bound.items, now, i);
     return out;
 }
 
 /// Each of a mesh's bones where it was bound, in the mesh's space, by its Transform's id.
-const Bound = std.hash_map.Auto(u64, Mat4);
+const Bound = std.hash_map.Auto(u64, Mat4d);
 
 fn boundOf(a: std.mem.Allocator, skin: Scene.Skin) !?Bound {
     if (!Engine.stillIs(skin.component, skin.id)) return null;
@@ -803,17 +803,17 @@ fn boundOf(a: std.mem.Allocator, skin: Scene.Skin) !?Bound {
     for (bones[0..@min(bones.len, binds.len)], binds[0..@min(bones.len, binds.len)]) |b, bind| {
         const t = Scene.handle(b);
         if (t == .none) continue;
-        try out.put(a, Engine.idOf(t), bind.inverse() orelse continue);
+        try out.put(a, Engine.idOf(t), bind.cast(f64).inverse() orelse continue);
     }
     return out;
 }
 
 /// Node `i` at rest relative to its parent, if a mesh has it and something skinned above it.
-fn restAt(c: *const Character, bound: []const Bound, now: []const Mat4, i: usize) ?Mat4 {
+fn restAt(c: *const Character, bound: []const Bound, now: []const Mat4d, i: usize) ?Mat4d {
     for (bound) |b| {
         const bind = b.get(c.nodes[i].id) orelse continue;
         // What's between it and the skinned one above, as it is now
-        var between: Mat4 = .identity;
+        var between: Mat4d = .identity;
         var k = c.nodes[i].parent;
         while (k) |at| : (k = c.nodes[at].parent) {
             if (b.get(c.nodes[at].id)) |up| return bind.mul(between.mul(up).inverse() orelse break);

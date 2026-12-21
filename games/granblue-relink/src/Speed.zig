@@ -66,18 +66,18 @@ pub fn start(s: *Speed, given: W.Api) void {
     s.scene = given.scene();
     s.heap = given.heap();
     s.actors = Relink.allActors_find();
-    _ = s.scene.components(Relink.SlowRateManager).add(W.game_entity, .{});
+    s.scene.components(Relink.SlowRateManager).add(W.game_entity, .{}) catch {};
     s.update = Relink.updateSlowRates_find() orelse return;
     const call = Relink.slowRatesCall_find() orelse return;
     // Replaces the call, as the called function can't be hooked
-    s.hook = given.hooks().mid(@intFromPtr(call), .init(s, updating), .{ .replace = 5, .direct = true }).get() catch |err| {
-        given.log().write(.err, .from("can't hook the game's slow motion, so its speed can't be changed"));
-        given.log().write(.err, .from(rt.explanation(given.runtime(), err)));
+    s.hook = given.hooks().mid(call, .init(s, updating), .{ .replace = 5, .direct = true }) catch |err| {
+        given.log().write(.err, "can't hook the game's slow motion, so its speed can't be changed");
+        given.log().write(.err, rt.explanation(given.runtime(), err));
         return;
     };
     s.applied = s.scene.components(W.Speed).apply(.init(s, apply));
     s.ranges = s.scene.components(W.SpeedRange).map(.from(readRange), .none, .none);
-    _ = s.scene.components(W.SpeedRange).add(W.game_entity, .{});
+    s.scene.components(W.SpeedRange).add(W.game_entity, .{}) catch {};
 }
 
 pub fn stop(s: *Speed) void {
@@ -90,16 +90,16 @@ pub fn stop(s: *Speed) void {
 }
 
 /// Applied on the game's thread for actors. Anything without a rate has no `SpeedRange`.
-fn apply(s: *Speed, entity: W.EntityId, value: skry.Opt(W.Speed)) !void {
-    const given: ?W.Speed = value.get();
+fn apply(s: *Speed, entity: W.EntityId, value: ?W.Speed) !void {
+    const given: ?W.Speed = value;
     const asked: W.Speed = given orelse .{};
     const to: f32 = if (asked.paused) 0 else @floatCast(@max(asked.simulation, 0));
     if (entity == W.game_entity) return @atomicStore(f32, &s.ours, to, .monotonic);
-    s.tasks.toPhase(W.Update, .before).check() catch return error.Failed;
-    defer s.tasks.toWorker().check() catch {};
+    s.tasks.toPhase(W.Update, .before) catch return error.Failed;
+    defer s.tasks.toWorker() catch {};
     if (given == null) return s.forget(entity);
     const x = s.find(entity) orelse new: {
-        const x: *Paced = @ptrCast(@alignCast(s.heap.alloc(@sizeOf(Paced), @alignOf(Paced)) orelse return error.Failed));
+        const x: *Paced = @ptrCast(@alignCast(s.heap.alloc(@sizeOf(Paced), @alignOf(Paced), @returnAddress()) orelse return error.Failed));
         x.* = .{ .next = s.paced, .entity = entity, .speed = to };
         s.paced = x;
         break :new x;
@@ -119,7 +119,7 @@ fn forget(s: *Speed, entity: W.EntityId) void {
         s.locate(x);
         x.putBack();
         at.* = x.next;
-        return s.heap.free(x, @sizeOf(Paced), @alignOf(Paced));
+        return s.heap.free(x, @sizeOf(Paced), @alignOf(Paced), @returnAddress());
     };
 }
 
@@ -144,7 +144,7 @@ fn updating(s: *Speed, _: *W.Cpu) void {
 fn updateWorld(s: *Speed) void {
     const ours = @atomicLoad(f32, &s.ours, .monotonic);
     if (ours == 1) return s.update();
-    const manager = Relink.SlowRateManager.instance_find() orelse return s.update();
+    const manager = Relink.SlowRateManager.instance() orelse return s.update();
     const group = &manager.groups[everyone];
     const rate = group.rate;
     group.rate = rate * ours;
@@ -165,7 +165,7 @@ fn pace(x: *Paced) void {
 
 /// Finds where it is now, null once it's gone or if it's no actor.
 fn locate(s: *Speed, x: *Paced) void {
-    const is: ?*Relink.Actor = if (s.scene.fromId(x.entity).get()) |handle| switch (handle.get() orelse return) {
+    const is: ?*Relink.Actor = if (s.scene.fromId(x.entity)) |handle| switch (handle.get() orelse return) {
         .pointer => |p| @ptrCast(@alignCast(p)),
         else => null,
     } else null;
@@ -193,6 +193,6 @@ fn look(s: *Speed) void {
         defer s.looked += 1;
         const actor = those[s.looked] orelse continue;
         if (actor.rate == null) continue;
-        _ = s.scene.components(W.SpeedRange).add(s.scene.fromHandle(.of(.{ .pointer = actor })), .{});
+        s.scene.components(W.SpeedRange).add(s.scene.fromHandle(.of(.{ .pointer = actor })), .{}) catch {};
     }
 }

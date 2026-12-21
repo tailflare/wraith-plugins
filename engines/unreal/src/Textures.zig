@@ -85,7 +85,7 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
         .{ .name = .from("SlateBrushAsset"), .label = .from("Brushes"), .icon = .from("image") },
         .{ .name = .from("Font"), .label = .from("Fonts"), .icon = .from("image") },
     };
-    handler = given.assets().handle(.from(&types), .from(open), .from(items));
+    handler = given.assets().handle(&types, .from(open), .from(items));
 }
 
 /// Before the loop stops, waiting out opens.
@@ -106,7 +106,7 @@ fn open(asset: W.Asset, item: u64, _: u32) AssetError!W.Image {
     const began = time.real();
     const got = while (true) {
         step.as_is = time.real() - began > stream_wait_s;
-        api.tasks().within(W.Update, .after, .init(&step, Step.run)).check() catch |err| return rt.explain(r, error.Failed, "{s}", .{whyNot(err)});
+        api.tasks().within(W.Update, .after, .init(&step, Step.run)) catch |err| return rt.explain(r, error.Failed, "{s}", .{whyNot(err)});
         switch (step.outcome) {
             .texture => |t| break t,
             .again => if (!api.tasks().sleep(50 * std.time.ns_per_ms)) return rt.explain(r, error.Failed, "the open was cancelled", .{}),
@@ -116,8 +116,7 @@ fn open(asset: W.Asset, item: u64, _: u32) AssetError!W.Image {
         }
     };
     defer Gpu.release(@intCast(got.handle));
-    const read = rt.await(io, api.graphics().read(got)) catch return rt.explain(r, error.Failed, "the read was cancelled", .{});
-    return read.get() catch |err| rt.explain(r, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{log.explain(err)});
+    return rt.await(io, api.graphics().read(got)) catch |err| if (rt.isFailure(err)) rt.explain(r, error.Failed, "the read was cancelled", .{}) else rt.explain(r, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{log.explain(err)});
 }
 
 /// One try at a texture, on the game thread.
@@ -390,9 +389,9 @@ fn items(asset: W.Asset, into: W.AssetItems) AssetError!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var listing: Listing = .{ .a = arena.allocator(), .key = asset.key };
-    api.tasks().within(W.Update, .after, .init(&listing, Listing.run)).check() catch |err| return rt.explain(api.runtime(), error.Failed, "{s}", .{whyNot(err)});
+    api.tasks().within(W.Update, .after, .init(&listing, Listing.run)) catch |err| return rt.explain(api.runtime(), error.Failed, "{s}", .{whyNot(err)});
     if (listing.failed) return rt.explain(api.runtime(), error.Failed, "out of memory", .{});
-    into.add(.from(@as([]const W.AssetItem, listing.found.items)));
+    into.add(@as([]const W.AssetItem, listing.found.items));
 }
 
 /// What's inside one, read on the game thread.

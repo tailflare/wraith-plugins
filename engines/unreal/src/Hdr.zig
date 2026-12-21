@@ -27,7 +27,7 @@ pub fn start(given: W.Api) void {
 pub fn stop() void {
     if (api.table == null) return;
     var nothing: u8 = 0;
-    api.tasks().within(W.Update, .after, .init(&nothing, leave)).check() catch leave(&nothing);
+    api.tasks().within(W.Update, .after, .init(&nothing, leave)) catch leave(&nothing);
     api = .none;
 }
 

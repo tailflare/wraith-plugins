@@ -71,7 +71,8 @@ const Target = struct {
 /// There before the detour's first call.
 var posing: *Posing = undefined;
 
-var original: usize = 0;
+const Skin = @typeInfo(Relink.skin_fn).pointer.child;
+var hooked: W.Detour(Skin) = undefined;
 
 /// Without what works a model out, nothing applies it. Why is in the log.
 pub fn start(p: *Posing, given: W.Api, places: *const Places, parents: *Parents, skeletons: *Skeletons) void {
@@ -80,11 +81,12 @@ pub fn start(p: *Posing, given: W.Api, places: *const Places, parents: *Parents,
     p.parents = parents;
     p.skeletons = skeletons;
     posing = p;
-    p.hook = given.hooks().add(@intFromPtr(function), @intFromPtr(&skinned), .{ .original = &original, .direct = true }).get() catch |err| {
-        given.log().write(.err, .from("can't hook the game's models, so posing won't work"));
-        given.log().write(.err, .from(rt.explanation(given.runtime(), err)));
+    given.hooks().add(Skin, function, .from(skinned), &hooked, .{ .direct = true }) catch |err| {
+        given.log().write(.err, "can't hook the game's models, so posing won't work");
+        given.log().write(.err, rt.explanation(given.runtime(), err));
         return;
     };
+    p.hook = hooked.hook;
     p.ticking = given.phases().after(W.Update, .init(p, look));
     p.applied = given.scene().components(W.SkeletonOverride).apply(.init(p, changed));
 }
@@ -125,11 +127,11 @@ pub fn remove(p: *Posing, actor: *const Actor) void {
     @atomicStore(usize, &p.count, p.targets.items.len, .release);
 }
 
-fn changed(p: *Posing, entity: W.EntityId, to: skry.Opt(W.SkeletonOverride)) W.SceneError.Error!void {
+fn changed(p: *Posing, entity: W.EntityId, to: ?W.SkeletonOverride) W.SceneError.Error!void {
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
     const at = std.mem.findScalar(W.EntityId, p.posed.items, entity);
-    if (to.get() == null) {
+    if (to == null) {
         if (at) |i| _ = p.posed.swapRemove(i);
     } else if (at == null) p.posed.append(memory.allocator, entity) catch return error.Failed;
 }
@@ -262,7 +264,7 @@ fn copiedBy(joint: *const Node, theirs: []const Node, numbered: *const [0x1000]u
 
 /// On any of the game's threads, at once for different models.
 fn skinned(skin: *Relink.SkinnedModel, frame: u32) callconv(.c) void {
-    const call: Relink.skin_fn = @ptrFromInt(original);
+    const call = hooked.original;
     const p = posing;
     if (@atomicLoad(usize, &p.count, .acquire) == 0) return call(skin, frame);
     p.lock.lockUncancelable(io);

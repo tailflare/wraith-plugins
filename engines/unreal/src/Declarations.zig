@@ -214,8 +214,8 @@ fn objectNamed(d: *Declarations, name: []const u8) ?usize {
     return d.named.get(name);
 }
 
-pub fn outline(d: *Declarations, name: skry.String) Given(W.TypeOutline) {
-    return .from(d.outlineIn(name.slice()) catch |err| failed(err));
+pub fn outline(d: *Declarations, name: []const u8) Given(W.TypeOutline) {
+    return .from(d.outlineIn(name) catch |err| failed(err));
 }
 
 /// A type, or the one function of it `name` is, like `Engine.Actor:K2_GetActorLocation`.
@@ -485,13 +485,13 @@ fn shortEnum(name: []const u8) []const u8 {
     return name[i + 2 ..];
 }
 
-pub fn address(_: *Declarations, _: skry.String) Given(usize) {
+pub fn address(_: *Declarations, _: []const u8) Given(usize) {
     return .from(@as(W.TypeError.Error!usize, error.Unsupported));
 }
 
 /// Calls a UFunction on the game thread. An instance one takes an address first.
-pub fn call(d: *Declarations, name: skry.String, args: skry.ConstSlice(skry.String)) Given(skry.String) {
-    return .from(d.callIn(name.slice(), args.slice()));
+pub fn call(d: *Declarations, name: []const u8, args: []const skry.String) Given(skry.String) {
+    return .from(d.callIn(name, args));
 }
 
 fn explain(err: W.TypeError.Error, comptime format: []const u8, args: anytype) W.TypeError.Error {

@@ -127,7 +127,7 @@ fn look(p: *Parents) void {
     }
     const parents = p.scene.components(W.Parent);
     for (p.moved.items) |x| {
-        if (x.is_new) _ = parents.add(x.entity, .{});
+        if (x.is_new) parents.add(x.entity, .{}) catch {};
         if (x.parent) parents.reread(x.entity);
         if (x.bones) p.scene.components(W.Skeleton).reread(x.entity);
     }
@@ -233,7 +233,7 @@ fn entityOf(p: *const Parents, actor: *Actor) W.EntityId {
 }
 
 fn read(p: *Parents, entity: W.EntityId, into: *W.Parent) bool {
-    const handle = p.scene.fromId(entity).get() orelse return false;
+    const handle = p.scene.fromId(entity) orelse return false;
     const actor: *Actor = switch (handle.get() orelse return false) {
         .pointer => |x| @ptrCast(@alignCast(x)),
         else => return false,

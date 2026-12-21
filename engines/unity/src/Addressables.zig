@@ -79,7 +79,7 @@ pub fn read(gpa: std.mem.Allocator, runtime: W.ManagedRuntime, tasks: W.Tasks, k
         }
     };
     var job: Job = .{ .gpa = gpa, .runtime = runtime, .tasks = tasks, .known = known };
-    try runtime.within(.init(&job, Job.run)).check();
+    try runtime.within(.init(&job, Job.run));
     return job.result;
 }
 
@@ -119,14 +119,14 @@ const Reader = struct {
     }
 
     fn static(r: *Reader, comptime method: []const u8) !Value {
-        const got = try r.runtime.invoke(.from(method), .empty).get();
+        const got = try r.runtime.invoke(method, &.{});
         return got.get() orelse error.Unreadable;
     }
 
     /// `method` on an object.
     fn call(r: *Reader, comptime method: []const u8, object: usize) !Value {
         const args = [_]W.ManagedValue{.of(.{ .object = object })};
-        const got = try r.runtime.invoke(.from(method), .from(&args)).get();
+        const got = try r.runtime.invoke(method, &args);
         return got.get() orelse error.Unreadable;
     }
 
@@ -143,7 +143,7 @@ const Reader = struct {
             else => return error.Null,
         };
         if (at == 0) return error.Null;
-        return r.runtime.hold(at).get();
+        return r.runtime.hold(at);
     }
 
     /// A string property, copied into `a`.
@@ -239,8 +239,8 @@ const Builder = struct {
             return b.r.each(list, b, location);
         } else |_| {}
         // Before, a map of keys to the locations they find
-        const class = b.r.runtime.classOf(held.address()).get() catch return;
-        if (!std.mem.eql(u8, class.slice(), location_map)) return log.write(.debug, "Addressables: can't list a {s}", .{class.slice()});
+        const class = b.r.runtime.classOf(held.address()) catch return;
+        if (!std.mem.eql(u8, class, location_map)) return log.write(.debug, "Addressables: can't list a {s}", .{class});
         const map = b.r.holdValue(b.r.on(location_map ++ ":get_Locations", held) catch return) catch return;
         defer map.drop();
         const values = b.r.holdValue(b.r.on("System.Collections.IDictionary:get_Values", map) catch return) catch return;

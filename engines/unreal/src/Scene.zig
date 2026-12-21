@@ -198,7 +198,7 @@ pub fn start(s: *Scene, given: W.Api, reflection: *const Reflection, declaration
         if (found.transforms) scene.components(W.Transform).map(.from(readTransform), .from(writeTransform), .none) else .none,
         if (found.mesh != 0) scene.components(W.Bounds).map(.from(readBounds), .none, .none) else .none,
     };
-    _ = scene.components(W.World).add(W.game_entity, .{});
+    scene.components(W.World).add(W.game_entity, .{}) catch {};
     Listeners.start(reflection, actor, &lookAgain);
     making = given.tasks().group();
     queue = given.phases().queue(W.Update, .after);
@@ -463,19 +463,19 @@ const News = struct {
         for (n.removed.items) |actor| scene.removeEntity(handleOf(actor));
         for (n.added.items) |x| {
             const e = scene.addEntity(handleOf(x.actor));
-            _ = names.add(e, .{});
-            if (found.transforms) _ = transforms.add(e, .{});
-            if (found.mesh != 0) _ = scene.components(W.Bounds).add(e, .{});
-            if (x.parented) _ = parents.add(e, .{});
-            if (x.character) _ = characters.add(e, .{});
+            names.add(e, .{}) catch {};
+            if (found.transforms) transforms.add(e, .{}) catch {};
+            if (found.mesh != 0) scene.components(W.Bounds).add(e, .{}) catch {};
+            if (x.parented) parents.add(e, .{}) catch {};
+            if (x.character) characters.add(e, .{}) catch {};
             for (x.classes) |c| batch.append(gpa, .{ .class = c, .entity = e }) catch break;
         }
         for (n.lenses_added.items) |lens| {
             const e = scene.addEntity(handleOf(lens));
-            _ = names.add(e, .{});
-            _ = parents.add(e, .{});
-            _ = scene.components(W.Camera).add(e, .{});
-            if (found.component_transforms) _ = transforms.add(e, .{});
+            names.add(e, .{}) catch {};
+            parents.add(e, .{}) catch {};
+            scene.components(W.Camera).add(e, .{}) catch {};
+            if (found.component_transforms) transforms.add(e, .{}) catch {};
         }
         if (batch.items.len == 0) return;
         lock.lockUncancelable(io);
@@ -595,7 +595,7 @@ fn make(_: *W.TaskGroup) void {
             const class = classes.items[c.class];
             lock.unlock(io);
             if (class.made.table == null and !class.failed) makeFrom(class);
-            if (class.made.table != null) _ = class.made.add(c.entity);
+            if (class.made.table != null) class.made.add(c.entity) catch {};
         }
     }
 }
@@ -603,10 +603,10 @@ fn make(_: *W.TaskGroup) void {
 /// A component from the class's outline in `Types`, named as `ue` names it.
 fn makeFrom(class: *Class) void {
     class.failed = true;
-    const outline = api.types().outline(.from("ue"), .from(class.name)).get() catch |err|
+    const outline = api.types().outline("ue", class.name) catch |err|
         return log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, log.explain(err) });
     class.size = outline.size.get() orelse return;
-    class.made = scene.make(.from(class.name), .from("ue"), .from(class.name), .init(class, readMade), .none).get() catch |err|
+    class.made = scene.make(class.name, "ue", class.name, .init(class, readMade), .none) catch |err|
         return log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, log.explain(err) });
     class.failed = false;
 }
@@ -623,7 +623,7 @@ fn readMade(class: *Class, entity: W.EntityId, into: *anyopaque) bool {
         return false;
     };
     if (!ue.objects.isObject(obj)) return false;
-    api.memory().read(obj, .from(@as([*]u8, @ptrCast(into))[0..class.size])).check() catch return false;
+    api.memory().read(obj, @as([*]u8, @ptrCast(into))[0..class.size]) catch return false;
     return true;
 }
 
@@ -652,7 +652,7 @@ pub fn entityOf(actor: usize) W.EntityId {
 }
 
 fn actorOf(entity: W.EntityId) ?usize {
-    const h = scene.fromId(entity).get() orelse return null;
+    const h = scene.fromId(entity) orelse return null;
     return switch (h.get() orelse return null) {
         .pointer => |p| @intFromPtr(p),
         else => null,

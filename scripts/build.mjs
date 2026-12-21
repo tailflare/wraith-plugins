@@ -1,22 +1,27 @@
 #!/usr/bin/env node
 // Builds every plugin, each after what it depends on, as debug builds unless told otherwise.
 //
-//   node scripts/build.mjs [--optimize debug|fast] [--since <git ref>] [--only <folder>] [--wraith <path>] [--dry-run]
+//   node scripts/build.mjs [--optimize debug|fast] [--since <git ref>] [--only <folder>] [--wraith <path>] [--simulate]
+//                          [--dry-run]
 //
+// --simulate then runs `wraith publish --simulate` on each example, as CI does, which packs it and uploads nothing.
 // --since builds only the plugins changed since that ref, and those that depend on them. Everything builds if the ref
 // isn't there, or a change is outside the plugins, like to these scripts. `wraith` and `zig` come from PATH, or `wraith`
 // from --wraith: a Wraith checkout, whose zig-out/bin/wraith.exe and its SDK are used, or an exe.
 
-import { findPlugins, folderOf, git, github, group, root, run, start, withDependents, wraithAt } from "./plugins.mjs";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { findPlugins, folderOf, git, github, group, isExample, root, run, start, withDependents, wraithAt } from "./plugins.mjs";
 
 function parseArgs(argv) {
-    const options = { optimize: "debug", since: null, only: null, wraith: "wraith", dryRun: false };
+    const options = { optimize: "debug", since: null, only: null, wraith: "wraith", simulate: false, dryRun: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === "--optimize") options.optimize = argv[++i];
         else if (a === "--since") options.since = argv[++i] || null;
         else if (a === "--only") options.only = folderOf(argv[++i]);
         else if (a === "--wraith") options.wraith = wraithAt(argv[++i]);
+        else if (a === "--simulate") options.simulate = true;
         else if (a === "--dry-run") options.dryRun = true;
         else throw new Error(`Unknown argument ${a}`);
     }
@@ -67,8 +72,11 @@ async function main(argv) {
     for (const p of picked) {
         group(p.dir, () => {
             try {
-                run(p.path, "zig", ["fmt", "--check", "build.zig", "build.zig.zon", "src"]);
+                // One with only scripts has no Zig
+                if (existsSync(join(p.path, "build.zig"))) run(p.path, "zig", ["fmt", "--check", "build.zig", "build.zig.zon", "src"]);
+                if (existsSync(join(p.path, "Cargo.toml"))) run(p.path, "rustfmt", ["--check", "--edition", "2024", "src/lib.rs"]);
                 run(root, options.wraith, ["build", p.dir, ...(options.optimize === "debug" ? ["--debug"] : [])]);
+                if (options.simulate && isExample(p)) run(root, options.wraith, ["publish", "--simulate", p.dir]);
             } catch (e) {
                 failed.push(p.dir);
                 console.log(github ? `::error title=${p.dir}::${e.message}` : e.message);

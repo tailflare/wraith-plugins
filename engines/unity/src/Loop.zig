@@ -16,13 +16,19 @@ reading: W.ProvidedPhase = .none,
 hooks: [3]W.Hook = @splat(.none),
 
 /// A player loop step's native function.
-const Step = *const fn () callconv(.c) void;
+const Step = fn () callconv(.c) void;
+const PreCull = @typeInfo(Declared.fireOnPreCull_fn).pointer.child;
+const BeginCamera = @typeInfo(Declared.beginCameraRendering_fn).pointer.child;
 
 /// There before the detours' first calls.
 var provided: W.ProvidedPhase = .none;
 
 var provided_reading: W.ProvidedPhase = .none;
-var originals: [3]usize = @splat(0);
+
+/// Each step's hook, then the cameras', there before their detours' first calls.
+var steps: [3]W.Detour(Step) = undefined;
+var pre_cull: W.Detour(PreCull) = undefined;
+var begin_camera: W.Detour(BeginCamera) = undefined;
 
 /// `Update` begins where it ends, as there's no step to begin it.
 var together = false;
@@ -72,23 +78,23 @@ fn hookSteps(l: *Loop) !void {
     } else managed: {
         const current = Declared.currentArray_find() orelse return error.NoPlayerLoop;
         // It makes a C# array, so the runtime has to know the thread
-        break :managed Engine.arrayOf(Declared.System, try b.runtime.callNative(@intFromPtr(current)).get());
+        break :managed Engine.arrayOf(Declared.System, try b.runtime.callNative(@intFromPtr(current)));
     };
     const begin = first(systems, Declared.begins.slice());
     const end = first(systems, Declared.ends.slice()) orelse return error.NoSuchStep;
     together = begin == null;
     const render = first(systems, Declared.renders.slice());
     renders_at_end = render != null and render.?.update == end.update;
-    l.hooks[1] = try l.hookStep(end.update, &ended, &originals[1]);
+    l.hooks[1] = try l.hookStep(end.update, ended, &steps[1]);
     if (render) |r| if (!renders_at_end) {
-        if (l.hookStep(r.update, &rendered, &originals[2])) |h| l.hooks[2] = h else |err| {
+        if (l.hookStep(r.update, rendered, &steps[2])) |h| l.hooks[2] = h else |err| {
             log.write(.warn, "Can't hook {s}, so cameras are steered after updates: {s}", .{ r.name, log.explain(err) });
             l.unprovide();
         }
     };
     if (render == null) l.unprovide();
     if (begin) |s| {
-        l.hooks[0] = try l.hookStep(s.update, &began, &originals[0]);
+        l.hooks[0] = try l.hookStep(s.update, began, &steps[0]);
         log.write(.info, "Unity's updates come from its player loop, from after {s} till before {s}", .{ s.name, end.name });
     } else {
         log.write(.info, "Unity's updates come from its player loop, just before {s}", .{end.name});
@@ -110,15 +116,18 @@ fn first(systems: []align(1) const Declared.System, names: []const skry.String) 
 }
 
 /// Direct, as the whole game runs between them.
-fn hookStep(l: *Loop, update_function: usize, detour: Step, original: *usize) !W.Hook {
+fn hookStep(l: *Loop, update_function: usize, comptime detour: Step, into: *W.Detour(Step)) !W.Hook {
     const mem = l.api.memory();
     // Where Unity calls through, or the code itself in some builds
     const at, const pointer = if (executable(mem, update_function)) .{ update_function, false } else slot: {
-        const f = try mem.readPointer(update_function).get();
+        const f = try mem.readPointer(update_function);
         if (!executable(mem, f)) return error.NotCode;
         break :slot .{ update_function, true };
     };
-    return l.api.hooks().add(at, @intFromPtr(detour), .{ .pointer = pointer, .direct = true, .original = original }).get();
+    const hooks = l.api.hooks();
+    const o: W.HookOptions = .{ .direct = true };
+    try (if (pointer) hooks.addSlot(Step, @ptrFromInt(at), .from(detour), into, o) else hooks.add(Step, @ptrFromInt(at), .from(detour), into, o));
+    return into.hook;
 }
 
 /// Without a step to provide them at, they go where they're placed.
@@ -129,12 +138,12 @@ fn unprovide(l: *Loop) void {
 }
 
 fn executable(mem: W.Memory, at: usize) bool {
-    const r = mem.regionAt(at).get() catch return false;
+    const r = mem.regionAt(at) catch return false;
     return r.executable;
 }
 
 fn began() callconv(.c) void {
-    @as(Step, @ptrFromInt(originals[0]))();
+    steps[0].original();
     provided.begin();
 }
 
@@ -142,12 +151,12 @@ fn ended() callconv(.c) void {
     if (together) provided.begin();
     provided.end();
     if (renders_at_end) finishFrame();
-    @as(Step, @ptrFromInt(originals[1]))();
+    steps[1].original();
 }
 
 fn rendered() callconv(.c) void {
     finishFrame();
-    @as(Step, @ptrFromInt(originals[2]))();
+    steps[2].original();
 }
 
 /// The scene's read, and edits held on it written.
@@ -162,21 +171,21 @@ fn hookCameras(l: *Loop) !void {
     frame_count = Declared.frameCount_find() orelse return error.NotFound;
     const hooks = l.api.hooks();
     if (Declared.fireOnPreCull_find()) |at| {
-        if (hooks.add(@intFromPtr(at), @intFromPtr(&preCull), .{ .direct = true, .original = &originals[0] }).get()) |h| l.hooks[0] = h else |err| log.write(.warn, "Can't hook Camera.FireOnPreCull: {s}", .{log.explain(err)});
+        if (hooks.add(PreCull, at, .from(preCull), &pre_cull, .{ .direct = true })) l.hooks[0] = pre_cull.hook else |err| log.write(.warn, "Can't hook Camera.FireOnPreCull: {s}", .{log.explain(err)});
     }
     if (Declared.beginCameraRendering_find()) |at| {
-        if (hooks.add(@intFromPtr(at), @intFromPtr(&beginCamera), .{ .direct = true, .original = &originals[1] }).get()) |h| l.hooks[1] = h else |err| log.write(.warn, "Can't hook RenderPipelineManager.BeginCameraRendering: {s}", .{log.explain(err)});
+        if (hooks.add(BeginCamera, at, .from(beginCamera), &begin_camera, .{ .direct = true })) l.hooks[1] = begin_camera.hook else |err| log.write(.warn, "Can't hook RenderPipelineManager.BeginCameraRendering: {s}", .{log.explain(err)});
     }
     if (l.hooks[0].table == null and l.hooks[1].table == null) return error.NotFound;
 }
 
 fn preCull(camera: usize, info: usize) callconv(.c) void {
-    @as(Declared.fireOnPreCull_fn, @ptrFromInt(originals[0]))(camera, info);
+    pre_cull.original(camera, info);
     newFrame();
 }
 
 fn beginCamera(context: usize, camera: usize, info: usize) callconv(.c) void {
-    @as(Declared.beginCameraRendering_fn, @ptrFromInt(originals[1]))(context, camera, info);
+    begin_camera.original(context, camera, info);
     newFrame();
 }
 

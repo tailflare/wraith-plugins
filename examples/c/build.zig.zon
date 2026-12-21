@@ -1,0 +1,10 @@
+.{
+    .name = .examplec,
+    .version = "0.0.0",
+    .fingerprint = 0x6667bd2197ef01ac,
+    .minimum_zig_version = "0.18.0-dev.1936+475c4cee8",
+    .dependencies = .{
+        .wraith = .{ .path = ".wraith/zig" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "plugin.skry", "src" },
+}

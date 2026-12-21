@@ -28,8 +28,9 @@ var ue: *const Reflection = undefined;
 
 var set_hook: W.Hook = .none;
 var get_hook: W.Hook = .none;
-var set_original: usize = 0;
-var get_original: usize = 0;
+var set_static: W.Detour(SetStatic) = undefined;
+var set_member: W.Detour(SetMember) = undefined;
+var getter: W.Detour(Get) = undefined;
 
 var applied: Skry.Owned = .none;
 var range: Skry.Owned = .none;
@@ -75,7 +76,7 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
     queue = given.phases().queue(W.Update, .after);
     const scene = given.scene();
     range = scene.components(W.SpeedRange).map(.from(readRange), .none, .none);
-    _ = scene.components(W.SpeedRange).add(W.game_entity, .{});
+    scene.components(W.SpeedRange).add(W.game_entity, .{}) catch {};
     applied = scene.components(W.Speed).apply(.from(apply));
 }
 
@@ -88,7 +89,7 @@ pub fn stop() void {
     @atomicStore(bool, &on, false, .release);
     if (settings != 0 or hooked) {
         var nothing: u8 = 0;
-        api.tasks().within(W.Update, .after, .init(&nothing, leave)).check() catch |err|
+        api.tasks().within(W.Update, .after, .init(&nothing, leave)) catch |err|
             log.write(.warn, "The game's speed is left as it was, as {t}", .{err});
     }
     if (queue.table != null) queue.drop();
@@ -114,10 +115,16 @@ fn hookSetter(offset: usize) void {
         return log.write(.warn, "Nothing from SetGlobalTimeDilation writes the time dilation, so slow motion the game sets is lost under ours", .{});
     if (found.depth == 0) return log.write(.warn, "SetGlobalTimeDilation's thunk writes the time dilation itself, so slow motion the game sets is lost under ours", .{});
     // Inlined into the static function, or in the world settings' own
-    const detour = if (found.depth == 1) @intFromPtr(&onSetStatic) else @intFromPtr(&onSetMember);
-    set_hook = api.hooks().add(found.function, detour, .{ .original = &set_original, .direct = true }).get() catch |err|
+    const hooks = api.hooks();
+    const off: W.HookOptions = .{ .direct = true, .enabled = false };
+    const static = found.depth == 1;
+    const added = if (static)
+        hooks.add(SetStatic, @ptrFromInt(found.function), .from(onSetStatic), &set_static, off)
+    else
+        hooks.add(SetMember, @ptrFromInt(found.function), .from(onSetMember), &set_member, off);
+    added catch |err|
         return log.write(.warn, "Can't hook the time dilation's setter, so slow motion the game sets is lost under ours: {s}", .{log.explain(err)});
-    set_hook.setEnabled(false);
+    set_hook = if (static) set_static.hook else set_member.hook;
     log.write(.info, "The time dilation's set at 0x{x}, in 0x{x}, {d} calls from SetGlobalTimeDilation", .{ found.address, found.function, found.depth });
 }
 
@@ -127,15 +134,15 @@ fn hookGetter(offset: usize) void {
     const found = Natives.accessPast(api, thunk, .{ .offset = @intCast(offset), .size = 4, .reads = true, .writes = false, .vtable = Natives.vtableOf(ue, settingsClass()) }) orelse
         return log.write(.info, "Nothing from GetGlobalTimeDilation reads the time dilation, so the game reads ours on top of its own", .{});
     if (found.depth != 1) return log.write(.info, "GetGlobalTimeDilation reads the time dilation {d} calls in, so the game reads ours on top of its own", .{found.depth});
-    get_hook = api.hooks().add(found.function, @intFromPtr(&onGet), .{ .original = &get_original, .direct = true }).get() catch |err|
+    api.hooks().add(Get, @ptrFromInt(found.function), .from(onGet), &getter, .{ .direct = true, .enabled = false }) catch |err|
         return log.write(.info, "Can't hook GetGlobalTimeDilation, so the game reads ours on top of its own: {s}", .{log.explain(err)});
-    get_hook.setEnabled(false);
+    get_hook = getter.hook;
 }
 
 /// From Wraith on any thread, null once it's gone or another plugin applies speed.
-fn apply(entity: W.EntityId, value: skry.Opt(W.Speed)) W.SceneError.Error!void {
+fn apply(entity: W.EntityId, value: ?W.Speed) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
-    if (value.get()) |to| {
+    if (value) |to| {
         @atomicStore(f32, &ours, if (to.paused) 0 else @floatCast(@max(to.simulation, 0)), .release);
         @atomicStore(bool, &on, true, .release);
     } else {
@@ -258,14 +265,14 @@ fn factor() f32 {
 
 fn onSetStatic(context: usize, value: f32) callconv(.c) void {
     saw(value);
-    @as(*const SetStatic, @ptrFromInt(set_original))(context, value * factor());
+    set_static.original(context, value * factor());
 }
 
 /// Gives back what the game's own would be.
 fn onSetMember(world_settings: usize, value: f32) callconv(skry.thiscall) f32 {
     saw(value);
     const by = factor();
-    return @as(*const SetMember, @ptrFromInt(set_original))(world_settings, value * by) / by;
+    return set_member.original(world_settings, value * by) / by;
 }
 
 fn saw(value: f32) void {
@@ -276,7 +283,7 @@ fn saw(value: f32) void {
 /// The game reading it gets its own.
 fn onGet(context: usize) callconv(.c) f32 {
     const g = @atomicLoad(u32, &game, .acquire);
-    return if (g == unknown) @as(*const Get, @ptrFromInt(get_original))(context) else @bitCast(g);
+    return if (g == unknown) getter.original(context) else @bitCast(g);
 }
 
 /// From the world settings ours is on, read safely, as any thread asks.

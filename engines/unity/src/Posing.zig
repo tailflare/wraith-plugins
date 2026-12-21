@@ -178,7 +178,7 @@ pub fn start(given: W.Api) void {
 
 /// Through its own `api`, as Listing's may not have started.
 fn onMain(ctx: *u8, comptime work: fn (*u8) void) W.PhaseError.Error!void {
-    return api.tasks().within(W.Update, .after, .init(ctx, work)).check();
+    return api.tasks().within(W.Update, .after, .init(ctx, work));
 }
 
 fn regroupNow(_: *u8) void {
@@ -234,16 +234,16 @@ pub fn stop() void {
 
 // Applying
 
-fn pose(entity: W.EntityId, to: skry.Opt(W.SkeletonOverride)) W.SceneError.Error!void {
-    track(&posed, entity, to.get() != null);
+fn pose(entity: W.EntityId, to: ?W.SkeletonOverride) W.SceneError.Error!void {
+    track(&posed, entity, to != null);
 }
 
-fn blend(entity: W.EntityId, to: skry.Opt(W.BlendShapesOverride)) W.SceneError.Error!void {
-    track(&blended, entity, to.get() != null);
+fn blend(entity: W.EntityId, to: ?W.BlendShapesOverride) W.SceneError.Error!void {
+    track(&blended, entity, to != null);
 }
 
-fn animate(entity: W.EntityId, to: skry.Opt(W.AnimationOverride)) W.SceneError.Error!void {
-    track(&animated, entity, to.get() != null);
+fn animate(entity: W.EntityId, to: ?W.AnimationOverride) W.SceneError.Error!void {
+    track(&animated, entity, to != null);
 }
 
 /// Runs each update while anything's overridden.
@@ -336,7 +336,7 @@ fn poseOne(c: *Character) error{OutOfMemory}!void {
         m.* = to_world(Scene.ptr(U.Transform, node.transform)).cast(f64);
     }
     @memcpy(worlds.items, input.items);
-    if (!scene.pose(c.entity, .from(worlds.items))) return;
+    if (!scene.pose(c.entity, worlds.items)) return;
     // The root's parent isn't in the skeleton, so it's worked out from how the root is
     var root_parent: ?Mat4d = null;
     for (c.nodes, worlds.items, input.items) |node, world, was| {
@@ -368,7 +368,7 @@ fn blendOne(c: *Character) error{OutOfMemory}!void {
         for (0..r.count) |j| weights.items[r.first + j] = U.SkinnedMeshRenderer.GetBlendShapeWeight(at, @intCast(j)) / unity_weight;
     }
     @memcpy(weights_in.items, weights.items);
-    if (!scene.blend(c.entity, .from(weights.items))) return;
+    if (!scene.blend(c.entity, weights.items)) return;
     for (c.renderers) |r| {
         const at = Scene.ptr(U.SkinnedMeshRenderer, r.component);
         for (0..r.count) |j| {
@@ -451,7 +451,7 @@ fn readPose(entity: W.EntityId, into: *W.Pose) bool {
     const c = characters.get(entity) orelse return false;
     const to_world = U.Transform.get_localToWorldMatrix_find() orelse return false;
     if (!into.bones.resize(c.nodes.len)) return false;
-    for (c.nodes, into.bones.items().slice()) |node, *m| {
+    for (c.nodes, into.bones.items()) |node, *m| {
         if (!Engine.stillIs(node.transform, node.id)) {
             stale = true;
             return false;
@@ -466,7 +466,7 @@ fn readWeights(entity: W.EntityId, into: *W.BlendWeights) bool {
     if (std.Thread.getCurrentId() != Scene.main_id) return false;
     const c = characters.get(entity) orelse return false;
     if (c.shapes.len == 0 or !into.weights.resize(c.shapes.len)) return false;
-    const to = into.weights.items().slice();
+    const to = into.weights.items();
     for (c.renderers) |r| {
         if (!Engine.stillIs(r.component, r.id)) return false;
         const at = Scene.ptr(U.SkinnedMeshRenderer, r.component);
@@ -875,33 +875,33 @@ fn swap(made: *std.array_hash_map.Auto(W.EntityId, *Character)) void {
         for (was.bones) |b| if (now == null or !hasPart(now.?.bones, b.id)) scene.removePart(b.id);
         for (was.shapes) |x| if (now == null or !hasShape(now.?.shapes, x.id)) scene.removePart(x.id);
         for (was.clips) |x| if (now == null or !hasClip(now.?.clips, x.id)) scene.removePart(x.id);
-        if (was.clips.len > 0 and (now == null or now.?.clips.len == 0)) _ = listed.remove(was.entity);
+        if (was.clips.len > 0 and (now == null or now.?.clips.len == 0)) listed.remove(was.entity) catch {};
         if (now == null) {
-            _ = tags.remove(was.entity);
-            _ = wholes.remove(was.entity);
-            _ = skeletons.remove(was.entity);
-            _ = poses.remove(was.entity);
+            tags.remove(was.entity) catch {};
+            wholes.remove(was.entity) catch {};
+            skeletons.remove(was.entity) catch {};
+            poses.remove(was.entity) catch {};
         }
         if (now == null or now.?.shapes.len == 0) if (was.shapes.len > 0) {
-            _ = sets.remove(was.entity);
-            _ = weighed.remove(was.entity);
+            sets.remove(was.entity) catch {};
+            weighed.remove(was.entity) catch {};
         };
         retired.append(gpa, was) catch was.destroy();
     }
     for (characters.values()) |c| {
         const was = old.get(c.entity);
         if (was == null) {
-            _ = tags.add(c.entity, .{});
-            _ = wholes.add(c.entity, .{});
-            _ = skeletons.add(c.entity, .{});
-            _ = poses.add(c.entity, .{});
+            tags.add(c.entity, .{}) catch {};
+            wholes.add(c.entity, .{}) catch {};
+            skeletons.add(c.entity, .{}) catch {};
+            poses.add(c.entity, .{}) catch {};
         } else skeletons.reread(c.entity);
         if (c.clips.len > 0) if (was == null or was.?.clips.len == 0) {
-            _ = listed.add(c.entity, .{});
+            listed.add(c.entity, .{}) catch {};
         } else listed.reread(c.entity);
         if (c.shapes.len > 0) if (was == null or was.?.shapes.len == 0) {
-            _ = sets.add(c.entity, .{});
-            _ = weighed.add(c.entity, .{});
+            sets.add(c.entity, .{}) catch {};
+            weighed.add(c.entity, .{}) catch {};
         } else sets.reread(c.entity);
     }
 }

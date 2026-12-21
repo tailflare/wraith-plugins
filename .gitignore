@@ -11,3 +11,11 @@ dist/
 
 # Release zips
 /release/
+
+# Rust
+target/
+Cargo.lock
+
+# C#
+bin/
+obj/

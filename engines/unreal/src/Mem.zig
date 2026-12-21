@@ -132,22 +132,22 @@ const Wraith = struct {
     }
 
     fn regions(ctx: *anyopaque, a: std.mem.Allocator, out: *std.ArrayList(Range)) error{OutOfMemory}!void {
-        const all = of(ctx).regions(.empty, false).get() catch return;
-        for (all.slice()) |r| if (r.readable) try out.append(a, .{ .start = r.start, .end = r.start + r.size });
+        const all = of(ctx).regions("", false) catch return;
+        for (all) |r| if (r.readable) try out.append(a, .{ .start = r.start, .end = r.start + r.size });
     }
 
     fn regionAt(ctx: *anyopaque, address: usize) ?Range {
-        const r = of(ctx).regionAt(address).get() catch return null;
+        const r = of(ctx).regionAt(address) catch return null;
         return if (r.readable) .{ .start = r.start, .end = r.start + r.size } else null;
     }
 
     fn read(ctx: *anyopaque, address: usize, into: []u8) bool {
-        of(ctx).read(address, .from(into)).check() catch return false;
+        of(ctx).read(address, into) catch return false;
         return true;
     }
 
     fn write(ctx: *anyopaque, address: usize, from: []const u8) bool {
-        of(ctx).write(address, .from(from)).check() catch return false;
+        of(ctx).write(address, from) catch return false;
         return true;
     }
 };

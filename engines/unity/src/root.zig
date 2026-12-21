@@ -22,7 +22,7 @@ pub const panic = std.debug.FullPanic(panicked);
 
 /// A crash whose report says it.
 fn panicked(message: []const u8, _: ?usize) noreturn {
-    if (log.api.table != null) log.api.panic(.from(message));
+    if (log.api.table != null) log.api.panic(message);
     @trap();
 }
 
@@ -38,18 +38,14 @@ const Unity = struct {
     listing: Listing = .{},
     textures: Textures = .{},
 
-    pub fn apiLevel(_: *Unity) u32 {
-        return W.api_level;
-    }
-
     pub fn start(u: *Unity, given: W.Api) Skry.Promise(W.StartError) {
         u.api = given;
         memory.heap = .{ .heap = given.heap() };
-        @import("io.zig").tasks = .{ .tasks = given.tasks() };
+        @import("io.zig").tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
         log.api = given;
         u.finding = given.tasks().group();
         if (u.finding.table != null) _ = u.finding.start(.init(u, find));
-        return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(@as(W.StartError.Error!void, {}))) catch .none;
+        return .ready(given.runtime(), {});
     }
 
     pub fn stop(u: *Unity) Skry.Done {
@@ -64,7 +60,7 @@ const Unity = struct {
         u.scene.stop();
         u.loop.stop();
         u.found.stop();
-        return rt.settled(u.api.runtime(), Skry.Done, {}) catch .none;
+        return .ready(u.api.runtime());
     }
 
     /// Looks again each time the game's runtime loads more, till Unity's engine is there. A task.
@@ -76,7 +72,7 @@ const Unity = struct {
             const changes = managed.changes();
             if (changes != seen) {
                 seen = changes;
-                if (gameRuntime(managed)) |r| if (r.find(.from("UnityEngine.Time")).get()) |_| break r else |_| {};
+                if (gameRuntime(managed)) |r| if (r.find("UnityEngine.Time")) |_| break r else |_| {};
             }
             if (!tasks.sleep(100 * std.time.ns_per_ms)) return;
         };
@@ -100,17 +96,12 @@ const Unity = struct {
 };
 
 fn gameRuntime(managed: W.ManagedRuntimes) ?W.ManagedRuntime {
-    for (managed.all().slice()) |r| if (r.info().game) return r;
+    for (managed.all()) |r| if (r.info().game) return r;
     return null;
 }
 
 var unity: Unity = .{};
 
-export fn wraith_plugin() callconv(.c) W.PluginMain {
-    return .from(&unity);
-}
-
 comptime {
-    const entry: W.Entry = &wraith_plugin;
-    _ = entry;
+    W.entry.give(&unity);
 }

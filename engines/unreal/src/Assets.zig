@@ -54,7 +54,7 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
     ue.findIn("/Script/CoreUObject", &.{"Package"}, &found);
     if (found[0] == 0) return log.write(.info, "Unreal's Package class isn't there, so no assets are listed", .{});
     package_class = found[0];
-    source = given.assets().addSource(.from("Unreal"), .{}, .none);
+    source = given.assets().addSource("Unreal", .{}, .none);
     if (source.table == null) return;
     @atomicStore(bool, &on, true, .release);
     listing = given.tasks().group();
@@ -133,7 +133,7 @@ pub fn freed(obj: usize) void {
         _ = objects.remove(kv.value);
         break :key kv.value;
     };
-    source.unloaded(.from(&[_]u64{key}));
+    source.unloaded(&[_]u64{key});
 }
 
 /// From the object listener as `obj` is made, any thread.
@@ -161,12 +161,12 @@ fn listAll(_: *W.TaskGroup) void {
         remember(obj, keyOf(found.path));
         add(arena.allocator(), &entries, found, true) catch return log.write(.warn, "Out of memory listing Unreal's assets", .{});
         if (entries.items.len < batch) continue;
-        source.list(.from(entries.items));
+        source.list(entries.items);
         listed += entries.items.len;
         entries = .empty;
         _ = arena.reset(.retain_capacity);
     }
-    source.list(.from(entries.items));
+    source.list(entries.items);
     listed += entries.items.len;
     log.write(.info, "Listed {d} loaded packages and assets", .{listed});
     entries = .empty;
@@ -183,7 +183,7 @@ fn listDisk(arena: *std.heap.ArenaAllocator) error{OutOfMemory}!void {
         registry = r;
     }
     var asking: Asking = .{ .r = &r };
-    api.tasks().within(W.Update, .after, .init(&asking, Asking.run)).check() catch |err| switch (err) {
+    api.tasks().within(W.Update, .after, .init(&asking, Asking.run)) catch |err| switch (err) {
         error.NoFrames => if (!@atomicLoad(bool, &updates, .seq_cst)) {
             // Asked again once updates begin
             @atomicStore(bool, &disk_waits, true, .seq_cst);
@@ -218,12 +218,12 @@ fn listDisk(arena: *std.heap.ArenaAllocator) error{OutOfMemory}!void {
         }
         try add(a, &entries, .{ .kind = .object, .path = path, .type = ue.fname(record + r.class_at, &class_buf) orelse "", .from = package }, false);
         if (entries.items.len < batch) continue;
-        source.list(.from(entries.items));
+        source.list(entries.items);
         listed += entries.items.len;
         entries = .empty;
         _ = arena.reset(.retain_capacity);
     }
-    source.list(.from(entries.items));
+    source.list(entries.items);
     listed += entries.items.len;
     log.write(.info, "Listed {d} packages and assets on disk, from the asset registry", .{listed});
 }

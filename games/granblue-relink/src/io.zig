@@ -3,6 +3,6 @@
 const sdk = @import("wraith_sdk");
 
 /// Set before anything else starts.
-pub var tasks: sdk.Io = .{ .tasks = .none };
+pub var tasks: sdk.Io = .{ .tasks = .none, .heap = .none };
 
 pub const io = tasks.io();

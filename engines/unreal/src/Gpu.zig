@@ -82,7 +82,7 @@ const Range = struct {
 };
 
 fn named(memory: W.Memory, name: []const u8) ?Range {
-    const m = memory.module(.from(name)).get() catch return null;
+    const m = memory.module(name) catch return null;
     return .{ .start = m.base, .len = m.size };
 }
 

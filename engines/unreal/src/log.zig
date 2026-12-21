@@ -11,7 +11,7 @@ pub var api: W.Api = .none;
 pub fn write(level: W.Level, comptime format: []const u8, args: anytype) void {
     const text = std.fmt.allocPrint(memory.allocator, format, args) catch return;
     defer memory.allocator.free(text);
-    api.log().write(level, .from(text));
+    api.log().write(level, text);
 }
 
 /// Why a call of Wraith's failed, else the error's name.

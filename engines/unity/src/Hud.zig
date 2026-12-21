@@ -64,9 +64,9 @@ pub fn stop() void {
 }
 
 /// The game has one UI, so only its own counts.
-fn apply(entity: W.EntityId, to: skry.Opt(W.HideHud)) W.SceneError.Error!void {
+fn apply(entity: W.EntityId, to: ?W.HideHud) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
-    @atomicStore(bool, &wanted, to.get() != null, .release);
+    @atomicStore(bool, &wanted, to != null, .release);
     if (@atomicRmw(bool, &posted, .Xchg, true, .acq_rel)) return;
     if (queue.table == null or !queue.post(.init(&queue, change))) @atomicStore(bool, &posted, false, .release);
 }

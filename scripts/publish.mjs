@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-// Uploads each plugin whose version isn't in wraith.io's catalog, other than 0.0.0, or the one --only names, each
-// after what it depends on, with `wraith publish`, and tags each `<id>@<version>`.
+// Publishes and tags each new version, after what it depends on. Never 0.0.0 or examples.
 //
 //   node scripts/publish.mjs [--only <folder>] [--wraith <path>] [--dry-run]
 
-import { findPlugins, folderOf, git, github, group, root, run, start, versionOf, withDependents, wraithAt } from "./plugins.mjs";
+import { findPlugins, folderOf, git, github, group, isExample, root, run, start, versionOf, withDependents, wraithAt } from "./plugins.mjs";
 
-const catalog = "https://repo.wraith.io/catalog/plugins.json";
 const unreleased = "0.0.0";
 
 function parseArgs(argv) {
@@ -21,25 +19,17 @@ function parseArgs(argv) {
     return options;
 }
 
-/** Each plugin's versions in the catalog, released or not, by id. */
-async function catalogVersions() {
-    const response = await fetch(catalog, { cache: "no-store" });
-    if (!response.ok) throw new Error(`${catalog} answered ${response.status}`);
-    const { plugins } = await response.json();
-    return new Map(plugins.map((p) => [p.id, p.releases.map((r) => r.manifest.version)]));
-}
-
-/** Those whose version the catalog doesn't have, other than 0.0.0, each after what it depends on. */
-function unpublished(plugins, versions) {
-    const all = [...plugins.values()].filter((p) => versionOf(p) !== unreleased && !versions.get(p.id)?.includes(versionOf(p)));
+/** Those other than 0.0.0 and examples, each after what it depends on. */
+function releasable(plugins) {
+    const all = [...plugins.values()].filter((p) => !isExample(p) && versionOf(p) !== unreleased);
     return withDependents(plugins, all.map((p) => p.dir)).filter((p) => all.includes(p));
 }
 
-/** Why `p` can't go out yet: a plugin here it depends on that isn't in the catalog or going out first. */
-function missingDependency(p, plugins, versions, going) {
+/** Why `p` can't go out: a plugin here it depends on that's 0.0.0. */
+function unreleasedDependency(p, plugins) {
     const byId = new Map([...plugins.values()].map((q) => [q.id, q]));
-    const missing = p.depends.find((id) => byId.has(id) && !versions.get(id)?.length && !going.has(id));
-    return missing && `it depends on ${missing}, which isn't on wraith.io. Raise ${missing}'s version from ${unreleased} first`;
+    const missing = p.depends.find((id) => byId.has(id) && versionOf(byId.get(id)) === unreleased);
+    return missing && `it depends on ${missing}, which is ${unreleased}. Raise its version first`;
 }
 
 function tag(p) {
@@ -49,24 +39,18 @@ function tag(p) {
     run(root, "git", ["push", "origin", `refs/tags/${name}`]);
 }
 
-/** Uploads each in order, then tags it, stopping at the first that fails, as what's after may need it. */
+/** Publishes each in order, then tags it, stopping at the first that fails, as what's after may need it. */
 async function main(argv) {
     const options = parseArgs(argv);
     const plugins = findPlugins();
     if (options.only && !plugins.has(options.only)) throw new Error(`No plugin in ${options.only}`);
-    const versions = await catalogVersions();
-    const picked = options.only ? [plugins.get(options.only)] : unpublished(plugins, versions);
-    if (picked.length === 0) {
-        console.log("wraith.io has every version");
-        return 0;
-    }
+    if (options.only && isExample(plugins.get(options.only))) throw new Error(`${options.only} is an example, which isn't published`);
+    const picked = options.only ? [plugins.get(options.only)] : releasable(plugins);
     console.log(`Publishing ${picked.map((p) => `${p.id} ${versionOf(p)}`).join(", ")}`);
-    const going = new Set();
     for (const p of picked) {
         try {
-            const missing = missingDependency(p, plugins, versions, going);
+            const missing = unreleasedDependency(p, plugins);
             if (missing) throw new Error(`${p.id} ${versionOf(p)} can't go out: ${missing}`);
-            going.add(p.id);
             if (options.dryRun) continue;
             group(p.dir, () => {
                 run(root, options.wraith, ["publish", p.dir]);
@@ -77,7 +61,7 @@ async function main(argv) {
             return 1;
         }
     }
-    console.log(options.dryRun ? "That's all" : `All ${picked.length} published`);
+    console.log(options.dryRun ? "That's all" : "All done");
     return 0;
 }
 

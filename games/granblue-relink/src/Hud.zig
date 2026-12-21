@@ -15,7 +15,9 @@ draw: Relink.drawUi_fn = undefined,
 applied: Skry.Owned = .none,
 
 /// There only while it's hidden.
-hook: W.Hook = .none,
+hidden: W.Detour(Draw) = .{ .hook = .none, .original = undefined },
+
+const Draw = @typeInfo(Relink.drawUi_fn).pointer.child;
 
 /// Without the pass, nothing applies it. Why is in the log.
 pub fn start(h: *Hud, given: W.Api) void {
@@ -28,18 +30,18 @@ pub fn start(h: *Hud, given: W.Api) void {
 /// Applied changes are already undone.
 pub fn stop(h: *Hud) void {
     if (h.applied.table != null) h.applied.drop();
-    if (h.hook.table != null) h.hook.drop();
+    if (h.hidden.hook.table != null) h.hidden.hook.drop();
     h.* = .{};
 }
 
 /// The game has one UI, so only its own counts.
-fn apply(h: *Hud, entity: W.EntityId, to: skry.Opt(W.HideHud)) W.SceneError.Error!void {
+fn apply(h: *Hud, entity: W.EntityId, to: ?W.HideHud) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
-    if (to.get() == null) {
-        if (h.hook.table != null) h.hook.drop();
-        h.hook = .none;
-    } else if (h.hook.table == null) {
-        h.hook = h.hooks.add(@intFromPtr(h.draw), @intFromPtr(&leftOut), .{ .direct = true }).get() catch |err|
+    if (to == null) {
+        if (h.hidden.hook.table != null) h.hidden.hook.drop();
+        h.hidden.hook = .none;
+    } else if (h.hidden.hook.table == null) {
+        h.hooks.add(Draw, h.draw, .from(leftOut), &h.hidden, .{ .direct = true }) catch |err|
             return rt.explain(h.runtime, error.Failed, "can't hook the game's UI pass: {s}", .{rt.explanation(h.runtime, err)});
     }
 }

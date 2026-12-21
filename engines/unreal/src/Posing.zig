@@ -50,7 +50,7 @@ var posted: bool = false;
 var found: Found = .{};
 
 var native_hook: W.Hook = .none;
-var native_original: usize = 0;
+var native: W.Detour(PostEvaluateFn) = undefined;
 
 /// A skeleton or pose was asked for, so where bones are is learned.
 var wanted: bool = false;
@@ -227,10 +227,11 @@ fn hookNative(skeletal: usize, anim_at: usize) bool {
         log.write(.err, "Can't find PostEvaluateAnimation, so nothing can be posed", .{});
         return false;
     };
-    native_hook = api.hooks().add(at, @intFromPtr(&onNative), .{ .original = &native_original, .direct = true }).get() catch |err| {
+    api.hooks().add(PostEvaluateFn, @ptrFromInt(at), .from(onNative), &native, .{ .direct = true }) catch |err| {
         log.write(.err, "Can't hook PostEvaluateAnimation, so nothing can be posed: {s}", .{log.explain(err)});
         return false;
     };
+    native_hook = native.hook;
     log.write(.info, "No BlueprintPostEvaluateAnimation, so PostEvaluateAnimation is hooked at 0x{x}", .{at});
     return true;
 }
@@ -260,7 +261,7 @@ pub fn stop() void {
     @atomicStore(bool, &posted, false, .release);
     if (anyWritten() or anySet() or Holding.any() or Animation.anyPlaying()) {
         var nothing: u8 = 0;
-        api.tasks().within(W.Update, .after, .init(&nothing, putBack)).check() catch |err|
+        api.tasks().within(W.Update, .after, .init(&nothing, putBack)) catch |err|
             log.write(.warn, "Posed bones are left as they were, as {t}", .{err});
     }
     @atomicStore(bool, &wanted, false, .release);
@@ -328,7 +329,7 @@ pub fn called(obj: usize, function: usize) void {
 }
 
 fn onNative(anim_instance: usize) callconv(skry.thiscall) void {
-    @as(*const PostEvaluateFn, @ptrFromInt(native_original))(anim_instance);
+    native.original(anim_instance);
     evaluated(anim_instance);
 }
 
@@ -391,7 +392,7 @@ fn join(component: usize, m: *Mesh) ?W.EntityId {
         }
         entry.value_ptr.* = c;
     }
-    inline for (.{ W.Skeleton, W.Pose, W.BlendShapes, W.BlendWeights }) |T| _ = scene.components(T).add(entity, .{});
+    inline for (.{ W.Skeleton, W.Pose, W.BlendShapes, W.BlendWeights }) |T| scene.components(T).add(entity, .{}) catch {};
     Animation.joined(entity, c.mesh);
     return entity;
 }
@@ -539,8 +540,8 @@ fn buildAsked() void {
         if (c.shapes.len > 0) {
             scene.components(W.BlendShapes).reread(c.entity);
         } else {
-            _ = scene.components(W.BlendShapes).remove(c.entity);
-            _ = scene.components(W.BlendWeights).remove(c.entity);
+            scene.components(W.BlendShapes).remove(c.entity) catch {};
+            scene.components(W.BlendWeights).remove(c.entity) catch {};
         }
     }
 }
@@ -671,11 +672,11 @@ fn numBones(component: usize) ?u32 {
 
 // Applying
 
-fn blend(entity: W.EntityId, to: skry.Opt(W.BlendShapesOverride)) W.SceneError.Error!void {
+fn blend(entity: W.EntityId, to: ?W.BlendShapesOverride) W.SceneError.Error!void {
     {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
-        if (to.get() != null) {
+        if (to != null) {
             blended.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to blend entity {d}", .{@backingInt(entity)});
             return;
         }
@@ -718,7 +719,7 @@ fn blendOne(entity: W.EntityId, anim_instance: usize) error{OutOfMemory}!void {
     try weights_in.resize(gpa, n);
     for (c.morphs, weights_in.items) |m, *w| w.* = weightOf(m, anim_instance);
     @memcpy(weights.items, weights_in.items);
-    const any = scene.blend(entity, .from(weights.items));
+    const any = scene.blend(entity, weights.items);
     for (c.morphs, weights.items, weights_in.items) |*m, w, was| setMorph(m, if (any and w != was) @floatCast(w) else null);
 }
 
@@ -740,11 +741,11 @@ fn setMorph(m: *Morph, value: ?f32) void {
     U.SkeletalMeshComponent.SetMorphTarget(@ptrFromInt(m.mesh.component), .from(m.name), value orelse 0, value == null).check() catch {};
 }
 
-fn pose(entity: W.EntityId, to: skry.Opt(W.SkeletonOverride)) W.SceneError.Error!void {
+fn pose(entity: W.EntityId, to: ?W.SkeletonOverride) W.SceneError.Error!void {
     {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
-        if (to.get() != null) posed.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to pose entity {d}", .{@backingInt(entity)}) else _ = posed.swapRemove(entity);
+        if (to != null) posed.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to pose entity {d}", .{@backingInt(entity)}) else _ = posed.swapRemove(entity);
         @atomicStore(bool, &wanted, true, .release);
         if (posed.count() == 0) return;
     }
@@ -798,7 +799,7 @@ fn poseOne(b: *const Bones, c: *Character, is_posed: bool) error{OutOfMemory}!vo
         m.* = base.mul(to_world);
     }
     @memcpy(worlds.items, input.items);
-    const any = is_posed and scene.pose(c.entity, .from(worlds.items));
+    const any = is_posed and scene.pose(c.entity, worlds.items);
     const from_world = to_world.inverse() orelse return;
     c.ring = (c.ring + 1) % wrote_most;
     for (worlds.items, input.items, stales.items, c.base, c.wrote, c.map) |world, was, stale, base, *wrote, k| {
@@ -853,7 +854,7 @@ fn readPose(entity: W.EntityId, into: *W.Pose) bool {
     const to_world = toWorld(c.mesh.component) orelse return false;
     if (!into.bones.resize(c.map.len)) return false;
     const size = b.layout.size();
-    for (into.bones.items().slice(), c.map) |*m, k| m.* = b.layout.read(array.data + k * size).mul(to_world);
+    for (into.bones.items(), c.map) |*m, k| m.* = b.layout.read(array.data + k * size).mul(to_world);
     return true;
 }
 
@@ -886,7 +887,7 @@ fn readWeights(entity: W.EntityId, into: *W.BlendWeights) bool {
     if (!ue.objects.isAt(c.mesh.component, c.mesh.slot)) return false;
     const anim_instance = ue.mem.live(usize, c.mesh.component + found.anim_instance);
     if (anim_instance == 0 or !into.weights.resize(c.morphs.len)) return false;
-    for (into.weights.items().slice(), c.morphs) |*w, m| w.* = weightOf(m, anim_instance);
+    for (into.weights.items(), c.morphs) |*w, m| w.* = weightOf(m, anim_instance);
     return true;
 }
 

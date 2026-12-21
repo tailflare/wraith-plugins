@@ -40,15 +40,15 @@ pub fn start(p: *Places, wraith_: W.Api) void {
         p.scene.components(W.Bounds).map(.init(p, readBounds), .none, .none),
         p.scene.components(W.Camera).map(.init(p, readCamera), .init(p, writeCamera), .none),
     };
-    _ = p.scene.components(W.World).add(W.game_entity, .{});
+    p.scene.components(W.World).add(W.game_entity, .{}) catch {};
     p.all = Relink.renderCameras_find() orelse return;
     p.count = Relink.renderCameraCount_find() orelse return;
     p.drawn = Relink.drawnCamera_find() orelse return;
     const camera = p.scene.addEntity(.of(.{ .pointer = p.drawn.? }));
-    _ = p.scene.components(W.Name).add(camera, .{});
+    p.scene.components(W.Name).add(camera, .{}) catch {};
     // The game works it out again each frame, and `Steering` puts edits on as it does
-    _ = p.scene.components(W.Camera).add(camera, .{ .held = .onTop });
-    _ = p.scene.components(W.Transform).add(camera, .{ .held = .onTop });
+    p.scene.components(W.Camera).add(camera, .{ .held = .onTop }) catch {};
+    p.scene.components(W.Transform).add(camera, .{ .held = .onTop }) catch {};
     p.camera = camera;
     p.active = p.scene.pushActiveCamera(camera);
 }
@@ -61,7 +61,7 @@ pub fn stop(p: *Places) void {
 
 /// What it is in the game, null once it's gone.
 fn pointerOf(p: *const Places, entity: W.EntityId) ?*anyopaque {
-    const handle = p.scene.fromId(entity).get() orelse return null;
+    const handle = p.scene.fromId(entity) orelse return null;
     return switch (handle.get() orelse return null) {
         .pointer => |x| x,
         else => null,

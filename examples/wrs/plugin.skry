@@ -1,0 +1,14 @@
+namespace ExampleWrs;
+use Wraith;
+
+const plugin: Wraith.Plugin = {
+    title: "Example (script)",
+    version: "0.0.0",
+    summary: "Free shopping, Mira on demand and tailing without being seen, for Trails beyond the Horizon. A script, with nothing to build.",
+    author: "Wraith",
+};
+
+targets Trails {
+    [GameId("steam.3316940", "gog.1501307817"), Exes("kai.exe")]
+    Horizon: windows-x64,
+}

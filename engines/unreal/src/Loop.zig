@@ -23,7 +23,10 @@ var provided: W.ProvidedPhase = .none;
 var open = false;
 
 var phases: W.Phases = .none;
-var original: usize = 0;
+var process_event_hook: W.Detour(ProcessEventFn) = undefined;
+
+/// Whether `ProcessEvent`'s hooked.
+var hooked = false;
 
 /// The thread calling `ProcessEvent` most, 0 till it's picked.
 var game_thread: std.Thread.Id = 0;
@@ -54,11 +57,13 @@ pub fn start(l: *Loop, api: W.Api, process_event: usize) void {
     phases = api.phases();
     l.phase = phases.provide(W.Update);
     provided = l.phase;
-    l.hook = api.hooks().add(process_event, @intFromPtr(&detour), .{ .direct = true, .original = &original }).get() catch |err| {
+    api.hooks().add(ProcessEventFn, @ptrFromInt(process_event), .from(detour), &process_event_hook, .{ .direct = true }) catch |err| {
         log.write(.err, "Can't hook ProcessEvent, so Unreal's functions can't be called: {s}", .{log.explain(err)});
         l.stop();
         return;
     };
+    l.hook = process_event_hook.hook;
+    @atomicStore(bool, &hooked, true, .release);
     log.write(.info, "Hooked ProcessEvent at 0x{x}", .{process_event});
 }
 
@@ -68,13 +73,13 @@ pub fn stop(l: *Loop) void {
     if (l.phase.table != null) l.phase.drop();
     provided = .none;
     began = false;
-    @atomicStore(usize, &original, 0, .release);
+    @atomicStore(bool, &hooked, false, .release);
     l.* = .{};
 }
 
 /// Whether `ProcessEvent`'s hooked, so calls can be made.
 pub fn running() bool {
-    return @atomicLoad(usize, &original, .acquire) != 0;
+    return @atomicLoad(bool, &hooked, .acquire);
 }
 
 pub fn onGameThread() bool {
@@ -84,7 +89,7 @@ pub fn onGameThread() bool {
 
 /// Calls a UFunction. Game thread only.
 pub fn call(object: usize, function: usize, params: ?*anyopaque) void {
-    @as(*const ProcessEventFn, @ptrFromInt(original))(object, function, params);
+    process_event_hook.original(object, function, params);
 }
 
 fn detour(object: usize, function: usize, params: ?*anyopaque) callconv(@import("skry").skry.thiscall) void {

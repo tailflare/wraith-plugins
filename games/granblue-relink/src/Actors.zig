@@ -12,16 +12,14 @@ const skry = wraith.skry;
 
 const Actors = @This();
 
-created: W.Hook = .none,
-freed: W.Hook = .none,
-
 /// Lists those already there, on the game's thread.
 listing: wraith.Skry.Queue = .none,
 
-/// There before their detours' first calls.
-var create: usize = 0;
+const Create = @typeInfo(Relink.createActor_fn).pointer.child;
+const Free = @typeInfo(Relink.freeActor_fn).pointer.child;
 
-var free: usize = 0;
+var created: W.Detour(Create) = .{ .hook = .none, .original = undefined };
+var freed: W.Detour(Free) = .{ .hook = .none, .original = undefined };
 var scene: W.Scene = .none;
 var parents: *Parents = undefined;
 var skeletons: *Skeletons = undefined;
@@ -38,26 +36,28 @@ pub fn start(x: *Actors, wraith_: W.Api, under: *Parents, jointed: *Skeletons, p
     const frees = Relink.freeActor_find() orelse return;
     const hooks = wraith_.hooks();
     // Direct, as the game makes and frees many at a time
-    x.freed = hooks.add(@intFromPtr(frees), @intFromPtr(&onFree), .{ .original = &free, .direct = true }).get() catch |err| return failed(wraith_, err);
-    x.created = hooks.add(@intFromPtr(creates), @intFromPtr(&onCreate), .{ .original = &create, .direct = true }).get() catch |err| return failed(wraith_, err);
+    hooks.add(Free, frees, .from(onFree), &freed, .{ .direct = true }) catch |err| return failed(wraith_, err);
+    hooks.add(Create, creates, .from(onCreate), &created, .{ .direct = true }) catch |err| return failed(wraith_, err);
     // Existing ones, which can only be listed on the game's thread
     x.listing = wraith_.phases().queue(W.Update, .before);
     _ = x.listing.post(.init(list, addAll));
 }
 
 fn failed(wraith_: W.Api, err: anyerror) void {
-    wraith_.log().write(.err, .from("can't hook how the game makes and frees objects, so some won't be in the scene"));
-    wraith_.log().write(.err, .from(rt.explanation(wraith_.runtime(), err)));
+    wraith_.log().write(.err, "can't hook how the game makes and frees objects, so some won't be in the scene");
+    wraith_.log().write(.err, rt.explanation(wraith_.runtime(), err));
 }
 
 pub fn stop(x: *Actors) void {
-    for ([_]W.Hook{ x.created, x.freed }) |hook| if (hook.table != null) hook.drop();
+    for ([_]W.Hook{ created.hook, freed.hook }) |hook| if (hook.table != null) hook.drop();
+    created.hook = .none;
+    freed.hook = .none;
     if (x.listing.table != null) x.listing.drop();
     x.* = .{};
 }
 
 fn onCreate(system: *u8, name: *skry.String, resource: *u8, info: ?*u8) callconv(.c) ?*Relink.Actor {
-    const actor = @as(Relink.createActor_fn, @ptrFromInt(create))(system, name, resource, info) orelse return null;
+    const actor = created.original(system, name, resource, info) orelse return null;
     add(actor);
     return actor;
 }
@@ -67,7 +67,7 @@ fn onFree(actor: *Relink.Actor) callconv(.c) void {
     parents.remove(actor);
     skeletons.remove(actor);
     scene.removeEntity(.of(.{ .pointer = actor }));
-    @as(Relink.freeActor_fn, @ptrFromInt(free))(actor);
+    freed.original(actor);
 }
 
 fn addAll(list: *Relink.ActorList) void {
@@ -79,10 +79,10 @@ fn addAll(list: *Relink.ActorList) void {
 
 fn add(actor: *Relink.Actor) void {
     const entity = scene.addEntity(.of(.{ .pointer = actor }));
-    _ = scene.components(W.Name).add(entity, .{});
-    _ = scene.components(W.Transform).add(entity, .{});
-    _ = scene.components(W.Bounds).add(entity, .{});
-    if (Places.isCharacter(actor)) _ = scene.components(W.Character).add(entity, .{});
+    scene.components(W.Name).add(entity, .{}) catch {};
+    scene.components(W.Transform).add(entity, .{}) catch {};
+    scene.components(W.Bounds).add(entity, .{}) catch {};
+    if (Places.isCharacter(actor)) scene.components(W.Character).add(entity, .{}) catch {};
     skeletons.add(entity);
     parents.add(actor);
 }

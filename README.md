@@ -4,7 +4,11 @@ Plugins for [Wraith](https://wraith.io) in any language it runs: TypeScript, Jav
 
 ## Want to download?
 
-Get the Wraith app from [wraith.io](https://wraith.io). It installs Wraith, finds your games, and installs mods from the [Hub](https://wraith.io). New to it? [Start here](https://wraith.io/docs/).
+Get the Wraith app from [wraith.io](https://wraith.io). It installs Wraith, finds your games, and installs plugins from the [Hub](https://wraith.io). New to it? [Start here](https://wraith.io/docs/).
+
+## Examples
+
+[examples](examples) has the same plugin in each language, to compare or start from. They're built, never published.
 
 ## Building
 
@@ -15,3 +19,7 @@ build and SDK.
 ## License
 
 AGPL-3.0, see [LICENSE](LICENSE), unless a package has a license of its own.
+
+## AI Policy
+
+Read the [AI policy](https://wraith.io/ai-policy) before you contribute.

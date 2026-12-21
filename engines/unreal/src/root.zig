@@ -28,7 +28,7 @@ pub const panic = std.debug.FullPanic(panicked);
 
 /// A crash whose report says it.
 fn panicked(message: []const u8, _: ?usize) noreturn {
-    if (log.api.table != null) log.api.panic(.from(message));
+    if (log.api.table != null) log.api.panic(message);
     @trap();
 }
 
@@ -51,20 +51,16 @@ const Unreal = struct {
     /// How many looks before it gives up, each half a second apart.
     const most_tries = 240;
 
-    pub fn apiLevel(_: *Unreal) u32 {
-        return W.api_level;
-    }
-
     pub fn start(u: *Unreal, given: W.Api) Skry.Promise(W.StartError) {
         u.api = given;
         memory.heap = .{ .heap = given.heap() };
-        @import("io.zig").tasks = .{ .tasks = given.tasks() };
+        @import("io.zig").tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
         log.api = given;
         u.memory = given.memory();
         u.finder.start(given);
         u.finding = given.tasks().group();
         if (u.finding.table != null) _ = u.finding.start(.init(u, find));
-        return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(@as(W.StartError.Error!void, {}))) catch .none;
+        return .ready(given.runtime(), {});
     }
 
     pub fn stop(u: *Unreal) Skry.Done {
@@ -85,7 +81,7 @@ const Unreal = struct {
         u.found = null;
         if (u.mem) |*m| m.deinit();
         u.mem = null;
-        return rt.settled(u.api.runtime(), Skry.Done, {}) catch .none;
+        return .ready(u.api.runtime());
     }
 
     /// Waits for the engine's objects as it boots. A task.
@@ -150,8 +146,8 @@ const Unreal = struct {
 
 /// The exe's writable data, where the engine's globals are.
 fn dataSections(m: W.Memory, a: std.mem.Allocator, out: *std.ArrayList([]const usize)) error{OutOfMemory}!void {
-    const regions = m.regions(m.main().name, false).get() catch return;
-    for (regions.slice()) |r| {
+    const regions = m.regions(m.main().name.slice(), false) catch return;
+    for (regions) |r| {
         if (!r.writable or r.executable or !r.readable) continue;
         const start = std.mem.alignForward(usize, r.start, @sizeOf(usize));
         const end = r.start + r.size;
@@ -163,8 +159,8 @@ fn dataSections(m: W.Memory, a: std.mem.Allocator, out: *std.ArrayList([]const u
 
 /// Like `UE 4.27`, from the exe's build string. Allocated with `a`.
 fn engineVersion(m: W.Memory, a: std.mem.Allocator) error{OutOfMemory}!?[]u8 {
-    const regions = m.regions(m.main().name, false).get() catch return null;
-    for (regions.slice()) |r| {
+    const regions = m.regions(m.main().name.slice(), false) catch return null;
+    for (regions) |r| {
         if (r.executable or r.writable or !r.readable) continue;
         const bytes = @as([*]const u8, @ptrFromInt(r.start))[0..r.size];
         inline for (.{ "++UE5+Release-", "++UE4+Release-" }) |marker| {
@@ -202,13 +198,8 @@ fn versionAt(a: std.mem.Allocator, bytes: []const u8, step: usize) error{OutOfMe
 
 var unreal: Unreal = .{};
 
-export fn wraith_plugin() callconv(.c) W.PluginMain {
-    return .from(&unreal);
-}
-
 comptime {
-    const entry: W.Entry = &wraith_plugin;
-    _ = entry;
+    W.entry.give(&unreal);
 }
 
 test {

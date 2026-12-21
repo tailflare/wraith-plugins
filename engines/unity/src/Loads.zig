@@ -169,12 +169,12 @@ fn hook7(l: *Loads, given: W.Api, comptime H: type) void {
 /// False if this Unity hasn't got it, or it couldn't be hooked.
 fn hook(l: *Loads, given: W.Api, comptime H: type) bool {
     const at = Engine.addressOf(runtime, H.class ++ "::" ++ H.method) orelse return false;
-    const h = given.hooks().add(at, @intFromPtr(&H.detour), .{ .original = &H.original, .direct = true }).get() catch |err| {
+    given.hooks().add(@TypeOf(H.detour), @ptrFromInt(at), .from(H.detour), &H.made, .{ .direct = true }) catch |err| {
         log.write(.debug, "Can't watch {s}::{s}: {s}", .{ H.class, H.method, log.explain(err) });
         return false;
     };
-    l.hooks.append(gpa, h) catch {
-        h.drop();
+    l.hooks.append(gpa, H.made.hook) catch {
+        H.made.hook.drop();
         return false;
     };
     return true;
@@ -301,10 +301,10 @@ fn typeName(type_object: usize) []const u8 {
         if (types.get(type_object)) |n| return n;
     }
     const full = if (entity)
-        (runtime.classOfType(type_object).get() catch return "").slice()
+        (runtime.classOfType(type_object) catch return "")
     else full: {
         const args = [_]W.ManagedValue{.of(.{ .object = type_object })};
-        const got = (runtime.invoke(.from("System.Type:get_FullName"), .from(&args)).get() catch return "").get() orelse return "";
+        const got = (runtime.invoke("System.Type:get_FullName", &args) catch return "").get() orelse return "";
         break :full if (got == .text) got.text.slice() else return "";
     };
     lock();
@@ -355,10 +355,10 @@ fn Bundle(comptime c: []const u8, comptime m: []const u8, comptime injected: boo
     return struct {
         const class = c;
         const method = m;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         fn detour(path: Text(injected), crc: u32, offset: u64) callconv(.c) usize {
-            const got = @as(*const fn (Text(injected), u32, u64) callconv(.c) usize, @ptrFromInt(original))(path, crc, offset);
+            const got = made.original(path, crc, offset);
             const p = textOf(injected, path) catch return got;
             defer freeText(p);
             const use = reportBundle(p, got, outcomeOf(later, got));
@@ -374,10 +374,10 @@ fn Memory(comptime c: []const u8, comptime m: []const u8, comptime injected: boo
     return struct {
         const class = c;
         const method = m;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         fn detour(bytes: Bytes, crc: u32) callconv(.c) usize {
-            const got = @as(*const fn (Bytes, u32) callconv(.c) usize, @ptrFromInt(original))(bytes, crc);
+            const got = made.original(bytes, crc);
             const len: u64 = if (injected)
                 (if (bytes) |s| @intCast(@max(s.length, 0)) else 0)
             else if (bytes != 0) @as(*align(1) const usize, @ptrFromInt(bytes + 3 * word)).* else 0;
@@ -396,10 +396,10 @@ fn Stream(comptime c: []const u8, comptime m: []const u8, comptime injected: boo
     return struct {
         const class = c;
         const method = m;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         fn detour(stream: usize, crc: u32, size: u32) callconv(.c) usize {
-            const got = @as(*const fn (usize, u32, u32) callconv(.c) usize, @ptrFromInt(original))(stream, crc, size);
+            const got = made.original(stream, crc, size);
             const use = reportUnnamed("stream", size, got, outcomeOf(later, got));
             if (later) rememberAsked(got, use) else {
                 rememberBytes(objectOf(injected, got));
@@ -416,10 +416,10 @@ fn Asset(comptime c: []const u8, comptime m: []const u8, comptime injected: bool
     return struct {
         const class = c;
         const method = m;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         fn detour(bundle: usize, name: Text(injected), type_object: usize) callconv(.c) usize {
-            const got = @as(*const fn (usize, Text(injected), usize) callconv(.c) usize, @ptrFromInt(original))(bundle, name, type_object);
+            const got = made.original(bundle, name, type_object);
             const from = bundleOf(injected, bundle);
             defer freeText(from);
             const n = textOf(injected, name) catch return got;
@@ -436,10 +436,10 @@ fn Request(comptime c: []const u8, comptime m: []const u8, comptime injected: bo
     return struct {
         const class = c;
         const method = m;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         fn detour(request: usize) callconv(.c) usize {
-            const got = @as(*const fn (usize) callconv(.c) usize, @ptrFromInt(original))(request);
+            const got = made.original(request);
             if (got != 0) if (knownBundle(request)) |n| {
                 defer gpa.free(n);
                 remember(got, n);
@@ -457,10 +457,10 @@ fn Resource(comptime c: []const u8, comptime m: []const u8, comptime injected: b
     return struct {
         const class = c;
         const method = m;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         fn detour(path: Text(injected), type_object: usize) callconv(.c) usize {
-            const got = @as(*const fn (Text(injected), usize) callconv(.c) usize, @ptrFromInt(original))(path, type_object);
+            const got = made.original(path, type_object);
             const p = textOf(injected, path) catch return got;
             defer freeText(p);
             reportResource(p, typeName(type_object), outcomeOf(later, got));
@@ -475,10 +475,10 @@ fn Scene(comptime c: []const u8, comptime m: []const u8, comptime injected: bool
     return struct {
         const class = c;
         const method = m;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         fn detour(name: Text(injected), index: i32, params: usize, now: bool) callconv(.c) usize {
-            const got = @as(*const fn (Text(injected), i32, usize, bool) callconv(.c) usize, @ptrFromInt(original))(name, index, params, now);
+            const got = made.original(name, index, params, now);
             const n = textOf(injected, name) catch return got;
             defer freeText(n);
             reportScene(n, index);
@@ -506,12 +506,12 @@ fn Bundle7(comptime c: []const u8, comptime m: []const u8, comptime later: bool)
         const class = c;
         const method = m;
         var pending = true;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         const detour = if (later) detourLater else detourNow;
 
         fn detourNow(path: ?*const Span, crc: u32, offset: u64, hpe: ?*u8, ret: ?*u64) callconv(.c) void {
-            @as(*const fn (?*const Span, u32, u64, ?*u8, ?*u64) callconv(.c) void, @ptrFromInt(original))(path, crc, offset, hpe, ret);
+            made.original(path, crc, offset, hpe, ret);
             const id = idIn(pending, hpe, ret);
             const p = textOf(true, path) catch return;
             defer freeText(p);
@@ -520,7 +520,7 @@ fn Bundle7(comptime c: []const u8, comptime m: []const u8, comptime later: bool)
         }
 
         fn detourLater(path: ?*const Span, crc: u32, offset: u64, hpe: ?*u8) callconv(.c) usize {
-            const got = @as(*const fn (?*const Span, u32, u64, ?*u8) callconv(.c) usize, @ptrFromInt(original))(path, crc, offset, hpe);
+            const got = made.original(path, crc, offset, hpe);
             const p = textOf(true, path) catch return got;
             defer freeText(p);
             rememberAsked(got, reportBundle(p, got, .asked));
@@ -536,12 +536,12 @@ fn Memory7(comptime c: []const u8, comptime m: []const u8, comptime later: bool)
         const class = c;
         const method = m;
         var pending = true;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         const detour = if (later) detourLater else detourNow;
 
         fn detourNow(bytes: Bytes, crc: u32, hpe: ?*u8, ret: ?*u64) callconv(.c) void {
-            @as(*const fn (Bytes, u32, ?*u8, ?*u64) callconv(.c) void, @ptrFromInt(original))(bytes, crc, hpe, ret);
+            made.original(bytes, crc, hpe, ret);
             const id = idIn(pending, hpe, ret);
             _ = reportUnnamed("memory", sizeOf(bytes), id, found(id));
             rememberBytes(@fromBackingInt(id));
@@ -549,7 +549,7 @@ fn Memory7(comptime c: []const u8, comptime m: []const u8, comptime later: bool)
         }
 
         fn detourLater(bytes: Bytes, crc: u32, hpe: ?*u8) callconv(.c) usize {
-            const got = @as(*const fn (Bytes, u32, ?*u8) callconv(.c) usize, @ptrFromInt(original))(bytes, crc, hpe);
+            const got = made.original(bytes, crc, hpe);
             rememberAsked(got, reportUnnamed("memory", sizeOf(bytes), got, .asked));
             return got;
         }
@@ -566,12 +566,12 @@ fn Stream7(comptime c: []const u8, comptime m: []const u8, comptime later: bool)
         const class = c;
         const method = m;
         var pending = true;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         const detour = if (later) detourLater else detourNow;
 
         fn detourNow(stream: usize, crc: u32, size: u32, hpe: ?*u8, ret: ?*u64) callconv(.c) void {
-            @as(*const fn (usize, u32, u32, ?*u8, ?*u64) callconv(.c) void, @ptrFromInt(original))(stream, crc, size, hpe, ret);
+            made.original(stream, crc, size, hpe, ret);
             const id = idIn(pending, hpe, ret);
             _ = reportUnnamed("stream", size, id, found(id));
             rememberBytes(@fromBackingInt(id));
@@ -579,7 +579,7 @@ fn Stream7(comptime c: []const u8, comptime m: []const u8, comptime later: bool)
         }
 
         fn detourLater(stream: usize, crc: u32, size: u32, hpe: ?*u8) callconv(.c) usize {
-            const got = @as(*const fn (usize, u32, u32, ?*u8) callconv(.c) usize, @ptrFromInt(original))(stream, crc, size, hpe);
+            const got = made.original(stream, crc, size, hpe);
             rememberAsked(got, reportUnnamed("stream", size, got, .asked));
             return got;
         }
@@ -592,13 +592,13 @@ fn Asset7(comptime c: []const u8, comptime m: []const u8, comptime how: enum { o
         const class = c;
         const method = m;
         var pending = true;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
         const Ret = if (how == .many) Engine.MarshalledArray else u64;
 
         const detour = if (how == .later) detourLater else detourNow;
 
         fn detourNow(bundle: u64, asset: ?*const Span, type_handle: usize, hpe: ?*u8, ret: ?*Ret) callconv(.c) void {
-            @as(*const fn (u64, ?*const Span, usize, ?*u8, ?*Ret) callconv(.c) void, @ptrFromInt(original))(bundle, asset, type_handle, hpe, ret);
+            made.original(bundle, asset, type_handle, hpe, ret);
             const r = slot(Ret, pending, hpe, ret);
             const got = if (r) |x| (if (how == .many) x.size > 0 else x.* != 0) else false;
             const loaded: Handle = if (how == .one) (if (r) |x| @fromBackingInt(x.*) else .none) else .none;
@@ -606,7 +606,7 @@ fn Asset7(comptime c: []const u8, comptime m: []const u8, comptime how: enum { o
         }
 
         fn detourLater(bundle: u64, asset: ?*const Span, type_handle: usize, hpe: ?*u8) callconv(.c) usize {
-            const got = @as(*const fn (u64, ?*const Span, usize, ?*u8) callconv(.c) usize, @ptrFromInt(original))(bundle, asset, type_handle, hpe);
+            const got = made.original(bundle, asset, type_handle, hpe);
             say(bundle, asset, type_handle, .asked, .none);
             return got;
         }
@@ -627,10 +627,10 @@ const Request7 = struct {
     const class = "UnityEngine.AssetBundleCreateRequest";
     const method = "get_assetBundle_Injected";
     var pending = true;
-    var original: usize = 0;
+    var made: W.Detour(@TypeOf(detour)) = undefined;
 
     fn detour(request: usize, hpe: ?*u8, ret: ?*u64) callconv(.c) void {
-        @as(*const fn (usize, ?*u8, ?*u64) callconv(.c) void, @ptrFromInt(original))(request, hpe, ret);
+        made.original(request, hpe, ret);
         const id = idIn(pending, hpe, ret);
         if (id != 0) if (knownBundle(request)) |n| {
             defer gpa.free(n);
@@ -648,18 +648,18 @@ fn Resource7(comptime m: []const u8, comptime later: bool) type {
         const class = "UnityEngine.ResourcesAPIInternal";
         const method = m;
         var pending = true;
-        var original: usize = 0;
+        var made: W.Detour(@TypeOf(detour)) = undefined;
 
         const detour = if (later) detourLater else detourNow;
 
         fn detourNow(path: ?*const Span, type_handle: usize, hpe: ?*u8, ret: ?*u64) callconv(.c) void {
-            @as(*const fn (?*const Span, usize, ?*u8, ?*u64) callconv(.c) void, @ptrFromInt(original))(path, type_handle, hpe, ret);
+            made.original(path, type_handle, hpe, ret);
             const id = idIn(pending, hpe, ret);
             say(path, type_handle, found(id), @fromBackingInt(id));
         }
 
         fn detourLater(path: ?*const Span, type_handle: usize, hpe: ?*u8) callconv(.c) usize {
-            const got = @as(*const fn (?*const Span, usize, ?*u8) callconv(.c) usize, @ptrFromInt(original))(path, type_handle, hpe);
+            const got = made.original(path, type_handle, hpe);
             say(path, type_handle, .asked, .none);
             return got;
         }
@@ -678,10 +678,10 @@ const Scene7 = struct {
     const class = "UnityEngine.SceneManagement.SceneManagerAPIInternal";
     const method = "LoadSceneAsyncNameIndexInternal_Injected";
     var pending = true;
-    var original: usize = 0;
+    var made: W.Detour(@TypeOf(detour)) = undefined;
 
     fn detour(scene: ?*const Span, index: i32, params: usize, now: bool, hpe: ?*u8) callconv(.c) usize {
-        const got = @as(*const fn (?*const Span, i32, usize, bool, ?*u8) callconv(.c) usize, @ptrFromInt(original))(scene, index, params, now, hpe);
+        const got = made.original(scene, index, params, now, hpe);
         const n = textOf(true, scene) catch return got;
         defer freeText(n);
         reportScene(n, index);

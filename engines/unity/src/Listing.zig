@@ -101,7 +101,7 @@ pub fn start(l: *Listing, given: W.Api, game: W.ManagedRuntime) void {
     api = given;
     runtime = game;
     if (Declared.loadedBundles_find() == null and Declared.allOf_find() == null) log.write(.info, "This Unity has no list of its bundles or objects, so only Addressables' are listed", .{});
-    source = given.assets().addSource(.from("Unity"), .{}, .from(readOne));
+    source = given.assets().addSource("Unity", .{}, .from(readOne));
     if (source.table == null) return;
     Records.start(gpa);
     lock(&asked_lock);
@@ -301,8 +301,8 @@ fn say(a: std.mem.Allocator, entries: []const W.AssetEntry) error{OutOfMemory}!v
         keyed.appendAssumeCapacity(placed.record.entry(placed.key));
         try replaced.appendSlice(a, placed.replaced);
     }
-    source.list(.from(keyed.items));
-    if (replaced.items.len > 0) source.remove(.from(replaced.items));
+    source.list(keyed.items);
+    if (replaced.items.len > 0) source.remove(replaced.items);
 }
 
 /// Reports a use under its key from `Records`. Returns the id for `finished`.
@@ -314,8 +314,8 @@ pub fn used(use: W.AssetUse) u64 {
     keyed.key = placed.key;
     keyed.ids = .from(placed.record.ids);
     const id = source.used(keyed);
-    if (placed.lists) source.list(.from(&[_]W.AssetEntry{placed.record.entry(placed.key)}));
-    if (placed.replaced.len > 0) source.remove(.from(placed.replaced));
+    if (placed.lists) source.list(&[_]W.AssetEntry{placed.record.entry(placed.key)});
+    if (placed.replaced.len > 0) source.remove(placed.replaced);
     return id;
 }
 
@@ -518,7 +518,7 @@ const Found = struct {
         };
         if (array == 0) return &.{};
         // Still, as reading each string can run the collector
-        const held = runtime.hold(array).get() catch return &.{};
+        const held = runtime.hold(array) catch return &.{};
         defer held.drop();
         var out: std.ArrayList([]const u8) = .empty;
         var i: usize = 0;
@@ -526,8 +526,8 @@ const Found = struct {
             const items = Engine.arrayItems(held.address());
             if (i >= items.len) break;
             if (items[i] == 0) continue;
-            const text = runtime.textOf(items[i]).get() catch continue;
-            try out.append(f.a, try f.a.dupe(u8, text.slice()));
+            const text = runtime.textOf(items[i]) catch continue;
+            try out.append(f.a, try f.a.dupe(u8, text));
         }
         return out.items;
     }
@@ -538,8 +538,8 @@ const Found = struct {
         if (object_ == 0) return "";
         const class_word = @as(*const usize, @ptrFromInt(object_)).*;
         if (f.classes.get(class_word)) |n| return n;
-        const full = runtime.classOf(object_).get() catch return "";
-        const short = try f.a.dupe(u8, Engine.shortName(full.slice()));
+        const full = runtime.classOf(object_) catch return "";
+        const short = try f.a.dupe(u8, Engine.shortName(full));
         try f.classes.put(f.a, class_word, short);
         return short;
     }
@@ -583,10 +583,10 @@ pub fn nameOf(a: std.mem.Allocator, h: Handle) error{OutOfMemory}![]const u8 {
 pub const ReadError = error{ NotFound, Unsupported, Failed };
 
 /// For the `AssetSource`: a bundle's file, or a loaded TextAsset's bytes.
-fn readOne(given_ids: skry.ConstSlice(W.AssetId), offset: u64, given_into: skry.Slice(u8)) ReadError!u64 {
+fn readOne(given_ids: []const W.AssetId, offset: u64, given_into: []u8) ReadError!u64 {
     const r = api.runtime();
-    const into = given_into.slice();
-    for (given_ids.slice()) |id| {
+    const into = given_into;
+    for (given_ids) |id| {
         const scope = id.scope.slice();
         if (id.kind == .path and std.mem.eql(u8, scope, addressables_scope)) {
             const file = fileOf(id.text.slice()) orelse continue;
@@ -645,7 +645,7 @@ fn readFile(path: []const u8, offset: u64, into: []u8) ReadError!u64 {
 
 /// Runs `work(ctx)` on Unity's main thread after its next `Update`, and waits for it.
 pub fn onMain(ctx: anytype, comptime work: fn (@TypeOf(ctx)) void) W.PhaseError.Error!void {
-    return api.tasks().within(W.Update, .after, .init(ctx, work)).check();
+    return api.tasks().within(W.Update, .after, .init(ctx, work));
 }
 
 /// Why Unity's main thread didn't run what was asked.

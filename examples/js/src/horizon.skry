@@ -1,0 +1,50 @@
+namespace ExampleJs;
+use Wraith;
+
+// The game's code and the tweaks, the same in every example.
+
+/// Everything that goes in a save, found where the game reads it.
+[At([Sig("48 8B 0D ?? ?? ?? ?? 3D", Rip)])]
+struct GameStateManager {
+    [At(Sig("E8 ?? ?? ?? ?? 41 8B 47 ?? 41 89 86", Rip))]
+    fn giveMira(amount: u32) bool;
+
+    /// Takes Mira away, like when buying something.
+    [At(Sig("E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? F3 0F 10 36", Rip))]
+    fn spendMira(amount: u32) u32;
+}
+
+/// While tailing someone, the jump past being seen.
+[At(Sig("76 ?? 48 C7 87 ?? ?? ?? ?? ?? ?? ?? ?? 41 0F 28 F2"))]
+static tailingSeen: u8;
+
+/// Where the tailing gauge fills up.
+[At(Sig("F3 0F 5F FE 0F 28 B4 24 ?? ?? ?? ?? F3 0F 11 BF"))]
+static tailingGauge: u8;
+
+/// Where the gauge is stored once it's worked out, with the new value in xmm7 and the state in rdi.
+[At(Sig("F3 0F 5F FE 0F 28 B4 24 ?? ?? ?? ?? F3 0F 11 BF", Add(12)))]
+static tailingGaugeStore: u8;
+
+/// What's tailing someone.
+struct TailingState {
+    /// 0 to 1, and they see you once it's full.
+    [Offset(0xD4)] gauge: f32,
+}
+
+[Tweak("Free shopping")]
+struct FreeShopping {}
+
+[Action("Give Mira")]
+struct GiveMira {
+    [Range(1, 9999999)] amount: u32 = 10000,
+}
+
+[Tweak("Tailing without being seen")]
+struct TailingStealth {}
+
+[Tweak("Slower tailing gauge")]
+struct SlowTailingGauge {
+    /// How much of each change the gauge takes.
+    [Range(0, 1)] speed: f32 = 0.25,
+}

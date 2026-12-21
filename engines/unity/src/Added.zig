@@ -62,7 +62,7 @@ pub fn stop() void {
     }
     if (made.count() > 0) {
         var nothing: u8 = 0;
-        api.tasks().within(W.Update, .after, .init(&nothing, destroyAll)).check() catch |err|
+        api.tasks().within(W.Update, .after, .init(&nothing, destroyAll)) catch |err|
             log.write(.info, "The added cameras weren't destroyed, as {t}", .{err});
     }
     if (queue.table != null) queue.drop();
@@ -77,7 +77,7 @@ pub fn stop() void {
 }
 
 fn read(entity: W.EntityId, into: *W.AddedCamera) bool {
-    const h = scene.fromId(entity).get() orelse return false;
+    const h = scene.fromId(entity) orelse return false;
     const id = switch (h.get() orelse return false) {
         .number => |x| x,
         else => return false,
@@ -92,13 +92,13 @@ fn read(entity: W.EntityId, into: *W.AddedCamera) bool {
 }
 
 /// Any thread. The game has one list.
-fn apply(entity: W.EntityId, to: skry.Opt(W.AddedCameras)) W.SceneError.Error!void {
+fn apply(entity: W.EntityId, to: ?W.AddedCameras) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
     {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
         _ = wanted.reset(.retain_capacity);
-        list = copied(wanted.allocator(), if (to.get()) |x| x.cameras.slice() else &.{}) catch &.{};
+        list = copied(wanted.allocator(), if (to) |x| x.cameras.slice() else &.{}) catch &.{};
     }
     if (@atomicRmw(bool, &posted, .Xchg, true, .acq_rel)) return;
     if (queue.table == null or !queue.post(.init(&queue, sync))) @atomicStore(bool, &posted, false, .release);
@@ -168,11 +168,11 @@ fn make(w: Want) void {
         made.put(gpa, w.key, .{ .object = object, .id = id }) catch return log.write(.warn, "Out of memory for an added camera", .{});
     }
     const e = scene.addEntity(.of(.{ .number = id }));
-    _ = scene.components(W.AddedCamera).add(e, .{});
+    scene.components(W.AddedCamera).add(e, .{}) catch {};
 }
 
 fn addComponent(b: *const Engine.Bindings, object: Handle, class: []const u8) Handle {
-    const t = b.runtime.typeObject(.from(class)).get() catch return .none;
+    const t = b.runtime.typeObject(class) catch return .none;
     return Engine.objectIn(Engine.invoke("UnityEngine.GameObject:AddComponent(System.Type)", object, .{V{ .object = t }}) catch return .none);
 }
 
@@ -183,7 +183,7 @@ fn copy(b: *const Engine.Bindings, from: Handle, object: Handle, camera: Handle)
     if (other.at == 0) return;
     _ = Engine.invoke("UnityEngine.Camera:CopyFrom(UnityEngine.Camera)", camera, .{V{ .object = other.at }}) catch {};
     for (pipelines) |class| {
-        const t = b.runtime.typeObject(.from(class)).get() catch continue;
+        const t = b.runtime.typeObject(class) catch continue;
         const data = Engine.objectIn(Engine.invoke("UnityEngine.Component:GetComponent(System.Type)", from, .{V{ .object = t }}) catch continue);
         if (data == .none) continue;
         const to = addComponent(b, object, class);
@@ -193,17 +193,17 @@ fn copy(b: *const Engine.Bindings, from: Handle, object: Handle, camera: Handle)
 
 /// Its flags, numbers and enums, as references like its camera are its own.
 fn copyValues(b: *const Engine.Bindings, class: []const u8, from: Handle, to: Handle) void {
-    const fields = b.runtime.fields(.from(class)).get() catch return;
+    const fields = b.runtime.fields(class) catch return;
     const x = Engine.pin(from);
     defer x.release();
     const y = Engine.pin(to);
     defer y.release();
     if (x.at == 0 or y.at == 0) return;
-    for (fields.slice()) |f| {
+    for (fields) |f| {
         if (f.offset.get() == null) continue;
-        const value = b.runtime.get(x.at, f.name).get() catch continue;
+        const value = b.runtime.get(x.at, f.name.slice()) catch continue;
         switch (value.get() orelse continue) {
-            .flag, .integer, .number => b.runtime.set(y.at, f.name, value).check() catch {},
+            .flag, .integer, .number => b.runtime.set(y.at, f.name.slice(), value) catch {},
             else => {},
         }
     }

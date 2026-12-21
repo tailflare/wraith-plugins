@@ -1,5 +1,4 @@
-// What build.mjs and publish.mjs share: finding the plugins, the order they go in, and running commands. A plugin is a
-// folder with a plugin.skry, under libraries/, games/ or engines/.
+// What build.mjs and publish.mjs share: finding plugins, ordering them and running commands.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -8,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const github = !!process.env.GITHUB_ACTIONS;
-const groups = ["libraries", "games", "engines"];
+const groups = ["libraries", "games", "engines", "examples"];
 
 /** The wraith.exe `path` names: a Wraith checkout's dev build, or an exe. */
 export function wraithAt(path) {
@@ -103,6 +102,11 @@ export function withDependents(plugins, picked) {
     };
     for (const p of plugins.values()) if (all.has(p.dir)) visit(p);
     return ordered;
+}
+
+/** One of examples/, built and packed but never published. */
+export function isExample(p) {
+    return p.dir.startsWith("examples/");
 }
 
 export function versionOf(p) {

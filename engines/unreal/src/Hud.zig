@@ -31,7 +31,7 @@ var applied: Skry.Owned = .none;
 /// The native `SetVisibility`, on only while hidden.
 var set_hook: W.Hook = .none;
 
-var set_original: usize = 0;
+var setter: W.Detour(SetVisibility) = undefined;
 
 const SetVisibility = fn (widget: usize, visibility: u8) callconv(skry.thiscall) void;
 
@@ -97,14 +97,14 @@ fn hookSet() void {
     const found = Natives.accessFrom(api, thunk, .{ .offset = @intCast(offset), .size = 1, .vtable = Natives.vtableOf(ue, user_widget) }) orelse
         return log.write(.warn, "Nothing from SetVisibility writes a widget's visibility, so widgets the game shows again stay shown", .{});
     if (found.depth == 0) return log.write(.warn, "SetVisibility's thunk writes the visibility itself, so widgets the game shows again stay shown", .{});
-    set_hook = api.hooks().add(found.function, @intFromPtr(&onSet), .{ .original = &set_original, .direct = true }).get() catch |err|
+    api.hooks().add(SetVisibility, @ptrFromInt(found.function), .from(onSet), &setter, .{ .direct = true, .enabled = false }) catch |err|
         return log.write(.warn, "Can't hook SetVisibility, so widgets the game shows again stay shown: {s}", .{log.explain(err)});
-    set_hook.setEnabled(false);
+    set_hook = setter.hook;
     log.write(.info, "Widgets' visibility is set at 0x{x}, in 0x{x}, {d} calls from SetVisibility", .{ found.address, found.function, found.depth });
 }
 
 fn onSet(widget: usize, to: u8) callconv(skry.thiscall) void {
-    @as(*const SetVisibility, @ptrFromInt(set_original))(widget, shown(widget, to));
+    setter.original(widget, shown(widget, to));
 }
 
 /// What the game sets, hidden instead while ours hides it.
@@ -148,7 +148,7 @@ pub fn stop() void {
     applied = .none;
     if (off) {
         var nothing: u8 = 0;
-        api.tasks().within(W.Update, .after, .init(&nothing, showAll)).check() catch |err|
+        api.tasks().within(W.Update, .after, .init(&nothing, showAll)) catch |err|
             log.write(.warn, "The game's HUD is left hidden, as {t}", .{err});
     }
     if (queue.table != null) queue.drop();
@@ -165,9 +165,9 @@ pub fn stop() void {
 }
 
 /// The game has one UI, so only its own counts.
-fn apply(entity: W.EntityId, to: skry.Opt(W.HideHud)) W.SceneError.Error!void {
+fn apply(entity: W.EntityId, to: ?W.HideHud) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
-    @atomicStore(bool, &wanted, to.get() != null, .release);
+    @atomicStore(bool, &wanted, to != null, .release);
     if (@atomicRmw(bool, &posted, .Xchg, true, .acq_rel)) return;
     if (queue.table == null or !queue.post(.init(&queue, change))) @atomicStore(bool, &posted, false, .release);
 }

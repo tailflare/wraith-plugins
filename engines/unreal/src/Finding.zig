@@ -42,8 +42,8 @@ lock: std.Io.Mutex = .init,
 pub fn start(f: *Finding, given: W.Api) void {
     f.api = given;
     const plugins = given.plugins();
-    f.calls.held = plugins.locate(.from("Unreal.Unreal"), .from(&f.calls));
-    f.offsets.held = plugins.locate(.from("Unreal.UnrealOffset"), .from(&f.offsets));
+    f.calls.held = plugins.locate("Unreal.Unreal", .from(&f.calls));
+    f.offsets.held = plugins.locate("Unreal.UnrealOffset", .from(&f.offsets));
     if (f.calls.held.table == null or f.offsets.held.table == null) log.write(.err, "Can't find what plugins declare with Unreal's attributes", .{});
 }
 
@@ -77,9 +77,9 @@ const Calls = struct {
         return f.function(ue, found, scheme.functions.slice());
     }
 
-    pub fn forget(c: *Calls, plugin: skry.String) void {
+    pub fn forget(c: *Calls, plugin: []const u8) void {
         const f: *Finding = @fieldParentPtr("calls", c);
-        f.forgetIn(Made, &f.made, plugin.slice());
+        f.forgetIn(Made, &f.made, plugin);
     }
 };
 
@@ -94,9 +94,9 @@ const Offsets = struct {
         return f.offset(ue, found, scheme.properties.slice());
     }
 
-    pub fn forget(o: *Offsets, plugin: skry.String) void {
+    pub fn forget(o: *Offsets, plugin: []const u8) void {
         const f: *Finding = @fieldParentPtr("offsets", o);
-        f.forgetIn(Offset, &f.offsets_made, plugin.slice());
+        f.forgetIn(Offset, &f.offsets_made, plugin);
     }
 };
 
@@ -507,7 +507,7 @@ fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class
     m.engine_spans = try engine_spans.toOwnedSlice(gpa);
     m.params = try gpa.alignedAlloc(u8, .@"16", @max(size, 1));
     @memset(m.params, 0);
-    m.stub = try f.api.types().stub(found.plugin, found.decl, .init(m, call)).get();
+    m.stub = try f.api.types().stub(found.plugin.slice(), found.decl.slice(), .init(m, call));
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
     try f.made.append(gpa, m);
@@ -613,8 +613,8 @@ fn mismatch(decl: []const u8, declared: W.TypeParam, r: *const Result) MakeError
 }
 
 /// A call of a declaration, on the game thread.
-fn call(m: *Made, given: skry.ConstSlice(*anyopaque), result: *anyopaque) void {
-    const args = given.slice();
+fn call(m: *Made, given: []const *anyopaque, result: *anyopaque) void {
+    const args = given;
     const out: [*]u8 = @ptrCast(result);
     @memset(out[0..m.result.whole], 0);
     if (!Loop.running()) return fail(m, out, error.NotRunning);

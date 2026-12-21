@@ -78,7 +78,7 @@ pub fn stop() void {
     @atomicStore(bool, &switch_posted, false, .release);
     if (@atomicLoad(bool, &switched, .acquire)) {
         var nothing: u8 = 0;
-        api.tasks().within(W.Update, .after, .init(&nothing, giveBackNow)).check() catch |err|
+        api.tasks().within(W.Update, .after, .init(&nothing, giveBackNow)) catch |err|
             log.write(.info, "The game's camera wasn't turned back on, as {t}", .{err});
     }
     for ([_]*Skry.Owned{ &map, &active }) |x| {
@@ -230,7 +230,7 @@ fn objectAt(object: Handle, offset: ?*const u32) Handle {
     const pinned = Engine.pin(object);
     defer pinned.release();
     if (pinned.at == 0) return .none;
-    return Engine.handleOf(api.memory().readPointer(pinned.at + o.*).get() catch return .none);
+    return Engine.handleOf(api.memory().readPointer(pinned.at + o.*) catch return .none);
 }
 
 fn textureOf(image: Handle) Handle {
@@ -244,7 +244,7 @@ fn uvOf(image: Handle) U.Rect {
     defer pinned.release();
     if (pinned.at == 0) return whole;
     var r: U.Rect = whole;
-    api.memory().read(pinned.at + offset.*, .from(std.mem.asBytes(&r))).check() catch return whole;
+    api.memory().read(pinned.at + offset.*, std.mem.asBytes(&r)) catch return whole;
     return if (valid(r)) r else whole;
 }
 
@@ -336,12 +336,12 @@ fn writeFov(entity: W.EntityId, to: W.Camera) W.SceneError.Error!void {
 // Showing another
 
 /// Any thread. The game has one screen, so only its own counts.
-fn switchTo(entity: W.EntityId, to: skry.Opt(W.ActiveCameraOverride)) W.SceneError.Error!void {
+fn switchTo(entity: W.EntityId, to: ?W.ActiveCameraOverride) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
     {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
-        wanted = if (to.get()) |x| x.camera else null;
+        wanted = if (to) |x| x.camera else null;
     }
     if (@atomicRmw(bool, &switch_posted, .Xchg, true, .acq_rel)) return;
     if (switch_queue.table == null or !switch_queue.post(.init(&switch_queue, rechoose))) @atomicStore(bool, &switch_posted, false, .release);

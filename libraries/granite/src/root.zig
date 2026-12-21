@@ -17,7 +17,7 @@ pub const panic = std.debug.FullPanic(panicked);
 
 /// A crash whose report says it.
 fn panicked(message: []const u8, _: ?usize) noreturn {
-    if (panics_to.table != null) panics_to.panic(.from(message));
+    if (panics_to.table != null) panics_to.panic(message);
     @trap();
 }
 
@@ -25,27 +25,23 @@ const Plugin = struct {
     wraith: W.Api = .none,
     provided: Skry.Owned = .none,
 
-    pub fn apiLevel(_: *Plugin) u32 {
-        return W.api_level;
-    }
-
     pub fn start(p: *Plugin, given: W.Api) Skry.Promise(W.StartError) {
         p.wraith = given;
         panics_to = given;
         heap = .{ .heap = given.heap() };
-        tasks = .{ .tasks = given.tasks() };
+        tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
         p.provided = given.plugins().provide(Api.TileSets, .from(p));
-        return rt.settled(given.runtime(), Skry.Promise(W.StartError), .from(@as(W.StartError.Error!void, {}))) catch .none;
+        return .ready(given.runtime(), {});
     }
 
     pub fn stop(p: *Plugin) Skry.Done {
         if (p.provided.table != null) p.provided.drop();
-        return rt.settled(p.wraith.runtime(), Skry.Done, {}) catch .none;
+        return .ready(p.wraith.runtime());
     }
 
     /// For `Granite`.
-    pub fn open(p: *Plugin, read: Read) skry.Result(Api.TileError, Api.TileSet) {
-        return .from(Tiles.create(p.wraith, read) catch |err| p.fail(err));
+    pub fn open(p: *Plugin, read: Read) Api.TileError.Error!Api.TileSet {
+        return Tiles.create(p.wraith, read) catch |err| p.fail(err);
     }
 
     /// For `Granite`.
@@ -86,11 +82,11 @@ const Shown = struct {
             return err;
         };
         s.* = .{ .wraith = given, .layout = layout, .read = read };
-        s.handler = given.assets().handle(.from(&[_]W.AssetType{
+        s.handler = given.assets().handle(&[_]W.AssetType{
             .{ .name = .from("gts"), .label = .from("Texture sets"), .icon = .from("images") },
             // The same textures again, by the file that has their tiles
             .{ .name = .from("gtp"), .label = .from("Texture set pages"), .icon = .from("layers"), .isShown = false },
-        }), .init(s, open), .init(s, items));
+        }, .init(s, open), .init(s, items));
         return .from(s);
     }
 
@@ -145,7 +141,7 @@ const Shown = struct {
         s.lock.lockUncancelable(io);
         defer s.lock.unlock(io);
         const set = (try s.setOf(path)).set;
-        return set.open(std.math.cast(u32, item) orelse return error.NotFound, layer).get() catch |err| assetError(s.wraith, err);
+        return set.open(std.math.cast(u32, item) orelse return error.NotFound, layer) catch |err| assetError(s.wraith, err);
     }
 
     fn pathOf(s: *Shown, asset: W.Asset) AssetError![]const u8 {
@@ -175,10 +171,10 @@ const Opened = struct {
         allocator.destroy(o);
     }
 
-    fn read(o: *Opened, file: skry.String, offset: u64, into: skry.Slice(u8)) Api.TileError.Error!u64 {
-        const path = if (file.len == 0) o.path else std.mem.concat(allocator, u8, &.{ o.path[0 .. o.path.len - std.fs.path.basenamePosix(o.path).len], file.slice() }) catch return explained(o.shown.wraith, error.OutOfMemory);
+    fn read(o: *Opened, file: []const u8, offset: u64, into: []u8) Api.TileError.Error!u64 {
+        const path = if (file.len == 0) o.path else std.mem.concat(allocator, u8, &.{ o.path[0 .. o.path.len - std.fs.path.basenamePosix(o.path).len], file }) catch return explained(o.shown.wraith, error.OutOfMemory);
         defer if (file.len != 0) allocator.free(path);
-        return o.shown.read.call(.{ skry.String.from(path), offset, into }).get() catch |err| switch (err) {
+        return o.shown.read.call(.{ path, offset, into }) catch |err| switch (err) {
             error.Unexpected => error.Failed,
             else => |e| e,
         };
@@ -194,21 +190,21 @@ fn setName(path: []const u8) []const u8 {
 
 fn addItems(arena: std.mem.Allocator, o: *Opened, path: []const u8, into: W.AssetItems) (Api.TileError.Error || error{OutOfMemory})!void {
     const set = o.set;
-    const textures = set.textures().slice();
+    const textures = set.textures();
     const there = try arena.alloc(bool, textures.len);
     @memset(there, true);
     if (!std.ascii.endsWithIgnoreCase(path, ".gts")) {
         const name = std.fs.path.basenamePosix(path);
-        const file = for (set.files().slice(), 0..) |f, i| {
+        const file = for (set.files(), 0..) |f, i| {
             if (std.ascii.eqlIgnoreCase(f.slice(), name)) break i;
         } else return error.NotFound;
-        try set.findIn(@intCast(file), .from(there)).check();
+        try set.findIn(@intCast(file), there);
     }
     const gts = std.fs.path.basenamePosix(o.path);
-    const layers = try layerNames(arena, gts[0 .. gts.len - std.fs.path.extension(gts).len], set.layers().slice());
+    const layers = try layerNames(arena, gts[0 .. gts.len - std.fs.path.extension(gts).len], set.layers());
     var all: std.ArrayList(W.AssetItem) = .empty;
     for (textures, there, 0..) |x, is, i| if (is) try all.append(arena, .{ .id = i, .name = x.name, .size = .from(x.size), .layers = .from(layers) });
-    into.add(.from(@as([]const W.AssetItem, all.items)));
+    into.add(@as([]const W.AssetItem, all.items));
 }
 
 /// Named by the set if it says, else by format.
@@ -294,26 +290,26 @@ const Tiles = struct {
 
     fn readSome(context: *anyopaque, file: []const u8, offset: u64, into: []u8) Set.Error!usize {
         const t: *Tiles = @ptrCast(@alignCast(context));
-        return @intCast(@min(into.len, t.read.call(.{ skry.String.from(file), offset, skry.Slice(u8).from(into) }).get() catch |err| return switch (err) {
+        return @intCast(@min(into.len, t.read.call(.{ file, offset, into }) catch |err| return switch (err) {
             error.Unexpected => error.Failed,
             else => |e| e,
         }));
     }
 
-    pub fn textures(t: *Tiles) skry.ConstSlice(Api.TileTexture) {
-        return .from(t.its_textures);
+    pub fn textures(t: *Tiles) []const Api.TileTexture {
+        return t.its_textures;
     }
 
-    pub fn layers(t: *Tiles) skry.ConstSlice(Gpu.Format) {
-        return .from(t.its_layers);
+    pub fn layers(t: *Tiles) []const Gpu.Format {
+        return t.its_layers;
     }
 
-    pub fn files(t: *Tiles) skry.ConstSlice(skry.String) {
-        return .from(t.its_files);
+    pub fn files(t: *Tiles) []const skry.String {
+        return t.its_files;
     }
 
-    pub fn findIn(t: *Tiles, file: u32, into: skry.Slice(bool)) Api.TileError {
-        return .from(t.find(file, into.slice()));
+    pub fn findIn(t: *Tiles, file: u32, into: []bool) Api.TileError.Error!void {
+        return t.find(file, into);
     }
 
     fn find(t: *Tiles, file: u32, into: []bool) Api.TileError.Error!void {
@@ -325,16 +321,16 @@ const Tiles = struct {
         };
     }
 
-    pub fn open(t: *Tiles, texture: u32, layer: u32) skry.Result(Api.TileError, W.Image) {
-        return .from(t.make(texture, layer));
+    pub fn open(t: *Tiles, texture: u32, layer: u32) Api.TileError.Error!W.Image {
+        return t.make(texture, layer);
     }
 
     fn make(t: *Tiles, texture: u32, layer: u32) Api.TileError.Error!W.Image {
         const x = t.set.picture(allocator, texture, layer) catch |err| return explained(t.wraith, err);
         defer allocator.free(x.bytes);
-        const made = t.wraith.images().make(.{ .size = .{ .width = x.width, .height = x.height }, .format = formatOf(x.format), .levels = x.levels }, .from(x.bytes));
+        const made = t.wraith.images().make(.{ .size = .{ .width = x.width, .height = x.height }, .format = formatOf(x.format), .levels = x.levels }, x.bytes);
         const runtime = t.wraith.runtime();
-        return made.get() catch |err| rt.explain(runtime, error.Failed, "{s}", .{rt.explanation(runtime, err)});
+        return made catch |err| rt.explain(runtime, error.Failed, "{s}", .{rt.explanation(runtime, err)});
     }
 };
 
@@ -371,18 +367,13 @@ var heap: @import("wraith_sdk").Heap = .{ .heap = .none };
 const allocator = heap.allocator();
 
 /// The plugin's tasks, as Zig's `std.Io`, so its locks suspend tasks. Only on threads that may block.
-var tasks: @import("wraith_sdk").Io = .{ .tasks = .none };
+var tasks: @import("wraith_sdk").Io = .{ .tasks = .none, .heap = .none };
 const io = tasks.io();
 
 var plugin: Plugin = .{};
 
-export fn wraith_plugin() callconv(.c) W.PluginMain {
-    return .from(&plugin);
-}
-
 comptime {
-    const entry: W.Entry = &wraith_plugin;
-    _ = entry;
+    W.entry.give(&plugin);
 }
 
 test {

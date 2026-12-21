@@ -46,7 +46,7 @@ pub fn start(t: *Textures, given: W.Api, game: W.ManagedRuntime) void {
         .{ .name = .from("RawImage"), .label = .from("UI images"), .icon = .from("image") },
         .{ .name = .from("Material"), .label = .from("Materials"), .icon = .from("image") },
     };
-    t.handler = given.assets().handle(.from(&types), .from(open), .none);
+    t.handler = given.assets().handle(&types, .from(open), .none);
 }
 
 /// What it asked of the game stays till the game lets it go.
@@ -70,7 +70,7 @@ fn open(asset: W.Asset, _: u64, _: u32) ReadError!W.Image {
     defer arena.deinit();
     var step: Step = .{ .a = arena.allocator() };
     try step.name(asset);
-    step.api = api.graphics().api().get() orelse return rt.explain(r, error.Failed, "the game hasn't drawn a frame yet", .{});
+    step.api = api.graphics().api() orelse return rt.explain(r, error.Failed, "the game hasn't drawn a frame yet", .{});
     const time = api.time();
     const tasks = api.tasks();
     const began = time.real();
@@ -88,8 +88,7 @@ fn open(asset: W.Asset, _: u64, _: u32) ReadError!W.Image {
     };
     defer if (got.counted) release(got.texture.handle);
     const io = @import("io.zig").io;
-    const read = rt.await(io, api.graphics().read(got.texture)) catch return rt.explain(r, error.Failed, "the read was cancelled", .{});
-    return read.get() catch |err| rt.explain(r, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{log.explain(err)});
+    return rt.await(io, api.graphics().read(got.texture)) catch |err| if (rt.isFailure(err)) rt.explain(r, error.Failed, "the read was cancelled", .{}) else rt.explain(r, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{log.explain(err)});
 }
 
 /// One try at a texture, on the main thread.
@@ -356,7 +355,7 @@ fn spriteTexture(sprite: Handle, region: *?Rect) !Handle {
     var got: [4]f64 = undefined;
     // From the bottom row, which the GPU keeps first as Unity uploads them
     for (&got, [_][]const u8{ "m_XMin", "m_YMin", "m_Width", "m_Height" }) |*o, field| {
-        const v = (runtime.get(box, .from(field)).get() catch return texture).get() orelse return texture;
+        const v = (runtime.get(box, field) catch return texture).get() orelse return texture;
         o.* = switch (v) {
             .number => |n| @max(@round(n), 0),
             else => return texture,
@@ -370,8 +369,8 @@ fn spriteTexture(sprite: Handle, region: *?Rect) !Handle {
 fn classOf(a: std.mem.Allocator, h: Handle) ![]const u8 {
     const object = Engine.objectOf(h);
     if (object == 0) return "";
-    const full = runtime.classOf(object).get() catch return "";
-    return a.dupe(u8, full.slice());
+    const full = runtime.classOf(object) catch return "";
+    return a.dupe(u8, full);
 }
 
 fn streams(h: Handle) bool {

@@ -204,10 +204,10 @@ pub fn start(s: *Scene, given: W.Api, runtime: W.ManagedRuntime) void {
         scene.components(W.Transform).map(.from(readTransform), .from(writeTransform), .none),
         if (U.Renderer.get_bounds_find() != null) scene.components(W.Bounds).map(.from(readBounds), .none, .none) else .none,
     };
-    _ = scene.components(W.World).add(W.game_entity, .{});
+    scene.components(W.World).add(W.game_entity, .{}) catch {};
     Camera.start(given);
-    crawling = given.scope(.from("crawls"));
-    components_scope = given.scope(.from("components"));
+    crawling = given.scope("crawls");
+    components_scope = given.scope("components");
     making = given.tasks().group();
     queue = given.phases().queue(W.Update, .after);
     reserve() catch {};
@@ -692,23 +692,23 @@ const News = struct {
         const names = scene.components(W.Name);
         for (n.added.items) |x| {
             const e = scene.addEntity(.of(.{ .number = x.id }));
-            _ = names.add(e, .{});
-            _ = scene.components(W.Transform).add(e, .{});
-            if (x.parented) _ = parents.add(e, .{});
+            names.add(e, .{}) catch {};
+            scene.components(W.Transform).add(e, .{}) catch {};
+            if (x.parented) parents.add(e, .{}) catch {};
         }
         for (n.parented.items) |e| {
-            _ = parents.add(e, .{});
+            parents.add(e, .{}) catch {};
             parents.reread(e);
         }
-        for (n.orphaned.items) |e| _ = parents.remove(e);
+        for (n.orphaned.items) |e| parents.remove(e) catch {};
         for (n.renamed.items) |e| names.reread(e);
         for (n.removed.items) |id| scene.removeEntity(.of(.{ .number = id }));
         const views = scene.components(W.Camera);
-        for (n.cameras_on.items) |e| _ = views.add(e, .{});
-        for (n.cameras_off.items) |e| _ = views.remove(e);
+        for (n.cameras_on.items) |e| views.add(e, .{}) catch {};
+        for (n.cameras_off.items) |e| views.remove(e) catch {};
         const boxes = scene.components(W.Bounds);
-        for (n.bounds_on.items) |e| _ = boxes.add(e, .{});
-        for (n.bounds_off.items) |e| _ = boxes.remove(e);
+        for (n.bounds_on.items) |e| boxes.add(e, .{}) catch {};
+        for (n.bounds_off.items) |e| boxes.remove(e) catch {};
         if (n.views) Camera.picks();
         Hud.gone(n.canvases_gone.items);
         Hud.found(n.canvases_new.items);
@@ -925,8 +925,8 @@ fn make(_: *W.TaskGroup) void {
             lock.unlock(io);
             if (c.add) {
                 if (class.made.table == null and !class.failed) makeFrom(class);
-                if (class.made.table != null) _ = class.made.add(c.entity);
-            } else if (class.made.table != null) _ = class.made.remove(c.entity);
+                if (class.made.table != null) class.made.add(c.entity) catch {};
+            } else if (class.made.table != null) class.made.remove(c.entity) catch {};
         }
     }
 }
@@ -934,10 +934,10 @@ fn make(_: *W.TaskGroup) void {
 /// A component from `class`'s outline in `Types`, named as the class is.
 fn makeFrom(class: *Class) void {
     class.failed = true;
-    const outline = api.types().outline(.from(source), .from(class.name)).get() catch |err|
+    const outline = api.types().outline(source, class.name) catch |err|
         return log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, log.explain(err) });
     class.size = outline.size.get() orelse return;
-    class.made = scene.make(.from(class.name), .from(source), .from(class.name), .init(class, readMade), .none).get() catch |err|
+    class.made = scene.make(class.name, source, class.name, .init(class, readMade), .none) catch |err|
         return log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, log.explain(err) });
     class.failed = false;
 }
@@ -949,7 +949,7 @@ fn readMade(class: *Class, entity: W.EntityId, into: *anyopaque) bool {
     const object = Engine.pin(found.handle);
     defer object.release();
     if (object.at == 0) return false;
-    api.memory().read(object.at, .from(@as([*]u8, @ptrCast(into))[0..class.size])).check() catch return false;
+    api.memory().read(object.at, @as([*]u8, @ptrCast(into))[0..class.size]) catch return false;
     return true;
 }
 
@@ -988,7 +988,7 @@ fn derives(class: []const u8, base: []const u8) bool {
     var steps: u32 = 0;
     while (at.len > 0 and steps < 64) : (steps += 1) {
         if (std.mem.eql(u8, at, base)) return true;
-        const c = b.runtime.find(.from(at)).get() catch return false;
+        const c = b.runtime.find(at) catch return false;
         at = c.parent.slice();
     }
     return false;
@@ -1012,10 +1012,11 @@ fn enabling(i: usize, object: usize, value: usize) usize {
 
 /// Each site's hook, then its `_Injected` one's.
 const Slot = struct {
-    var originals: [2 * sites.len]usize = @splat(0);
-
     const Fn = fn (usize, usize, usize, usize, usize, usize) callconv(.c) usize;
     const Later = fn (usize, f32, usize, usize) callconv(.c) void;
+
+    var words: [2 * sites.len]W.Detour(Fn) = undefined;
+    var laters: [2 * sites.len]W.Detour(Later) = undefined;
 
     /// Hands on six words, whatever they are, as one with fewer takes from them what it needs.
     fn Of(comptime i: usize) type {
@@ -1024,7 +1025,7 @@ const Slot = struct {
                 const gone = destroyedOne(i, a0);
                 const saw = sites.slice()[i / 2].saw;
                 const value = if (saw == .enable) enabling(i, a0, a1) else a1;
-                const got = @as(*const Fn, @ptrFromInt(originals[i]))(a0, value, a2, a3, a4, a5);
+                const got = words[i].original(a0, value, a2, a3, a4, a5);
                 seen(i, a0, got, gone);
                 return got;
             }
@@ -1032,7 +1033,7 @@ const Slot = struct {
             /// `Object.Destroy`'s, whose delay's a float.
             fn later(object: usize, delay: f32, a2: usize, a3: usize) callconv(.c) void {
                 const gone = destroyedOne(i, object);
-                @as(*const Later, @ptrFromInt(originals[i]))(object, delay, a2, a3);
+                laters[i].original(object, delay, a2, a3);
                 seen(i, object, 0, gone);
             }
         };
@@ -1045,11 +1046,18 @@ fn hookAll(s: *Scene, given: W.Api, runtime: W.ManagedRuntime) void {
         const name = site.name.slice();
         const native = std.mem.indexOf(u8, name, "::") != null;
         const at = if (i % 2 == 0)
-            (if (native) Engine.addressOf(runtime, name) else runtime.entry(.from(name)).get() catch null)
+            (if (native) Engine.addressOf(runtime, name) else runtime.entry(name) catch null)
         else if (native) injected(runtime, name) else null;
         if (at) |address| {
-            const detour = if (site.saw == .destroyLater) @intFromPtr(&Slot.Of(i).later) else @intFromPtr(&Slot.Of(i).detour);
-            if (given.hooks().add(address, detour, .{ .original = &Slot.originals[i], .direct = true }).get()) |h| {
+            const hooks = given.hooks();
+            const o: W.HookOptions = .{ .direct = true };
+            const later = site.saw == .destroyLater;
+            const added = if (later)
+                hooks.add(Slot.Later, @ptrFromInt(address), .from(Slot.Of(i).later), &Slot.laters[i], o)
+            else
+                hooks.add(Slot.Fn, @ptrFromInt(address), .from(Slot.Of(i).detour), &Slot.words[i], o);
+            if (added) {
+                const h = if (later) Slot.laters[i].hook else Slot.words[i].hook;
                 s.hooks.append(gpa, h) catch h.drop();
             } else |err| log.write(.debug, "Can't hook {s}: {s}", .{ name, log.explain(err) });
         }
@@ -1241,7 +1249,7 @@ fn freeName(name: []const u8) void {
 // Wraith's components
 
 fn numberOf(entity: W.EntityId) ?u64 {
-    const h = scene.fromId(entity).get() orelse return null;
+    const h = scene.fromId(entity) orelse return null;
     return switch (h.get() orelse return null) {
         .number => |x| x,
         else => null,

@@ -191,8 +191,8 @@ pub fn joined(entity: W.EntityId, mesh: Live) void {
         if (got.found_existing) got.value_ptr.*.destroy();
         got.value_ptr.* = e;
     }
-    _ = scene.components(W.AnimationClips).add(entity, .{});
-    _ = scene.components(W.AnimationSlots).add(entity, .{});
+    scene.components(W.AnimationClips).add(entity, .{}) catch {};
+    scene.components(W.AnimationSlots).add(entity, .{}) catch {};
 }
 
 /// From Posing, as its mesh has gone. Game thread.
@@ -424,11 +424,11 @@ fn wholeOf(names: []const []const u8) usize {
 
 // Playing
 
-fn animate(entity: W.EntityId, to: skry.Opt(W.AnimationOverride)) W.SceneError.Error!void {
+fn animate(entity: W.EntityId, to: ?W.AnimationOverride) W.SceneError.Error!void {
     {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
-        if (to.get() != null) overridden.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to animate entity {d}", .{@backingInt(entity)}) else _ = overridden.swapRemove(entity);
+        if (to != null) overridden.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to animate entity {d}", .{@backingInt(entity)}) else _ = overridden.swapRemove(entity);
     }
     // Woken once more after the last, to stop it
     @atomicStore(bool, &active, true, .release);

@@ -63,8 +63,8 @@ pub fn stop(s: *Skeletons) void {
 }
 
 pub fn add(s: *Skeletons, entity: W.EntityId) void {
-    _ = s.scene.components(W.Skeleton).add(entity, .{});
-    _ = s.scene.components(W.Pose).add(entity, .{});
+    s.scene.components(W.Skeleton).add(entity, .{}) catch {};
+    s.scene.components(W.Pose).add(entity, .{}) catch {};
 }
 
 /// It's about to be freed.
@@ -112,7 +112,7 @@ fn readPose(s: *Skeletons, entity: W.EntityId, into: *W.Pose) bool {
         defer s.lock.unlock(io);
         if (s.known.get(actor)) |k| if (isOf(k, joints)) {
             if (!into.bones.resize(joints.len)) return false;
-            const to = into.bones.items().slice();
+            const to = into.bones.items();
             if (k.order.len == 0) {
                 if (posed.worlds) |x| @memcpy(to, x) else for (to, joints) |*world, *joint| world.* = joint.world.cast(f64);
             } else for (to, k.order) |*world, i| world.* = if (posed.worlds) |x| x[i] else joints[i].world.cast(f64);
@@ -142,9 +142,9 @@ pub fn pose(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []co
     defer s.lock.unlock(io);
     const k = s.known.get(actor) orelse return false;
     if (!isOf(k, joints)) return false;
-    if (k.order.len == 0) return s.scene.pose(entity, .from(worlds));
+    if (k.order.len == 0) return s.scene.pose(entity, worlds);
     for (k.ordered, k.order) |*to, i| to.* = worlds[i];
-    if (!s.scene.pose(entity, .from(k.ordered))) return false;
+    if (!s.scene.pose(entity, k.ordered)) return false;
     for (k.ordered, k.order) |world, i| worlds[i] = world;
     return true;
 }

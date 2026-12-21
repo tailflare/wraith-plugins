@@ -21,8 +21,8 @@ const unknown = std.math.maxInt(u32);
 
 var set_hook: W.Hook = .none;
 var get_hook: W.Hook = .none;
-var set_original: usize = 0;
-var get_original: usize = 0;
+var setter: W.Detour(Set) = undefined;
+var getter: W.Detour(Get) = undefined;
 
 var applied: Skry.Owned = .none;
 var range: Skry.Owned = .none;
@@ -47,20 +47,20 @@ pub fn start(given: W.Api, runtime: W.ManagedRuntime) void {
     const get_at = Engine.addressOf(runtime, "UnityEngine.Time::get_timeScale_Injected") orelse Engine.addressOf(runtime, "UnityEngine.Time::get_timeScale");
     if (set_at == null or get_at == null) return log.write(.info, "This Unity has no time scale, so the game's speed can't change", .{});
     const hooks = given.hooks();
-    set_hook = hooks.add(set_at.?, @intFromPtr(&onSet), .{ .original = &set_original, .direct = true }).get() catch |err|
+    // Off till there's a speed of ours
+    const off: W.HookOptions = .{ .direct = true, .enabled = false };
+    hooks.add(Set, @ptrFromInt(set_at.?), .from(onSet), &setter, off) catch |err|
         return log.write(.warn, "Can't hook Unity's time scale, so the game's speed can't change: {s}", .{log.explain(err)});
-    get_hook = hooks.add(get_at.?, @intFromPtr(&onGet), .{ .original = &get_original, .direct = true }).get() catch |err| {
-        set_hook.drop();
-        set_hook = .none;
+    hooks.add(Get, @ptrFromInt(get_at.?), .from(onGet), &getter, off) catch |err| {
+        setter.hook.drop();
         return log.write(.warn, "Can't hook Unity's time scale, so the game's speed can't change: {s}", .{log.explain(err)});
     };
-    // Off till there's a speed of ours
-    set_hook.setEnabled(false);
-    get_hook.setEnabled(false);
+    set_hook = setter.hook;
+    get_hook = getter.hook;
     queue = given.phases().queue(W.Update, .after);
     const scene = given.scene();
     range = scene.components(W.SpeedRange).map(.from(readRange), .none, .none);
-    _ = scene.components(W.SpeedRange).add(W.game_entity, .{});
+    scene.components(W.SpeedRange).add(W.game_entity, .{}) catch {};
     applied = scene.components(W.Speed).apply(.from(apply));
 }
 
@@ -84,9 +84,9 @@ pub fn stop() void {
 }
 
 /// From Wraith on any thread, null once it's gone or another plugin applies speed.
-fn apply(entity: W.EntityId, value: skry.Opt(W.Speed)) W.SceneError.Error!void {
+fn apply(entity: W.EntityId, value: ?W.Speed) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
-    const to = value.get() orelse {
+    const to = value orelse {
         putBack();
         if (@atomicRmw(bool, &on, .Xchg, false, .acq_rel)) {
             set_hook.setEnabled(false);
@@ -114,8 +114,8 @@ fn putOn(_: *Skry.Queue) void {
     @atomicStore(bool, &posted, false, .release);
     var pending: u8 = 0;
     // Before it's set, what's there is the game's
-    if (@atomicLoad(u32, &game, .acquire) == unknown) @atomicStore(u32, &game, @bitCast(original(Get, get_original)(&pending)), .release);
-    original(Set, set_original)(scaled(@bitCast(@atomicLoad(u32, &game, .acquire)), @atomicLoad(f32, &ours, .acquire)), &pending);
+    if (@atomicLoad(u32, &game, .acquire) == unknown) @atomicStore(u32, &game, @bitCast(getter.original(&pending)), .release);
+    setter.original(scaled(@bitCast(@atomicLoad(u32, &game, .acquire)), @atomicLoad(f32, &ours, .acquire)), &pending);
 }
 
 /// The game's own, if ours was on. A plain value, so any thread.
@@ -124,22 +124,18 @@ fn putBack() void {
     const g = @atomicLoad(u32, &game, .acquire);
     if (g == unknown or was == 1) return;
     var pending: u8 = 0;
-    original(Set, set_original)(@bitCast(g), &pending);
-}
-
-fn original(comptime F: type, at: usize) *const F {
-    return @ptrFromInt(at);
+    setter.original(@bitCast(g), &pending);
 }
 
 fn onSet(value: f32, pending: *u8) callconv(.c) void {
     @atomicStore(u32, &game, @bitCast(value), .release);
-    original(Set, set_original)(scaled(value, @atomicLoad(f32, &ours, .acquire)), pending);
+    setter.original(scaled(value, @atomicLoad(f32, &ours, .acquire)), pending);
 }
 
 /// The game reading it gets its own.
 fn onGet(pending: *u8) callconv(.c) f32 {
     const g = @atomicLoad(u32, &game, .acquire);
-    return if (g == unknown) original(Get, get_original)(pending) else @bitCast(g);
+    return if (g == unknown) getter.original(pending) else @bitCast(g);
 }
 
 fn scaled(value: f32, by: f32) f32 {

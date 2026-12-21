@@ -36,7 +36,8 @@ const Zoomed = struct {
 /// There before the detour's first call.
 var steering: *Steering = undefined;
 
-var original: usize = 0;
+const LookAt = @typeInfo(Relink.lookAt_fn).pointer.child;
+var hooked: W.Detour(LookAt) = undefined;
 
 /// Without what places it, nothing moves it. Why is in the log.
 pub fn start(s: *Steering, given: W.Api, places: *const Places) void {
@@ -45,11 +46,12 @@ pub fn start(s: *Steering, given: W.Api, places: *const Places) void {
     s.places = places;
     s.scene = given.scene();
     steering = s;
-    s.hook = given.hooks().add(@intFromPtr(function), @intFromPtr(&placed), .{ .original = &original, .direct = true }).get() catch |err| {
-        given.log().write(.err, .from("can't hook the game's camera, so it can't be moved"));
-        given.log().write(.err, .from(rt.explanation(given.runtime(), err)));
+    given.hooks().add(LookAt, function, .from(placed), &hooked, .{ .direct = true }) catch |err| {
+        given.log().write(.err, "can't hook the game's camera, so it can't be moved");
+        given.log().write(.err, rt.explanation(given.runtime(), err));
         return;
     };
+    s.hook = hooked.hook;
 }
 
 /// Once nothing calls it, so its field of view can go back.
@@ -61,12 +63,12 @@ pub fn stop(s: *Steering) void {
 
 /// Leaves the game's own vectors alone, so it continues from where it would have been.
 fn placed(link: *Relink.CameraLink, eye: ?*const Vec4f, target: ?*const Vec4f, up: ?*const Vec4f, roll: f32, cull: bool, keep: bool) callconv(.c) void {
-    const call: Relink.lookAt_fn = @ptrFromInt(original);
+    const call = hooked.original;
     const s = steering;
     if (link.camera) |camera| if (camera == s.places.cameraNow()) if (eye) |e| if (target) |t| if (up) |u| {
         const view: View = .{ .eye = e.*, .target = t.*, .up = u.*, .roll = roll };
         const lens: W.Camera = .{ .view = camera.view.cast(f64), .projection = camera.projection.cast(f64), .fov = s.fovOf(camera), .near = camera.near, .far = camera.far };
-        const drawn = s.scene.drawnAs(s.places.camera.?, placeOf(view), lens).get() orelse {
+        const drawn = s.scene.drawnAs(s.places.camera.?, placeOf(view), lens) orelse {
             s.setFov(camera, null);
             return call(link, eye, target, up, roll, cull, keep);
         };

@@ -6,18 +6,14 @@ const Assets = @import("Assets.zig");
 const memory = @import("memory.zig");
 const W = @import("wraith").Wraith;
 
-/// For finished work, or on a thread that can block.
-const io = @import("io.zig").io;
-
 /// For `Assets.handle`. A `wtb` has tables of DDS textures. Every one seen so far has a single texture.
 pub fn open(asset: W.Asset, _: u64, _: u32) Assets.ReadError!W.Image {
     const len = std.math.cast(usize, asset.size.get() orelse return rt.explain(Assets.runtime, error.Unsupported, "unknown size", .{})) orelse return Assets.noMemory();
     const bytes = memory.allocator.alloc(u8, len) catch return Assets.noMemory();
     defer memory.allocator.free(bytes);
-    const there = bytes[0..@intCast(try Assets.readOne(asset.ids, 0, .from(bytes)))];
+    const there = bytes[0..@intCast(try Assets.readOne(asset.ids.slice(), 0, bytes))];
     const dds = textureIn(there) orelse return rt.explain(Assets.runtime, error.Failed, "not a valid wtb", .{});
-    const decoded = rt.await(io, Assets.images.decode(.from(dds), .from(null))) catch return error.Failed;
-    return decoded.get() catch |err| rt.explain(Assets.runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{rt.explanation(Assets.runtime, err)});
+    return Assets.images.decode(dds, null) catch |err| rt.explain(Assets.runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{rt.explanation(Assets.runtime, err)});
 }
 
 /// The first texture in a `wtb`, or null if it isn't one.

@@ -1,0 +1,92 @@
+// Four tweaks for Trails beyond the Horizon, as in the other examples.
+
+const Game = ExampleTs;
+
+class Example implements Wraith.PluginMain {
+    wraith!: Wraith.Api;
+    attached: (Skry.Owned | null)[] = [];
+    spend: Wraith.Script.Hook<typeof Game.GameStateManager.spendMira> | null = null;
+    gauge: Wraith.Hook | null = null;
+    tailing: Wraith.Patch | null = null;
+
+    // Free shopping. Shops still take your Mira, just none of it
+
+    addFreeShopping() {
+        // Off till the tweak's on
+        const spend = this.wraith.hooks().hook(Game.GameStateManager.spendMira, (hook, manager) => hook.original(manager, 0), { disabled: true });
+        this.spend = spend;
+        return this.wraith.tweaks().of(Game.FreeShopping).attach((on) => {
+            if (on) spend.enable();
+            else spend.disable();
+        });
+    }
+
+    // Give Mira, with an amount you choose
+
+    addGiveMira() {
+        return this.wraith.tweaks().action(Game.GiveMira).attach((values) => {
+            const manager = Game.GameStateManager.instance;
+            if (!manager) throw new Error('Load a save first');
+            manager.giveMira(values.amount);
+        });
+    }
+
+    // Tailing without being seen. `expect` stops it patching a changed game
+
+    addTailingStealth() {
+        return this.wraith.tweaks().of(Game.TailingStealth).attach((on) => {
+            this.tailing?.drop();
+            this.tailing = null;
+            if (!on) return;
+            // Both go in, or neither
+            this.tailing = this.wraith.code().patchAll([
+                { at: Game.addresses.tailingSeen(), code: { hex: 'EB' }, options: { expect: '76' } },
+                { at: Game.addresses.tailingGauge(), code: { hex: 'EB 02' }, options: { expect: 'F3 0F 5F FE' } },
+            ]);
+        });
+    }
+
+    // Or let it fill, slower, with a mid hook on the game's registers
+
+    addSlowTailingGauge() {
+        let speed = 0.25;
+        // xmm7 has the new gauge and rdi what it goes in, so only part of the change is kept
+        const gauge = this.wraith.hooks().mid(Game.addresses.tailingGaugeStore(), (cpu) => {
+            const state = Game.TailingState.at(cpu.rdi);
+            if (!state) return;
+            const lanes = cpu.xmm7.f32x4;
+            lanes[0] = state.gauge + (lanes[0] - state.gauge) * speed;
+            cpu.xmm7.f32x4 = lanes;
+        }, {});
+        this.gauge = gauge;
+        gauge.setEnabled(false);
+        return this.wraith.tweaks().of(Game.SlowTailingGauge).attach((on, values) => {
+            speed = values.speed;
+            gauge.setEnabled(on);
+        });
+    }
+
+    // What Wraith calls
+
+    async start(wraith: Wraith.Api) {
+        this.wraith = wraith;
+        // Each adds what it can, so one the game changed doesn't stop the rest
+        for (const add of [this.addFreeShopping, this.addGiveMira, this.addTailingStealth, this.addSlowTailingGauge]) {
+            try {
+                this.attached.push(add.call(this));
+            } catch (e) {
+                wraith.log().write('err', String(e));
+            }
+        }
+    }
+
+    async stop() {
+        // The tweaks go off first, so nothing's turned on as the rest goes
+        for (const attached of this.attached) attached?.drop();
+        this.spend?.remove();
+        this.gauge?.drop();
+        this.tailing?.drop();
+    }
+}
+
+export default new Example();

@@ -126,13 +126,13 @@ pub fn current() ?*const Bindings {
 
 /// The native function named like `UnityEngine.Transform::get_position`, or null.
 pub fn addressOf(runtime: W.ManagedRuntime, full: []const u8) ?usize {
-    return runtime.address(.from(full)).get() catch null;
+    return runtime.address(full) catch null;
 }
 
 pub fn typeArgOf(class: []const u8) !TypeArg {
     const b = bindings orelse return error.NotFound;
-    const got = if (b.gen == .entity) b.runtime.typeHandle(.from(class)) else b.runtime.typeObject(.from(class));
-    return @fromBackingInt(try got.get());
+    const got = if (b.gen == .entity) b.runtime.typeHandle(class) else b.runtime.typeObject(class);
+    return @fromBackingInt(try got);
 }
 
 pub const MarshalledArray = Declared.MarshalledArray;
@@ -278,7 +278,7 @@ pub const List = extern struct {
     pub fn deinit(l: List) void {
         switch (l.kind) {
             .ids => freeOwned(@ptrFromInt(l.at), l.owner),
-            .game_array => if (bindings) |b| if (l.at != 0) b.runtime.freeGcHandle(l.at).check() catch {},
+            .game_array => if (bindings) |b| if (l.at != 0) b.runtime.freeGcHandle(l.at) catch {},
             else => {},
         }
     }
@@ -322,8 +322,8 @@ pub const Pinned = struct {
 /// What one of the game's GC handles holds, pinned.
 fn pinGame(b: Bindings, gc: usize) Pinned {
     if (gc == 0) return .{};
-    if (!b.coreclr) return .{ .at = b.runtime.gcHandleTarget(gc).get() catch 0 };
-    const held = b.runtime.holdGcHandle(gc).get() catch return .{};
+    if (!b.coreclr) return .{ .at = b.runtime.gcHandleTarget(gc) catch 0 };
+    const held = b.runtime.holdGcHandle(gc) catch return .{};
     const at = held.address();
     if (at == 0) {
         held.drop();
@@ -337,7 +337,7 @@ pub fn hold(h: Handle) W.ManagedHold {
     const p = pin(h);
     if (p.hold.table != null or p.at == 0) return p.hold;
     const b = bindings orelse return .none;
-    return b.runtime.hold(p.at).get() catch .none;
+    return b.runtime.hold(p.at) catch .none;
 }
 
 /// `h`'s C# object, pinned for reading it. `at` is 0 if it's gone.
@@ -349,7 +349,7 @@ pub fn pin(h: Handle) Pinned {
     const got = b.find_object.?(&id);
     // IL2CPP's is the object, which doesn't move
     if (got == 0 or !b.coreclr) return .{ .at = got };
-    defer b.runtime.freeGcHandle(got).check() catch {};
+    defer b.runtime.freeGcHandle(got) catch {};
     return pinGame(b, got);
 }
 
@@ -362,8 +362,8 @@ pub fn objectOf(h: Handle) usize {
     const got = b.find_object.?(&id);
     // IL2CPP's is the object
     if (got == 0 or !b.coreclr) return got;
-    defer b.runtime.freeGcHandle(got).check() catch {};
-    return b.runtime.gcHandleTarget(got).get() catch 0;
+    defer b.runtime.freeGcHandle(got) catch {};
+    return b.runtime.gcHandleTarget(got) catch 0;
 }
 
 /// The handle for a C# object of Unity's, as the game's runtime has it right now.
@@ -381,7 +381,7 @@ pub fn idOf(h: Handle) u64 {
     if (h == .none) return 0;
     const object: usize = @intCast(@backingInt(h));
     if (b.instance_id) |o| return readId(b, object + o);
-    return idOfNative(b.memory.readPointer(object + b.offset).get() catch return 0);
+    return idOfNative(b.memory.readPointer(object + b.offset) catch return 0);
 }
 
 /// The id of a native object, as Unity 6's `_Injected` calls take them. 0 if it can't be read.
@@ -393,7 +393,7 @@ pub fn idOfNative(native: usize) u64 {
 }
 
 fn readId(b: Bindings, at: usize) u64 {
-    const id = b.memory.readI32(at).get() catch return 0;
+    const id = b.memory.readI32(at) catch return 0;
     return @as(u32, @bitCast(id));
 }
 
@@ -406,7 +406,7 @@ pub fn stillIs(h: Handle, id: u64) bool {
 pub fn alive(h: Handle) bool {
     if (h == .none) return false;
     const b = bindings orelse return false;
-    if (b.gen != .entity) return (b.memory.readPointer(@as(usize, @intCast(@backingInt(h))) + b.offset).get() catch return false) != 0;
+    if (b.gen != .entity) return (b.memory.readPointer(@as(usize, @intCast(@backingInt(h))) + b.offset) catch return false) != 0;
     if (b.exists) |exists| {
         const id: u64 = @backingInt(h);
         return exists(&id);
@@ -419,8 +419,8 @@ pub fn classOf(h: Handle) ?[]const u8 {
     const b = bindings orelse return null;
     const object = objectOf(h);
     if (object == 0) return null;
-    const class = b.runtime.classOf(object).get() catch return null;
-    return class.slice();
+    const class = b.runtime.classOf(object) catch return null;
+    return class;
 }
 
 /// A C# object's native one, 0 once destroyed, or null from Unity 7.
@@ -443,8 +443,8 @@ fn nativeOf(object: usize) usize {
 /// The compiled C# method `class:name` that takes `n` arguments, `this` first for an instance method.
 pub fn methodOf(runtime: W.ManagedRuntime, class: []const u8, name: []const u8, n: usize) ?usize {
     const signature = signature: {
-        const methods = runtime.methods(.from(class)).get() catch return null;
-        for (methods.slice()) |m| {
+        const methods = runtime.methods(class) catch return null;
+        for (methods) |m| {
             if (!std.mem.eql(u8, m.name.slice(), name)) continue;
             const params = m.params.slice();
             if (!(m.isStatic and params.len == n) and !(!m.isStatic and n > 0 and params.len == n - 1)) continue;
@@ -461,13 +461,13 @@ pub fn methodOf(runtime: W.ManagedRuntime, class: []const u8, name: []const u8, 
         return null;
     };
     defer memory.allocator.free(signature);
-    return runtime.entry(.from(signature)).get() catch null;
+    return runtime.entry(signature) catch null;
 }
 
 /// Whether `class::name` takes a byte Unity sets on an exception. Null without metadata.
 pub fn takesPending(runtime: W.ManagedRuntime, class: []const u8, name: []const u8) ?bool {
-    const methods = runtime.methods(.from(class)).get() catch return null;
-    for (methods.slice()) |m| {
+    const methods = runtime.methods(class) catch return null;
+    for (methods) |m| {
         if (!std.mem.eql(u8, m.name.slice(), name)) continue;
         for (m.params.slice()) |p| if (std.mem.eql(u8, p.type.slice(), "System.Byte*")) return true;
         return false;
@@ -496,8 +496,8 @@ pub const Back = enum {
 
 /// How the Unity 7 call `class::name` lays out a call with `n` arguments that gives back `out`, from its metadata.
 pub fn layoutAt(runtime: W.ManagedRuntime, class: []const u8, name: []const u8, n: usize, out: Out) ?Layout {
-    const methods = runtime.methods(.from(class)).get() catch return null;
-    for (methods.slice()) |m| {
+    const methods = runtime.methods(class) catch return null;
+    for (methods) |m| {
         if (!std.mem.eql(u8, m.name.slice(), name) or !m.isStatic) continue;
         const params = m.params.slice();
         var l: Layout = .{ .pending = null, .drop = false, .back = .ref };
@@ -557,7 +557,7 @@ pub fn invoke(comptime method: []const u8, h: Handle, args: anytype) !W.ManagedV
     var all: [args.len + 1]W.ManagedValue = undefined;
     all[0] = .of(.{ .object = p.at });
     inline for (args, 1..) |arg, i| all[i] = .of(arg);
-    return gave(method, b.runtime.invoke(.from(method), .from(&all)).get());
+    return gave(method, b.runtime.invoke(method, &all));
 }
 
 /// A static C# `method`, through the game's runtime. Unity's main thread.
@@ -565,7 +565,7 @@ pub fn call(comptime method: []const u8, args: anytype) !W.ManagedValue.Value {
     const b = bindings orelse return error.NotFound;
     var all: [args.len]W.ManagedValue = undefined;
     inline for (args, 0..) |arg, i| all[i] = .of(arg);
-    return gave(method, b.runtime.invoke(.from(method), .from(&all)).get());
+    return gave(method, b.runtime.invoke(method, &all));
 }
 
 /// What a call gave, or why it failed, said with its name.

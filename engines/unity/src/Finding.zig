@@ -34,7 +34,7 @@ classes: std.StringHashMapUnmanaged(Engine.TypeArg) = .empty,
 pub fn start(f: *Finding, given: W.Api, runtime: W.ManagedRuntime) void {
     f.api = given;
     f.runtime = runtime;
-    f.held = given.plugins().locate(.from("Unity.Unity"), .from(f));
+    f.held = given.plugins().locate("Unity.Unity", .from(f));
     if (f.held.table == null) log.write(.err, "Can't find what plugins declare with Unity.Unity", .{});
 }
 
@@ -199,7 +199,7 @@ pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) skry.Opt(u
 /// A native function, like `UnityEngine.Time::get_frameCount`, or a C# method's compiled code, like `UnityEngine.Camera:FireOnPreCull`.
 fn exactAt(runtime: W.ManagedRuntime, name: []const u8) ?usize {
     if (std.mem.indexOf(u8, name, "::") != null) return Engine.addressOf(runtime, name);
-    return runtime.entry(.from(name)).get() catch null;
+    return runtime.entry(name) catch null;
 }
 
 fn find(f: *Finding, b: *const Engine.Bindings, found: W.Located, scheme: *const Scheme) usize {
@@ -234,7 +234,7 @@ fn find(f: *Finding, b: *const Engine.Bindings, found: W.Located, scheme: *const
     return 0;
 }
 
-pub fn forget(f: *Finding, plugin: skry.String) void {
+pub fn forget(f: *Finding, plugin: []const u8) void {
     var going: std.ArrayList(*Made) = .empty;
     defer going.deinit(gpa);
     {
@@ -243,7 +243,7 @@ pub fn forget(f: *Finding, plugin: skry.String) void {
         var i: usize = 0;
         while (i < f.made.items.len) {
             const m = f.made.items[i];
-            if (!std.mem.eql(u8, m.user, plugin.slice())) {
+            if (!std.mem.eql(u8, m.user, plugin)) {
                 i += 1;
                 continue;
             }
@@ -346,8 +346,8 @@ fn make(f: *Finding, found: W.Located, kinds: []const Kind, result: Kind, p: Pla
         .class => unreachable,
     };
     const types = f.api.types();
-    m.caller = try types.caller(found.plugin, .from(raw.items), .from(gives)).get();
-    m.stub = try types.stub(found.plugin, found.decl, .init(m, call)).get();
+    m.caller = try types.caller(found.plugin.slice(), raw.items, gives);
+    m.stub = try types.stub(found.plugin.slice(), found.decl.slice(), .init(m, call));
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
     try f.made.append(gpa, m);
@@ -367,8 +367,8 @@ fn classOf(f: *Finding, name: []const u8) Engine.TypeArg {
 }
 
 /// A call of a declaration, on Unity's main thread.
-fn call(m: *Made, given: skry.ConstSlice(*anyopaque), result: *anyopaque) void {
-    const args = given.slice();
+fn call(m: *Made, given: []const *anyopaque, result: *anyopaque) void {
+    const args = given;
     const s = m.plan.shape;
     const by_ref = m.byRef();
     var buffer: [32 * @sizeOf(u64)]u8 align(@alignOf(u64)) = undefined;
@@ -417,12 +417,12 @@ fn call(m: *Made, given: skry.ConstSlice(*anyopaque), result: *anyopaque) void {
         .structure => if (m.plan.native) @ptrCast(&got) else result,
         else => @ptrCast(&got),
     };
-    m.caller.call(m.plan.at, .from(ptrs), into);
+    m.caller.call(m.plan.at, ptrs, into);
     if (!s.unsure and pending != 0) {
         Engine.threwIn(m.decl);
         const lists = outOf(m.result) == .list;
         if (m.result == .text or lists) Engine.freeArray(array);
-        if (lists and s.back == .handle and got != 0) if (Engine.current()) |b| b.runtime.freeGcHandle(@intCast(got)).check() catch {};
+        if (lists and s.back == .handle and got != 0) if (Engine.current()) |b| b.runtime.freeGcHandle(@intCast(got)) catch {};
         return clear(m, result);
     }
     switch (m.result) {

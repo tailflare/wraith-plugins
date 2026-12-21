@@ -33,10 +33,10 @@ pub fn stop(t: *Tiles) void {
 }
 
 /// A file by its path, as the game hashes it.
-fn read(path: skry.String, offset: u64, into: skry.Slice(u8)) Granite.TileError.Error!u64 {
-    const lower = std.ascii.allocLowerString(a, path.slice()) catch return Assets.noMemory();
+fn read(path: []const u8, offset: u64, into: []u8) Granite.TileError.Error!u64 {
+    const lower = std.ascii.allocLowerString(a, path) catch return Assets.noMemory();
     defer a.free(lower);
-    return Assets.readOne(.from(&[_]W.AssetId{.{ .kind = .hash, .scope = .empty, .text = .empty, .value = Assets.hashOf(lower) }}), offset, into);
+    return Assets.readOne(&[_]W.AssetId{.{ .kind = .hash, .scope = .empty, .text = .empty, .value = Assets.hashOf(lower) }}, offset, into);
 }
 
 /// Names each texture file, in `arena`. Runs as a task, and stops early if cancelled.
@@ -66,9 +66,9 @@ const Naming = struct {
     names: []const []const u8 = &.{},
 
     fn run(n: *Naming) void {
-        const set = n.granite.open(.init(n, readSet)).get() catch return;
+        const set = n.granite.open(.init(n, readSet)) catch return;
         defer set.drop();
-        const files = set.files().slice();
+        const files = set.files();
         const names = n.arena.alloc([]const u8, files.len) catch return;
         for (names, files) |*to, f| {
             const path = std.fmt.allocPrint(n.arena, "{s}/{s}", .{ n.folder, f.slice() }) catch return;
@@ -78,10 +78,10 @@ const Naming = struct {
         n.names = names;
     }
 
-    fn readSet(n: *Naming, file: skry.String, offset: u64, into: skry.Slice(u8)) Granite.TileError.Error!u64 {
-        if (file.len == 0) return read(.from(n.path), offset, into);
-        const path = std.fmt.allocPrint(a, "{s}/{s}", .{ n.folder, file.slice() }) catch return Assets.noMemory();
+    fn readSet(n: *Naming, file: []const u8, offset: u64, into: []u8) Granite.TileError.Error!u64 {
+        if (file.len == 0) return read(n.path, offset, into);
+        const path = std.fmt.allocPrint(a, "{s}/{s}", .{ n.folder, file }) catch return Assets.noMemory();
         defer a.free(path);
-        return read(.from(path), offset, into);
+        return read(path, offset, into);
     }
 };

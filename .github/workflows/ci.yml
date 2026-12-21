@@ -1,8 +1,7 @@
 name: ci
 
-# Builds the plugins that changed and those depending on them, with the newest Wraith's CLI and SDK. On main, then
-# publishes every version wraith.io doesn't have yet, by trusted publishing, and tags each. The site needs no token:
-# the Wraith account's publisher, on its Publish page, is this repo and ci.yml.
+# Builds changed plugins with the newest Wraith. On main, publishes new versions by trusted publishing.
+# The site needs no token: the Wraith account's publisher is this repo and ci.yml.
 
 on:
   push:
@@ -16,7 +15,7 @@ on:
         type: boolean
         default: false
       publish:
-        description: Publish this plugin's folder, like games/granblue-relink, even if wraith.io has its version
+        description: Publish only this plugin's folder, like games/granblue-relink
         type: string
         default: ""
 
@@ -60,13 +59,27 @@ jobs:
         uses: mlugg/setup-zig@v2
         with:
           version: ${{ steps.wraith.outputs.zig }}
+          mirror: https://zig.pkg.tailflare.com
           cache-key: plugins
+
+      # For Rust plugins, both architectures, and rustfmt to check them
+      - name: install rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc, i686-pc-windows-msvc
+          components: rustfmt
+
+      # For C# plugins. NativeAOT links with the runner's Visual Studio
+      - name: install .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
 
       - name: build
         shell: bash
         env:
           SINCE: ${{ !inputs.all && (github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before) || '' }}
-        run: node scripts/build.mjs --optimize fast ${SINCE:+--since "$SINCE"}
+        run: node scripts/build.mjs --optimize fast --simulate ${SINCE:+--since "$SINCE"}
 
   publish:
     name: publish new versions
@@ -111,7 +124,21 @@ jobs:
         uses: mlugg/setup-zig@v2
         with:
           version: ${{ steps.wraith.outputs.zig }}
+          mirror: https://zig.pkg.tailflare.com
           cache-key: plugins
+
+      # For Rust plugins, both architectures, and rustfmt to check them
+      - name: install rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc, i686-pc-windows-msvc
+          components: rustfmt
+
+      # For C# plugins. NativeAOT links with the runner's Visual Studio
+      - name: install .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
 
       - name: publish
         shell: bash

@@ -42,11 +42,15 @@ pub var runtime: rt.Runtime = undefined;
 var archives: *Relink.Archives = undefined;
 var findLoose: Relink.findLoose_fn = undefined;
 var findPacked: Relink.findPacked_fn = undefined;
-var exists: usize = 0;
-var size: usize = 0;
-var load: usize = 0;
-var read: usize = 0;
-var open: usize = 0;
+var exists: W.Detour(Child(Relink.assetExists_fn)) = undefined;
+var size: W.Detour(Child(Relink.assetSize_fn)) = undefined;
+var load: W.Detour(Child(Relink.loadAsset_fn)) = undefined;
+var read: W.Detour(Child(Relink.readAsset_fn)) = undefined;
+var open: W.Detour(Child(Relink.openAsset_fn)) = undefined;
+
+fn Child(comptime P: type) type {
+    return @typeInfo(P).pointer.child;
+}
 
 /// If anything it needs is missing, it does nothing, and the log says why.
 pub fn start(x: *Assets, given: W.Api) void {
@@ -62,33 +66,36 @@ pub fn start(x: *Assets, given: W.Api) void {
     const at_read = Relink.readAsset_find() orelse return;
     const at_open = Relink.openAsset_find() orelse return;
     const listed = Relink.listedAsset_find() orelse return;
-    said = given.assets().addSource(.from("Archives"), .{ .savesNames = true }, .from(readOne));
+    said = given.assets().addSource("Archives", .{ .savesNames = true }, .from(readOne));
     if (said.table == null) return;
-    x.pictures = given.assets().handle(.from(&[_]W.AssetType{
+    x.pictures = given.assets().handle(&[_]W.AssetType{
         .{ .name = .from("wtb"), .label = .from("Textures"), .icon = .from("image") },
         .{ .name = .from("texture"), .label = .from("Textures"), .icon = .from("image") },
-    }), .from(textures.open), .none);
+    }, .from(textures.open), .none);
     x.tiles.start(given);
     x.tasks = given.tasks();
     x.listing = x.tasks.group();
     if (x.listing.table != null) _ = x.listing.start(.init(x, list));
     x.hook(given, .{
-        .{ at_exists, &onExists, &exists },
-        .{ at_size, &onSize, &size },
-        .{ at_load, &onLoad, &load },
-        .{ at_read, &onRead, &read },
-        .{ at_open, &onOpen, &open },
+        .{ at_exists, onExists, &exists },
+        .{ at_size, onSize, &size },
+        .{ at_load, onLoad, &load },
+        .{ at_read, onRead, &read },
+        .{ at_open, onOpen, &open },
     }, listed) catch |err| {
-        given.log().write(.err, .from("can't hook how the game loads assets, so some won't be listed"));
-        given.log().write(.err, .from(rt.explanation(given.runtime(), err)));
+        given.log().write(.err, "can't hook how the game loads assets, so some won't be listed");
+        given.log().write(.err, rt.explanation(given.runtime(), err));
     };
 }
 
 /// Direct, as the game asks for many at a time.
 fn hook(x: *Assets, given: W.Api, each: anytype, listed: *u8) !void {
     const hooks = given.hooks();
-    inline for (each, 0..) |one, i| x.hooks[i] = try hooks.add(@intFromPtr(one[0]), @intFromPtr(one[1]), .{ .original = one[2], .direct = true }).get();
-    x.hooks[each.len] = try hooks.mid(@intFromPtr(listed), .init(x, onListed), .{ .direct = true }).get();
+    inline for (each, 0..) |one, i| {
+        try hooks.add(Child(@TypeOf(one[0])), one[0], .from(one[1]), one[2], .{ .direct = true });
+        x.hooks[i] = one[2].hook;
+    }
+    x.hooks[each.len] = try hooks.mid(listed, .init(x, onListed), .{ .direct = true });
 }
 
 pub fn stop(x: *Assets) void {
@@ -123,15 +130,8 @@ fn listFolders(x: *Assets, a: std.mem.Allocator, b: *Batch) error{ OutOfMemory, 
     var folders: std.ArrayList([]const u8) = .empty;
     try folders.append(a, "data");
     while (folders.pop()) |folder| {
-        const asked = files.list(.game, .from(folder));
-        if (asked.table == null) continue;
-        while (!asked.settled()) if (!x.tasks.sleep(std.time.ns_per_ms)) {
-            asked.drop();
-            return error.Canceled;
-        };
-        // Settled, so it never waits
-        const all = (rt.await(io, asked) catch continue).get() catch continue;
-        for (all.slice()) |f| {
+        const all = files.list(.game, folder) catch if (x.tasks.checkCancel()) return error.Canceled else continue;
+        for (all) |f| {
             const path = try std.mem.concat(a, u8, &.{ folder, "/", f.name.slice() });
             if (f.isFolder) {
                 try folders.append(a, path);
@@ -177,7 +177,7 @@ pub const Batch = struct {
     }
 
     pub fn flush(b: *Batch) error{Canceled}!void {
-        said.list(.from(b.entries[0..b.count]));
+        said.list(b.entries[0..b.count]);
         b.count = 0;
         if (b.tasks.checkCancel()) return error.Canceled;
     }
@@ -194,9 +194,9 @@ fn idsOf(hash: u64, path: []const u8) [2]W.AssetId {
 pub const ReadError = error{ NotFound, Unsupported, Failed };
 
 /// For `AssetSource`, from the `data` files themselves, as the game's own ways need its path.
-pub fn readOne(given_ids: skry.ConstSlice(W.AssetId), offset: u64, given_into: skry.Slice(u8)) ReadError!u64 {
-    const ids = given_ids.slice();
-    const into = given_into.slice();
+pub fn readOne(given_ids: []const W.AssetId, offset: u64, given_into: []u8) ReadError!u64 {
+    const ids = given_ids;
+    const into = given_into;
     if (@atomicLoad(u8, &archives.isOpen, .acquire) != 1) return rt.explain(runtime, error.NotFound, "the game hasn't opened its archives yet", .{});
     const hash = for (ids) |id| {
         if (id.kind == .hash) break id.value;
@@ -236,20 +236,20 @@ pub fn noMemory() ReadError {
 
 /// From one in the game's folder. How much there was.
 fn readFile(name: []const u8, offset: u64, into: []u8) ReadError!usize {
-    const path = files.fullPath(.game, .from(name)).get() catch |err| return rt.explain(runtime, error.Failed, "can't find {s}: {t}", .{ name, err });
-    const file = std.Io.Dir.cwd().openFile(io, path.slice(), .{}) catch |err| return switch (err) {
-        error.FileNotFound => rt.explain(runtime, error.NotFound, "{s} doesn't exist", .{path.slice()}),
-        else => rt.explain(runtime, error.Failed, "can't open {s}: {t}", .{ path.slice(), err }),
+    const path = files.fullPath(.game, name) catch |err| return rt.explain(runtime, error.Failed, "can't find {s}: {t}", .{ name, err });
+    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| return switch (err) {
+        error.FileNotFound => rt.explain(runtime, error.NotFound, "{s} doesn't exist", .{path}),
+        else => rt.explain(runtime, error.Failed, "can't open {s}: {t}", .{ path, err }),
     };
     defer file.close(io);
-    return file.readPositionalAll(io, into, offset) catch |err| rt.explain(runtime, error.Failed, "can't read {s}: {t}", .{ path.slice(), err });
+    return file.readPositionalAll(io, into, offset) catch |err| rt.explain(runtime, error.Failed, "can't read {s}: {t}", .{ path, err });
 }
 
 fn onExists(path: *skry.String) callconv(.c) bool {
     var a: Asked = undefined;
     a.init(path);
     defer a.deinit();
-    const is_there = @as(Relink.assetExists_fn, @ptrFromInt(exists))(path);
+    const is_there = exists.original(path);
     a.say(a.outcome(is_there, true), true);
     return is_there;
 }
@@ -258,7 +258,7 @@ fn onSize(path: *skry.String) callconv(.c) i64 {
     var a: Asked = undefined;
     a.init(path);
     defer a.deinit();
-    const bytes = @as(Relink.assetSize_fn, @ptrFromInt(size))(path);
+    const bytes = size.original(path);
     a.say(a.outcome(bytes != 0, true), true);
     return bytes;
 }
@@ -271,14 +271,14 @@ fn onLoad(kind: u32, path: *skry.String, done: ?*u8, context: usize, more: usize
         defer a.deinit();
         a.say(a.outcome(false, false), false);
     }
-    return @as(Relink.loadAsset_fn, @ptrFromInt(load))(kind, path, done, context, more);
+    return load.original(kind, path, done, context, more);
 }
 
 fn onRead(out: *Relink.AssetData, kind: usize, path: *skry.String) callconv(.c) *Relink.AssetData {
     var a: Asked = undefined;
     a.init(path);
     defer a.deinit();
-    const given = @as(Relink.readAsset_fn, @ptrFromInt(read))(out, kind, path);
+    const given = read.original(out, kind, path);
     a.say(a.outcome(out.handle != 0, false), false);
     return given;
 }
@@ -287,7 +287,7 @@ fn onOpen(out: *Relink.AssetReader, path: *skry.String) callconv(.c) *Relink.Ass
     var a: Asked = undefined;
     a.init(path);
     defer a.deinit();
-    const given = @as(Relink.openAsset_fn, @ptrFromInt(open))(out, path);
+    const given = open.original(out, path);
     a.say(a.outcome(out.it != null, false), false);
     return given;
 }
@@ -320,7 +320,7 @@ const Asked = struct {
         const text = given.slice();
         if (archives.isOpen != 1 or text.len == 0) return;
         const into = if (text.len <= a.short.len) a.short[0..text.len] else more: {
-            a.memory = @as([*]u8, @ptrCast(memory.heap.heap.alloc(text.len, 1) orelse return))[0..text.len];
+            a.memory = @as([*]u8, @ptrCast(memory.heap.heap.alloc(text.len, 1, @returnAddress()) orelse return))[0..text.len];
             break :more a.memory.?;
         };
         a.path = normal(text, into) orelse {
@@ -358,7 +358,7 @@ const Asked = struct {
     }
 
     fn deinit(a: *Asked) void {
-        if (a.memory) |m| memory.heap.heap.free(m.ptr, m.len, 1);
+        if (a.memory) |m| memory.heap.heap.free(m.ptr, m.len, 1, @returnAddress());
     }
 
     fn isLoose(a: *const Asked) bool {

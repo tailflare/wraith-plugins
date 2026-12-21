@@ -40,8 +40,8 @@ var said: W.AssetSource = .none;
 var folder: []const u8 = "";
 
 var dataPath: ?*?*Game.Text = null;
-var open: usize = 0;
-var stream: usize = 0;
+var open: W.Detour(@typeInfo(Game.openFile_fn).pointer.child) = undefined;
+var stream: W.Detour(@typeInfo(Game.openStreamed_fn).pointer.child) = undefined;
 
 // Reads still running when it stops use these
 var paks: Paks = .{ .allocator = a };
@@ -63,9 +63,9 @@ pub fn start(x: *Assets, given: W.Api) void {
     const lock = Game.tryLockShared_find() orelse return;
     const unlock = Game.unlockShared_find() orelse return;
     folder = folderOf() catch return x.warn("can't find the game's Data folder, so there are no assets to list", "");
-    said = given.assets().addSource(.from("Files"), .{}, .from(readOne));
+    said = given.assets().addSource("Files", .{}, .from(readOne));
     if (said.table == null) return;
-    x.pictures = given.assets().handle(.from(&[_]W.AssetType{.{ .name = .from("dds"), .label = .from("Textures"), .icon = .from("image") }}), .from(openTexture), .none);
+    x.pictures = given.assets().handle(&[_]W.AssetType{.{ .name = .from("dds"), .label = .from("Textures"), .icon = .from("image") }}, .from(openTexture), .none);
     // 16 Granite tile sets, each a `.gts` beside its `.gtp` page files
     const granite = given.plugins().get(Granite.TileSets);
     if (granite.table != null) x.tiles = granite.show(.beside, .from(readTile));
@@ -77,8 +77,10 @@ pub fn start(x: *Assets, given: W.Api) void {
 
 /// Direct, as the game opens many at a time.
 fn hook(x: *Assets, hooks: W.Hooks, at_open: Game.openFile_fn, at_stream: Game.openStreamed_fn) !void {
-    x.hooks[0] = try hooks.add(@intFromPtr(at_open), @intFromPtr(&onOpen), .{ .original = &open, .direct = true }).get();
-    x.hooks[1] = try hooks.add(@intFromPtr(at_stream), @intFromPtr(&onStream), .{ .original = &stream, .direct = true }).get();
+    try hooks.add(@typeInfo(Game.openFile_fn).pointer.child, at_open, .from(onOpen), &open, .{ .direct = true });
+    x.hooks[0] = open.hook;
+    try hooks.add(@typeInfo(Game.openStreamed_fn).pointer.child, at_stream, .from(onStream), &stream, .{ .direct = true });
+    x.hooks[1] = stream.hook;
 }
 
 pub fn stop(x: *Assets) void {
@@ -98,14 +100,14 @@ pub fn stop(x: *Assets) void {
 }
 
 fn warn(x: *Assets, text: []const u8, why: []const u8) void {
-    x.log.write(.err, .from(text));
-    if (why.len > 0) x.log.write(.err, .from(why));
+    x.log.write(.err, text);
+    if (why.len > 0) x.log.write(.err, why);
 }
 
 /// Its exes are in `bin`, beside `Data`.
 fn folderOf() ![]const u8 {
-    const exe = try files.fullPath(.game, .from("bg3.exe")).get();
-    const bin = std.fs.path.dirnameWindows(exe.slice()) orelse return error.NotFound;
+    const exe = try files.fullPath(.game, "bg3.exe");
+    const bin = std.fs.path.dirnameWindows(exe) orelse return error.NotFound;
     const path = try std.mem.concat(a, u8, &.{ std.fs.path.dirnameWindows(bin) orelse return error.NotFound, "/Data/" });
     std.mem.replaceScalar(u8, path, '\\', '/');
     return path;
@@ -114,8 +116,8 @@ fn folderOf() ![]const u8 {
 pub const ReadError = error{ NotFound, Unsupported, Failed };
 
 /// For `AssetSource`, from the paks themselves.
-fn readOne(ids: skry.ConstSlice(W.AssetId), offset: u64, into: skry.Slice(u8)) ReadError!u64 {
-    for (ids.slice()) |id| if (id.kind == .path) return read(id.text.slice(), offset, into.slice());
+fn readOne(ids: []const W.AssetId, offset: u64, into: []u8) ReadError!u64 {
+    for (ids) |id| if (id.kind == .path) return read(id.text.slice(), offset, into);
     return error.NotFound;
 }
 
@@ -144,8 +146,8 @@ fn explained(err: Pak.Error, path: []const u8) ReadError {
     };
 }
 
-fn readTile(path: skry.String, offset: u64, into: skry.Slice(u8)) Granite.TileError.Error!u64 {
-    return read(path.slice(), offset, into.slice());
+fn readTile(path: []const u8, offset: u64, into: []u8) Granite.TileError.Error!u64 {
+    return read(path, offset, into);
 }
 
 fn noMemory() ReadError {
@@ -162,8 +164,7 @@ fn openTexture(asset: W.Asset, _: u64, _: u32) ReadError!W.Image {
     const bytes = a.alloc(u8, size) catch return noMemory();
     defer a.free(bytes);
     const there = bytes[0..try read(try pathOf(asset), 0, bytes)];
-    const decoded = rt.await(io, images.decode(.from(there), .from(null))) catch return error.Failed;
-    return decoded.get() catch |err| rt.explain(runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{rt.explanation(runtime, err)});
+    return images.decode(there, null) catch |err| rt.explain(runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{rt.explanation(runtime, err)});
 }
 
 /// Reports loose files, then each pak's files as the game opens it.
@@ -202,15 +203,8 @@ const Lister = struct {
         try folders.append(arena.allocator(), "");
         while (folders.pop()) |in| {
             const whole = try std.mem.concat(arena.allocator(), u8, &.{ folder, in });
-            const asked = files.list(.game, .from(whole));
-            if (asked.table == null) continue;
-            while (!asked.settled()) if (!l.assets.tasks.sleep(std.time.ns_per_ms)) {
-                asked.drop();
-                return error.Canceled;
-            };
-            // Settled, so it never waits
-            const all = (rt.await(io, asked) catch continue).get() catch continue;
-            for (all.slice()) |f| {
+            const all = files.list(.game, whole) catch if (l.assets.tasks.checkCancel()) return error.Canceled else continue;
+            for (all) |f| {
                 const path = try std.mem.concat(arena.allocator(), u8, &.{ in, f.name.slice(), if (f.isFolder) "/" else "" });
                 if (f.isFolder) try folders.append(arena.allocator(), path) else if (!isPak(path)) try b.add(path, .{ .start = 0, .packed_size = 0, .size = std.math.lossyCast(u32, f.size), .part = 0, .packing = .none });
             }
@@ -313,7 +307,7 @@ const Batch = struct {
             entries[n] = .{ .kind = .file, .ids = .from(&ids[n]), .type = .empty, .from = .from(b.from), .size = .from(file.place.size), .key = keyOf(path) };
             n += 1;
         };
-        said.list(.from(entries[0..n]));
+        said.list(entries[0..n]);
         b.count = 0;
     }
 };
@@ -333,14 +327,14 @@ fn onOpen(all: *u8, out: *i32, path: *Game.Text, access: u32, options: u32) call
     var asked: Asked = undefined;
     asked.init(if (access & 3 == 1) textOf(path) else "");
     defer asked.deinit();
-    const given = @as(Game.openFile_fn, @ptrFromInt(open))(all, out, path, access, options);
+    const given = open.original(all, out, path, access, options);
     asked.say(given.* != 0);
     return given;
 }
 
 fn onStream(file: *Game.StreamedFile) callconv(.c) bool {
     const is_first = file.state == 0 and file.flags & 1 != 0;
-    const is_there = @as(Game.openStreamed_fn, @ptrFromInt(stream))(file);
+    const is_there = stream.original(file);
     // What isn't in a pak went on to `onOpen`
     if (is_first and is_there and file.start != 0) {
         var asked: Asked = undefined;

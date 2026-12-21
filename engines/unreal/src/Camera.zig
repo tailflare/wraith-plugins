@@ -63,9 +63,9 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
         return log.write(.err, "Unreal's camera can't be seen or moved, as what it needs isn't there", .{});
     map = scene.components(W.Camera).map(.from(readCamera), .from(writeCamera), .none);
     const e = scene.addEntity(handle());
-    _ = scene.components(W.Name).add(e, .{});
-    _ = scene.components(W.Camera).add(e, .{ .held = .onTop });
-    _ = scene.components(W.Transform).add(e, .{ .held = .onTop });
+    scene.components(W.Name).add(e, .{}) catch {};
+    scene.components(W.Camera).add(e, .{ .held = .onTop }) catch {};
+    scene.components(W.Transform).add(e, .{ .held = .onTop }) catch {};
     active = scene.pushActiveCamera(e);
     entity = e;
 }
@@ -74,7 +74,7 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
 pub fn stop() void {
     if (modifier != 0) {
         var nothing: u8 = 0;
-        api.tasks().within(W.Update, .after, .init(&nothing, leave)).check() catch |err|
+        api.tasks().within(W.Update, .after, .init(&nothing, leave)) catch |err|
             log.write(.debug, "Our camera modifier's left in the game, doing nothing, as {t}", .{err});
     }
     if (active.table != null) active.drop();
@@ -130,7 +130,7 @@ pub fn called(object: usize, function: usize, params: ?*anyopaque) void {
     const shape = shapeOf(constrainedView());
     const lens = lensOf(game, std.math.degreesToRadians(@as(f64, @as(*align(1) const f32, @ptrFromInt(at + o.fov)).*)), shape);
     // As it's drawn, as other engines' cameras are read
-    const drawn = scene.drawnAs(entity.?, game, lens).get() orelse W.DrawnCamera{ .place = game, .lens = lens };
+    const drawn = scene.drawnAs(entity.?, game, lens) orelse W.DrawnCamera{ .place = game, .lens = lens };
     lock.lockUncancelable(io);
     seen = .{ .place = drawn.place, .lens = lensOf(drawn.place, horizontal(drawn.lens.fov, shape.aspect), shape) };
     lock.unlock(io);

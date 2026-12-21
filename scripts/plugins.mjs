@@ -1,5 +1,5 @@
 // What build.mjs and publish.mjs share: finding the plugins, the order they go in, and running commands. A plugin is a
-// folder with a skry.json and a plugin.skry, under libraries/, games/ or engines/.
+// folder with a plugin.skry, under libraries/, games/ or engines/.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -49,17 +49,29 @@ function dependsOf(text) {
     return [...text.slice(at, end).matchAll(/\bid\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
 }
 
+/** What `plugin.skry` says: its namespace, its id and its version. */
+function manifestOf(text) {
+    const name = text.match(/^\s*namespace\s+([\w.]+)\s*;/m)?.[1];
+    if (!name) throw new Error("plugin.skry has no namespace");
+    const own = text.replace(/\bdepends\s*:\s*\{[\s\S]*?\}\s*\}/, "");
+    const id = own.match(/\bid\s*:\s*"([^"]+)"/)?.[1] ?? name.toLowerCase();
+    const version = own.match(/\bversion\s*:\s*"([^"]+)"/)?.[1];
+    if (!version) throw new Error("plugin.skry has no version");
+    return { name, id, version };
+}
+
 /** Every plugin by folder, like `games/granblue-relink`. */
 export function findPlugins() {
     const plugins = new Map();
     const ids = new Map();
     const walk = (rel) => {
         const path = join(root, rel);
-        if (existsSync(join(path, "skry.json")) && existsSync(join(path, "plugin.skry"))) {
-            const id = JSON.parse(readFileSync(join(path, "skry.json"), "utf8")).name.toLowerCase();
+        if (existsSync(join(path, "plugin.skry"))) {
+            const text = readFileSync(join(path, "plugin.skry"), "utf8");
+            const { id, version } = manifestOf(text);
             if (ids.has(id)) throw new Error(`${rel} and ${ids.get(id)} are both ${id}`);
             ids.set(id, rel);
-            plugins.set(rel, { dir: rel, path, id, depends: dependsOf(readFileSync(join(path, "plugin.skry"), "utf8")) });
+            plugins.set(rel, { dir: rel, path, id, version, depends: dependsOf(text) });
             return;
         }
         for (const name of readdirSync(path).sort()) {
@@ -94,7 +106,7 @@ export function withDependents(plugins, picked) {
 }
 
 export function versionOf(p) {
-    return JSON.parse(readFileSync(join(p.path, "skry.json"), "utf8")).version;
+    return p.version;
 }
 
 /** Runs `body` with its output under `name`, folded on GitHub. */

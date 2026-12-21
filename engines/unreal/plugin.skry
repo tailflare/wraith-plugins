@@ -7,7 +7,7 @@ const plugin: Wraith.Plugin = {
     summary: "Games made with Unreal Engine 4 or 5.",
     author: "Wraith",
     native: { x64: "wraith-unreal_x64.dll", x86: "wraith-unreal_x86.dll" },
-    features: {},
+    features: { "wraith.game-loop", "wraith.scene", "wraith.camera", "wraith.hide-hud", "wraith.speed", "wraith.activity", "wraith.textures", "wraith.posing", "wraith.blend-shapes", "wraith.animation" },
 };
 
 targets UnrealGame {

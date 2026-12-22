@@ -10,11 +10,9 @@ namespace ExampleCsClr
     {
         Api wraith;
 
-        /// What the tweaks are attached with, dropped first as the plugin stops.
-        readonly List<Owned> attached = [];
+        /// Takes each tweak's code off, first as the plugin stops.
+        readonly List<Action> detach = [];
 
-        readonly object changing = new();
-        Patch? tailing;
         Hook? gaugeHook;
         bool spendHooked;
 
@@ -24,48 +22,68 @@ namespace ExampleCsClr
         // The host writes it as it hooks, so it never moves
         static readonly Detour_fn0void* spend = (Detour_fn0void*)NativeMemory.AllocZeroed((nuint)sizeof(Detour_fn0void));
 
+        void Attach<T>(Tweaks tweaks, ITweakCode<T> code) where T : unmanaged
+        {
+            var given = TweakCode<T>.From(code);
+            var attached = tweaks.of<T>().attach(given);
+            detach.Add(() =>
+            {
+                if (!attached.IsNull) attached.Dispose();
+                given.Free();
+            });
+        }
+
         // Free shopping. Shops still take your Mira, just none of it
 
-        Owned AddFreeShopping(Tweaks tweaks)
+        void AddFreeShopping(Tweaks tweaks)
         {
             var detour = Fn_2pGameStateManageru32u32.Owned((manager, _) => ((delegate* unmanaged[Cdecl]<GameStateManager*, uint, uint>)spend->original)(manager, 0));
             // Off till the tweak's on
             if (wraith.hooks().add(GameStateManager.spendMira_find(), detour, spend, new HookOptions { enabled = false }) != 0)
             {
                 wraith.log().failed("can't hook spendMira");
-                return default;
+                return;
             }
             spendHooked = true;
-            return tweaks.of<FreeShopping>().attach(TweakSwitch_fn2boolpc_TrTweakError_void<FreeShopping>.Owned((on, _) =>
+            Attach(tweaks, new FreeShoppingCode());
+        }
+
+        sealed class FreeShoppingCode : ITweakCode<FreeShopping>
+        {
+            public TweakError start(FreeShopping _)
             {
-                spend->hook.setEnabled(on);
+                spend->hook.setEnabled(true);
                 return default;
-            }));
+            }
+
+            public void stop() => spend->hook.setEnabled(false);
         }
 
         // Give Mira, with an amount you choose
 
-        TweakError GiveMira(GiveMira values)
+        sealed class GiveMiraCode(Api wraith) : ITweakCode<GiveMira>
         {
-            var manager = GameStateManager.instance();
-            if (manager == null)
+            public TweakError start(GiveMira values)
             {
-                wraith.log().write(Level.warn, "Load a save first");
-                return TweakError.Failed;
+                var manager = GameStateManager.instance();
+                if (manager == null)
+                {
+                    wraith.log().write(Level.warn, "Load a save first");
+                    return TweakError.Failed;
+                }
+                manager->giveMira(values.amount);
+                return default;
             }
-            manager->giveMira(values.amount);
-            return default;
         }
 
         // Tailing without being seen. `expect` stops it patching a changed game
 
-        TweakError TailingStealth(bool on, TailingStealth _)
+        sealed class TailingStealthCode(Api wraith) : ITweakCode<TailingStealth>
         {
-            lock (changing)
+            Patch? patch;
+
+            public TweakError start(TailingStealth _)
             {
-                tailing?.Dispose();
-                tailing = null;
-                if (!on) return default;
                 // Both go in, or neither
                 ReadOnlySpan<PatchPlace> places =
                 [
@@ -74,7 +92,7 @@ namespace ExampleCsClr
                 ];
                 try
                 {
-                    tailing = wraith.code().patchAll(places);
+                    patch = wraith.code().patchAll(places);
                     return default;
                 }
                 catch (SkryException<CodeError>)
@@ -82,6 +100,12 @@ namespace ExampleCsClr
                     wraith.log().failed("can't patch tailing");
                     return TweakError.Failed;
                 }
+            }
+
+            public void stop()
+            {
+                patch?.Dispose();
+                patch = null;
             }
         }
 
@@ -95,7 +119,7 @@ namespace ExampleCsClr
             cpu->xmm7.f32x4[0] = state->gauge + (next - state->gauge) * Volatile.Read(ref gaugeSpeed);
         }
 
-        Owned AddSlowTailingGauge(Tweaks tweaks)
+        void AddSlowTailingGauge(Tweaks tweaks)
         {
             try
             {
@@ -104,15 +128,28 @@ namespace ExampleCsClr
             catch (SkryException<HookError>)
             {
                 wraith.log().failed("can't hook where the tailing gauge is stored");
-                return default;
+                return;
             }
             gaugeHook.Value.setEnabled(false);
-            return tweaks.of<SlowTailingGauge>().attach(TweakSwitch_fn2boolpc_TrTweakError_void<SlowTailingGauge>.Owned((on, values) =>
+            Attach(tweaks, new SlowTailingGaugeCode(gaugeHook.Value));
+        }
+
+        sealed class SlowTailingGaugeCode(Hook hook) : ITweakCode<SlowTailingGauge>
+        {
+            public TweakError start(SlowTailingGauge values)
+            {
+                changed(values);
+                hook.setEnabled(true);
+                return default;
+            }
+
+            public TweakError changed(SlowTailingGauge values)
             {
                 Volatile.Write(ref gaugeSpeed, values.speed);
-                lock (changing) gaugeHook?.setEnabled(on);
                 return default;
-            }));
+            }
+
+            public void stop() => hook.setEnabled(false);
         }
 
         // What Wraith calls
@@ -122,30 +159,22 @@ namespace ExampleCsClr
             this.wraith = wraith;
             // Each adds what it can, so one the game changed doesn't stop the rest
             var tweaks = wraith.tweaks();
-            foreach (var added in new[]
-            {
-                AddFreeShopping(tweaks),
-                tweaks.action<GiveMira>().attach(TweakAction_fn1pc_TrTweakError_void<GiveMira>.Owned(GiveMira)),
-                tweaks.of<TailingStealth>().attach(TweakSwitch_fn2boolpc_TrTweakError_void<TailingStealth>.Owned(TailingStealth)),
-                AddSlowTailingGauge(tweaks),
-            }) if (!added.IsNull) attached.Add(added);
+            AddFreeShopping(tweaks);
+            Attach(tweaks, new GiveMiraCode(wraith));
+            Attach(tweaks, new TailingStealthCode(wraith));
+            AddSlowTailingGauge(tweaks);
             return Task.CompletedTask;
         }
 
         public Task stop()
         {
             // The tweaks go off first, so nothing's turned on as the rest goes
-            foreach (var a in attached) a.Dispose();
-            attached.Clear();
+            foreach (var off in detach) off();
+            detach.Clear();
             if (spendHooked) spend->hook.Dispose();
             spendHooked = false;
-            lock (changing)
-            {
-                gaugeHook?.Dispose();
-                gaugeHook = null;
-                tailing?.Dispose();
-                tailing = null;
-            }
+            gaugeHook?.Dispose();
+            gaugeHook = null;
             return Task.CompletedTask;
         }
     }

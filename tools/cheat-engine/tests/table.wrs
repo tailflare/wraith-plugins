@@ -1,0 +1,1144 @@
+namespace Trial;
+use Wraith;
+use CheatEngine;
+
+static data: u64 = 0;
+static other: u64 = 0;
+static pointer: u64 = 0;
+static far: u64 = 0;
+
+code lua {
+    function stop() cheatTable.close() end
+    local _ENV = _G
+    cheatTable.open({
+        name = "Trial",
+        symbols = {
+            ["pData"] = "Trial.data",
+            ["pOther"] = "Trial.other",
+            ["pPointer"] = "Trial.pointer",
+        },
+        files = {
+            ["notes.txt"] = "assets/Trial/notes.txt",
+        },
+        forms = { "assets/Trial/forms/Designed.lua" },
+        records = {
+            { id = 1, description = "Values", is_header = true, options = "[moHideChildren,moActivateChildrenAsWell]",
+                { id = 2, description = "Gold", type = vtDword, address = "pData", choices = "1:One\n2:Two",
+                    hotkeys = { { keys = { 17, 115 }, action = mrhIncreaseValue, id = 3, value = "5", description = "More" } } },
+                { id = 3, description = "Through", type = vtDword, address = "pPointer", offsets = { "0", "10" } },
+            },
+            { id = 4, description = "Tweak", type = vtAutoAssembler, tweak = "Trial/Switch",
+                { id = 5, description = "Next", type = vtDword, address = "pOther",
+                    { id = 6, description = "In it", type = vtWord, address = "+2", hex = true },
+                },
+            },
+        },
+        run = function()
+            local failed, passed = 0, 0
+
+            function check(what, f)
+                local start = getTickCount()
+                local ok, why = pcall(f)
+                print(("%s: %d ms"):format(what, getTickCount() - start))
+                if ok then
+                    passed = passed + 1
+                else
+                    failed = failed + 1
+                    print("FAILED " .. what .. ": " .. tostring(why))
+                end
+            end
+
+            function same(got, wanted)
+                if got ~= wanted then error("got " .. tostring(got) .. ", not " .. tostring(wanted), 2) end
+            end
+
+            check("memory", function()
+                same(writeInteger("pData", -2), true)
+                same(readInteger("pData"), 0xFFFFFFFE)
+                same(readInteger("pData", true), -2)
+                same(ReadInteger("[pPointer]") , nil)
+                writeFloat("pData+4", 1.5)
+                same(readFloat("pData+4"), 1.5)
+                writeBytes("pData", 1, 2, 3, 4)
+                same(readInteger("pData"), 0x04030201)
+                same(select("#", readBytes("pData", 4)), 4)
+                same(readBytes("pData", 4, true)[3], 3)
+                writeBytes("pData", { 0x41, 0x42, 0 })
+                same(readString("pData", 10), "AB")
+                same(readInteger("nothing"), nil)
+                same(readInteger("$process") ~= nil, true)
+                same(readInteger(process) & 0xFFFF, 0x5A4D)
+            end)
+            check("addresses", function()
+                registerSymbol("mine", getAddress("pData") + 8)
+                same(getAddress("mine+10"), getAddress("pData") + 0x18)
+                same(getNameFromAddress(getAddress("mine")), "mine")
+                unregisterSymbol("mine")
+                same(getAddressSafe("mine"), nil)
+                same(pcall(getAddress, "mine"), false)
+                same(getAddress("140001000"), 0x140001000)
+                same(getModuleSize(process) > 0, true)
+                same(enumModules()[1].Name, process)
+                writeQword("pPointer", getAddress("pData"))
+                same(getAddress("[pPointer]+4"), getAddress("pData+4"))
+            end)
+            check("allocating and scanning", function()
+                local at = allocateMemory(4096)
+                writeBytes(at + 32, 0xDE, 0xC0, 0x17, 0x5C, 0x99, 0x3A, 0x71)
+                local found = AOBScan("DE C0 17 5C ?? 3A 71")
+                same(found.Count >= 1, true)
+                local has = false
+                for i = 0, found.Count - 1 do has = has or tonumber(found[i], 16) == at + 32 end
+                same(has, true)
+                found.destroy()
+                same(AOBScan("DE C0 17 5C ?? 3A 72 01 55 19"), nil)
+                writeInteger(at + 64, 0x1234567)
+                local scan = createMemScan()
+                local list = createFoundList(scan)
+                scan.firstScan(soExactValue, vtDword, rtRounded, "1234567", nil, at, at + 4096, "+W", fsmAligned, "4", true, false, false, false)
+                scan.waitTillDone()
+                list.initialize()
+                same(list.Count, 1)
+                same(tonumber(list.Address[0], 16), at + 64)
+                writeInteger(at + 64, 5)
+                scan.nextScan(soExactValue, rtRounded, "5", nil, false, false, false, false, false)
+                same(foundlist_getCount(list), 1)
+                same(list.Value[0], "5")
+                scan.destroy()
+                deAlloc(at)
+            end)
+            check("module scan", function()
+                local bytes = readBytes(process, 16, true)
+                for i, b in ipairs(bytes) do bytes[i] = ("%02X"):format(b) end
+                same(AOBScanModuleUnique(process, table.concat(bytes, " ")), getAddress(process))
+            end)
+            check("bytes and text", function()
+                same(byteTableToDword(dwordToByteTable(0x01020304)), 0x01020304)
+                same(bOr(1, 6), 7)
+                local list = createStringlist()
+                list.add("b")
+                list:add("a")
+                same(list.Count, 2)
+                same(list[1], "a")
+                same(strings_getString(list, 0), "b")
+                list.Sorted = true
+                same(list.getText(), "a\r\nb\r\n")
+                same(select(2, string.split("x,y", ",")), "y")
+                same(utf8ToAnsi("z"), "z")
+            end)
+            check("code", function()
+                local at = allocateMemory(64)
+                -- mov rax,[rip+10], or mov eax,[10], then ret
+                if targetIs64Bit() then writeBytes(at, 0x48, 0x8B, 0x05, 0x10, 0, 0, 0, 0xC3) else writeBytes(at, 0x8B, 0x05, 0x10, 0, 0, 0, 0xC3) end
+                local size = targetIs64Bit() and 7 or 6
+                same(getInstructionSize(at), size)
+                local about, instruction, bytes, address = splitDisassembledString(disassemble(at + size))
+                same(instruction, "ret")
+                same(bytes, "C3")
+                same(tonumber(address, 16), at + size)
+                local d = createDisassembler()
+                d.disassemble(at)
+                same(d.getLastDisassembleData().opcode, "mov")
+                deAlloc(at)
+            end)
+            check("records", function()
+                local list = getAddressList()
+                same(list.Count, 6)
+                same(AddressList, list)
+                local gold = list.getMemoryRecordByDescription("Gold")
+                same(gold.ID, 2)
+                gold.Value = "1234"
+                same(readInteger("pData"), 1234)
+                same(gold.value, "1234")
+                gold.Value = "Two"
+                same(gold.Value, "2")
+                same(gold.DropDownCount, 2)
+                same(gold.DropDownDescription[1], "Two")
+                writeQword("pPointer", getAddress("pData") - 0x10)
+                local through = list["Through"]
+                same(through.OffsetCount, 2)
+                same(through.Offset[1], 0x10)
+                writeQword("pOther", 0)
+                local inner = list.getMemoryRecordByID(6)
+                inner.Value = "AB"
+                same(inner.Value, "00AB")
+                same(readInteger("pOther"), 0xAB0000)
+                same(inner.Parent.ID, 5)
+                same(list.getMemoryRecordByID(1).Child[0], gold)
+                same(list.getMemoryRecordByID(1)[1], through)
+                same(list.getMemoryRecordByDescription("none"), nil)
+            end)
+            check("records' hotkeys", function()
+                local gold = getAddressList().getMemoryRecordByID(2)
+                same(gold.HotkeyCount, 1)
+                same(gold.Hotkey[0].HotkeyString, "Ctrl+F4")
+                same(#gold.Hotkey[0].Keys, 2)
+                gold.Value = "10"
+                gold.Hotkey[0].doHotkey()
+                same(gold.Value, "15")
+                local pressed
+                local made = gold.createHotkey({ VK_F5 }, mrhSetValue, "3", "Set")
+                made.OnPostHotkey = function(h) pressed = h.Description end
+                same(gold.getHotkeyByID(4), made)
+                memoryrecordhotkey_doHotkey(made)
+                same(gold.Value, "3")
+                same(pressed, "Set")
+                made.destroy()
+                same(gold.HotkeyCount, 1)
+            end)
+            check("the list's own window", function()
+                local al = getAddressList()
+                local function heard() end
+                al.onDescriptionChange = heard
+                al.OnValueChange = heard
+                same(al.OnDescriptionChange, heard)
+                al.Control[0].backgroundColor = 0x0A0505
+                same(getStructureCount(), 0)
+                for i = getMainForm().Menu.Items.count - 1, 0, -1 do error("there's no menu") end
+            end)
+            check("objects aren't tables", function()
+                same(type(getAddressList()), "userdata")
+                same(type(getAddressList()[0]), "userdata")
+                same(type(MainForm), "userdata")
+                same(type({}), "table")
+                same(type(nil), "nil")
+                same(inheritsFromObject(getAddressList()), true)
+            end)
+            check("MD5", function()
+                same(stringToMD5String("message digest"), "f96b697d7cb7938d525a2f31aaf161d0")
+                writeString("pData", "abc")
+                same(md5memory("pData", 3), "900150983cd24fb0d6963f7d28e17f72")
+            end)
+            check("text as long as it's asked for", function()
+                writeString("pData", "hello")
+                same(readString("pData", 3), "hel")
+                same(readString("pData", 3, false), "hell")
+                writeString("pData", "hello", true)
+                same(readString("pData", 5, true), "hel")
+            end)
+            check("free memory", function()
+                local at
+                local states = {}
+                for _, r in ipairs(enumMemoryRegions()) do states[r.State] = true end
+                same(states[0x1000] and states[0x2000] and states[0x10000], true)
+                for _, r in ipairs(enumMemoryRegions()) do
+                    local first = (r.BaseAddress + 0xFFFF) // 0x10000 * 0x10000
+                    if r.State == 0x10000 and first > 0x1000000 and first + 0x1000 <= r.BaseAddress + r.RegionSize then
+                        local got = allocateMemory(0x1000, first, 0x40)
+                        same(got, first)
+                        at = got
+                        break
+                    end
+                end
+                same(at ~= nil, true)
+                writeInteger(at, 5)
+                same(allocateMemory(0x1000, at) ~= at, true)
+                deAlloc(at)
+                same(readInteger(at), nil)
+            end)
+            check("a scan of only some memory", function()
+                local at = getAddress("$process")
+                local ms = createMemScan()
+                local fl = createFoundList(ms)
+                ms.firstScan(soExactValue, vtByteArray, nil, "4D 5A ?? 00", nil, at, at + 8, "*X*W", fsmNotAligned, nil, true)
+                same(fl.Count, 1)
+                same(tonumber(fl.Address[0], 16), at)
+                ms.firstScan(soExactValue, vtByteArray, nil, "4D 5A ?? 00", nil, 0, 0xFFFFFFFFFFFFFFFF, "*X*W", fsmNotAligned, nil, true)
+                same(fl.Count > 0, true)
+                ms.firstScan(soExactValue, vtByteArray, nil, "4D 5A ?? 00", nil, at + 1, at + 8, "*X*W", fsmNotAligned, nil, true)
+                same(fl.Count, 0)
+                fl.destroy()
+                ms.destroy()
+            end)
+            check("a script Lua sets", function()
+                local made = createTableEntry()
+                made.Type = vtAutoAssembler
+                same(made.Script, "")
+                made.Script = "[ENABLE]\n{$lua}\nfromScript = memrec.ID\n[DISABLE]\n{$lua}\nfromScript = nil\n"
+                made.Active = true
+                same(made.Active, true)
+                same(fromScript, made.ID)
+                made.Active = false
+                same(made.Active, false)
+                same(fromScript, nil)
+                made.destroy()
+            end)
+            check("_G with a table's own names", function()
+                local meta = getmetatable(_G)
+                setmetatable(_G, { __index = { onlyTheirs = 5 } })
+                same(onlyTheirs, 5)
+                same(type(MessageDialog), "function")
+                setmetatable(_G, meta)
+                same(onlyTheirs, nil)
+            end)
+            check("a list picked from in a form", function()
+                local form = createForm()
+                form.position = poMainFormCenter
+                local grid = createListView(form)
+                grid.ViewStyle, grid.Align = vsReport, alClient
+                grid.GridLines, grid.RowSelect, grid.ReadOnly = true, true, true
+                grid.OwnerData = true
+                grid.AutoWidthLastColumn = true
+                local column = grid.Columns.add()
+                column.caption = "Value"
+                grid.Columns.add().Caption = "Description"
+                same(grid.Columns.getColumn(0), column)
+                column.Width = grid.Canvas.getTextWidth(column.Caption) + 20
+                local box = createEdit(form)
+                box.Align, box.Height = alTop, 25
+                grid.OnData = function(_, item)
+                    item.Caption = "row " .. item.Index
+                    item.SubItems.clear()
+                    item.SubItems.add("its description")
+                end
+                grid.Items.Count = 40
+                box.setFocus()
+                form.visible = false
+                createTimer(1500, function() form.close() end)
+                form.showModal()
+                same(grid.Items.Item[2].Caption, "row 2")
+                form.destroy()
+            end)
+            check("the player's list", function()
+                local made = getAddressList().createMemoryRecord()
+                made.Description = "Made"
+                made.Type = vtDword
+                made.Address = "pData"
+                made.appendToEntry(getAddressList().getMemoryRecordByID(1))
+                same(getAddressList().getMemoryRecordByID(1).Count, 3)
+                same(made.Value, readInteger("pData") .. "")
+                sleep(400)
+                local function shown()
+                    for _, row in ipairs(wraith:addressList():rows()) do
+                        if row.entry.label == "Made" then return row end
+                    end
+                end
+                same(shown() ~= nil, true)
+                same(shown().entry.location, "Trial.data")
+                made.destroy()
+                sleep(400)
+                same(shown(), nil)
+            end)
+            check("freezing", function()
+                local gold = getAddressList().getMemoryRecordByID(2)
+                gold.Value = "50"
+                gold.Active = true
+                writeInteger("pData", 7)
+                sleep(300)
+                same(readInteger("pData"), 50)
+                gold.Active = false
+                writeInteger("pData", 7)
+                sleep(300)
+                same(readInteger("pData"), 7)
+                local group = getAddressList().getMemoryRecordByID(1)
+                group.Active = true
+                same(gold.Active, true)
+                gold.Active = false
+            end)
+            check("timers", function()
+                local times = 0
+                local timer = createTimer(nil, false)
+                timer.Interval = 20
+                timer.OnTimer = function(t)
+                    times = times + 1
+                    if times == 3 then t.Enabled = false end
+                end
+                sleep(100)
+                same(times, 0)
+                timer_setEnabled(timer, true)
+                sleep(400)
+                same(times, 3)
+                timer.destroy()
+                local once = 0
+                createTimer(10, function(by) once = once + by end, 5)
+                sleep(200)
+                same(once, 5)
+                local from = createThread(function(thread, x) once = x end, 9)
+                from.waitfor()
+                same(once, 9)
+            end)
+            check("the process", function()
+                same(getProcessIDFromProcessName(process), getOpenedProcessID())
+                same(getProcessIDFromProcessName("other.exe"), nil)
+                same(targetIs64Bit(), getPointerSize() == 8)
+                same(syntaxcheck, false)
+                same(getProcesslist()[getOpenedProcessID()], process)
+            end)
+            check("what isn't there", function()
+                getMainForm().Splitter1.Visible = true
+                same(("%s"):format(MainForm.OpenDialog1.FileName), "")
+                same(monopipe, nil)
+                same(neverHeardOf, nil)
+                local ok, why = pcall(dbk_initialize)
+                same(ok, false)
+                same(why:find("isn't supported") ~= nil, true)
+                activateProtection()
+            end)
+            check("asking", function()
+                same(messageDialog("Hello", mtInformation, mbOK), mrOK)
+                showMessage("Hello from the table")
+                beep()
+                same(isKeyPressed(VK_F1), false)
+                same(isKeyPressed("Q"), false)
+                createHotkey(function() end, VK_CONTROL, VK_F9).destroy()
+            end)
+
+            check("files", function()
+                local folder = getTempFolder() .. "wraith cheat engine trial"
+                same(os.rename(folder, folder) == nil or fileExists(folder) == false, true)
+                same(os.execute('mkdir "' .. folder .. '"'), true)
+                same(os.rename(folder, folder), true)
+                local path = folder .. "\\a.txt"
+                local none, why, code = io.open(folder .. "\\none.txt")
+                same(none, nil)
+                same(code, 2)
+                local f = assert(io.open(path, "w"))
+                f:write("one\n", 2, "\nthree")
+                f:close()
+                same(fileExists(path), true)
+                local lines = {}
+                for line in io.lines(path) do lines[#lines + 1] = line end
+                same(table.concat(lines, ","), "one,2,three")
+                f = assert(io.open(path, "a"))
+                f:write("!")
+                f:close()
+                f = assert(io.open(path))
+                same(f:read("l"), "one")
+                same(f:read("n"), 2)
+                same(f:seek("set", 0), 0)
+                same(f:read("*a"), "one\n2\nthree!")
+                same(f:read("a"), "")
+                same(f:read("l"), nil)
+                f:close()
+                same(md5file(path), stringToMD5String("one\n2\nthree!"))
+                same(#getFileList(folder, "*.txt"), 1)
+                same(getFileList(folder, "*.txt")[1], path)
+                same(#getFileList(folder, "*.ct"), 0)
+                same(getDirectoryList(getTempFolder())[1] ~= nil, true)
+                local list = createStringlist()
+                list.loadFromFile(path)
+                same(list.Count, 3)
+                list.add("four")
+                list.saveToFile(path)
+                writeInteger("pData", 0x41424344)
+                same(writeRegionToFile(path, "pData", 4), 4)
+                writeInteger("pData", 0)
+                same(readRegionFromFile(path, "pData"), true)
+                same(readInteger("pData"), 0x41424344)
+                writeBytes("pData", 1, 2)
+                f = io.open(path, "w")
+                f:write("return 6 * 7")
+                f:close()
+                same(dofile(path), 42)
+                same(os.rename(path, folder .. "\\b.txt"), true)
+                same(os.remove(folder .. "\\b.txt"), true)
+                same(os.remove(folder), true)
+                same(os.getenv("USERPROFILE"):find("^%a:\\Users\\") ~= nil, true)
+                same(getFileVersion(os.getenv("windir") .. "\\System32\\kernel32.dll") ~= 0, true)
+            end)
+            check("checksums", function()
+                same(stringToMD5String(""), "d41d8cd98f00b204e9800998ecf8427e")
+                same(stringToMD5String("The quick brown fox jumps over the lazy dog"), "9e107d9d372bb6826bd81d3542a419d6")
+                same(stringToMD5String(("a"):rep(64)), "014842d480b571495a4a0363793f7367")
+            end)
+            check("streams", function()
+                local s = createMemoryStream()
+                s.writeDword(0x01020304)
+                s:writeWord(-1)
+                s.writeAnsiString("hello")
+                s.writeFloat(1.5)
+                same(s.Size, 4 + 2 + 9 + 4)
+                s.Position = 0
+                same(s.readDword(), 0x01020304)
+                same(s.readWord(), 0xFFFF)
+                same(s.readAnsiString(), "hello")
+                same(s.readFloat(), 1.5)
+                same(pcall(s.readByte), false)
+                same(readInteger(s.Memory), 0x01020304)
+                local other = createStringStream("abcdef")
+                other.Position = 2
+                same(other.readString(3), "cde")
+                s.Position = 0
+                s.copyFrom(other, 0)
+                s.Position = 0
+                same(s.read(6)[6], 0x66)
+                s.destroy()
+                same(findTableFile("x.lua"), nil)
+                createTableFile("x.lua").Stream.writeString("return 5")
+                local file = findTableFile("X.lua")
+                file.Stream.Position = 0
+                same(load(file.Stream.readString(file.Stream.Size))(), 5)
+                file.Stream.DataString = "error('no')"
+                same(select(2, pcall(load(file.Stream.DataString))), "x.lua:1: no")
+                file.delete()
+                same(findTableFile("x.lua"), nil)
+            end)
+            check("the time", function()
+                same(os.time({ year = 2020, month = 2, day = 29, hour = 0 }) - os.time({ year = 2020, month = 2, day = 28, hour = 0 }), 86400)
+                same(os.date("!%Y-%m-%d %H:%M:%S", 951782400), "2000-02-29 00:00:00")
+                same(os.date("!*t", 0).yday, 1)
+                same(os.date("!%A", 0), "Thursday")
+                local now = os.time()
+                same(now > 1700000000, true)
+                same(os.time(os.date("*t", now)), now)
+                same(calendarDateToNumber("1900-01-01"), 2)
+                same(calendarNumberToDate(2), "1900-01-01")
+                print(os.date() .. ", UTC " .. os.date("!%c"))
+            end)
+            check("calling code", function()
+                same(executeCodeEx(0, nil, getAddress("kernel32.dll") and wraith:memory():exported("kernel32.dll", "lstrlenA"), "hello") & 0xFFFFFFFF, 5)
+                same(executeCodeEx(0, nil, wraith:memory():exported("kernel32.dll", "lstrlenW"), { type = 4, value = "hello!" }) & 0xFFFFFFFF, 6)
+                same(executeCodeEx(0, nil, wraith:memory():exported("kernel32.dll", "MulDiv"), 6, 7, 2) & 0xFFFFFFFF, 21)
+                same(getCurrentThreadID() ~= 0, true)
+                same(getCPUCount() > 0, true)
+                same(injectDLL("nothing here.dll"), false)
+                same(injectDLL("version.dll"), true)
+                same(getModuleSize("version.dll") > 0, true)
+                local at = allocateMemory(4096)
+                same(setMemoryProtection(at, 4096, { R = true }), true)
+                same(getMemoryProtection(at).W, false)
+                same(fullAccess(at, 4096), true)
+                same(getMemoryProtection(at).W, true)
+                -- Adds two floats, and gives their sum as a whole number
+                if targetIs64Bit() then
+                    writeBytes(at, 0xF3, 0x0F, 0x58, 0xC1, 0xF3, 0x0F, 0x2C, 0xC0, 0xC3)
+                else
+                    writeBytes(at, 0xD9, 0x44, 0x24, 4, 0xD8, 0x44, 0x24, 8, 0xDB, 0x5C, 0x24, 4, 0x8B, 0x44, 0x24, 4, 0xC3)
+                end
+                same(executeCodeEx(1, nil, at, { type = 1, value = 2.5 }, { type = 1, value = 4.75 }) & 0xFFFFFFFF, 7)
+                -- Adds its argument to its object
+                if targetIs64Bit() then
+                    writeBytes(at, 0x48, 0x89, 0xC8, 0x48, 0x01, 0xD0, 0xC3)
+                else
+                    writeBytes(at, 0x89, 0xC8, 0x03, 0x44, 0x24, 4, 0xC2, 4, 0)
+                end
+                same(executeMethod(0, nil, at, 40, 2), 42)
+                deAlloc(at)
+            end)
+            check("assembling", function()
+                same(assemble("ret")[1], 0xC3)
+                local bytes = assemble("mov eax,10")
+                same(#bytes, 5)
+                same(bytes[2], 0x10)
+                same(assemble("what is this"), nil)
+                setComment("pData", "gold")
+                same(getComment("pData"), "gold")
+            end)
+            check("symbols", function()
+                local list = createSymbolList()
+                list.addSymbol("game", "listed", getAddress("pData"), 8)
+                same(getAddressSafe("listed"), nil)
+                list.register()
+                same(getAddress("listed"), getAddress("pData"))
+                same(getNameFromAddress(getAddress("pData") + 2), "listed+2")
+                list.unregister()
+                same(getAddressSafe("listed"), nil)
+                local id = registerSymbolLookupCallback(function(name) return name == "asked" and 0x1234 or nil end, slFailure)
+                same(getAddress("asked"), 0x1234)
+                unregisterSymbolLookupCallback(id)
+                same(getAddressSafe("asked"), nil)
+                local sections = enumSectionsOfModule(process)
+                same(sections[1].Name, ".text")
+                same(getRTTIClassName("pData"), nil)
+            end)
+            check("locks", function()
+                local section, order = createCriticalSection(), {}
+                section.enter()
+                section.enter()
+                local other = createThread(function()
+                    section.enter()
+                    order[#order + 1] = "other"
+                    section.leave()
+                    return "done"
+                end)
+                sleep(50)
+                order[#order + 1] = "first"
+                section.leave()
+                section.leave()
+                other.waitfor()
+                same(table.concat(order, ","), "first,other")
+                same(other.Result, "done")
+                local event = createEvent(false, false)
+                same(event.waitFor(20), wrTimeout)
+                event.setEvent()
+                same(event.waitFor(20), wrSignaled)
+                same(event.waitFor(20), wrTimeout)
+            end)
+            check("settings", function()
+                local settings = getSettings("Trial")
+                settings.Value["a"] = "1=2\n3"
+                settings["b"] = 5
+                same(getSettings("Trial").Value["a"], "1=2\n3")
+                same(getSettings("Trial")["b"], "5")
+                same(settings.Value["none"], "")
+                same(getSettings().Value["x"] ~= nil, true)
+            end)
+            check("windows and keys", function()
+                same(convertKeyComboToString(VK_CONTROL, VK_F1), "Ctrl+F1")
+                same(textToShortCut("Ctrl+Shift+A"), 0x6041)
+                same(shortCutToText(0x6041), "Ctrl+Shift+A")
+                same(getScreenWidth() > 0, true)
+                same(getSystemMetrics(0) > 0, true)
+                print(getScreenWidth() .. "x" .. getScreenHeight() .. " at " .. getScreenDPI() .. ", " .. getWindowCaption(findWindow()) .. " (" .. getWindowClassName(findWindow()) .. ")")
+                same(getXBox360ControllerState(3), nil)
+                -- Sent only while the game has the focus
+                keyDown(VK_F20)
+                sleep(100)
+                print("sent: " .. tostring(isKeyPressed(VK_F20)) .. ", focused: " .. tostring(getForegroundWindow() ~= 0))
+                same(isKeyPressed(VK_F20), getForegroundWindow() ~= 0)
+                keyUp(VK_F20)
+                sleep(100)
+                same(isKeyPressed(VK_F20), false)
+                same(#getThreadlist() > 0, true)
+                same(isPaused(), false)
+            end)
+            check("Lua", function()
+                same(byteTableToExtended(extendedToByteTable(-1.25)), -1.25)
+                same(extendedToByteTable(1)[10], 0x3F)
+                local ref = createRef(1, nil, 3)
+                same(select("#", getRef(ref)), 3)
+                same(clone({ a = { 1 } }).a[1], 1)
+                same(convertToUTF8("\xE9", 1252), "\u{E9}")
+                same(convertFromUTF8("\u{E9}", 1252), "\xE9")
+                same(executeCodeExThread(0, nil, 0 + wraith:memory():exported("kernel32.dll", "MulDiv"), 4, 4, 2).waitForThread(), 0)
+                same(createMenuItem(getMainForm().Menu) ~= nil, true)
+            end)
+            -- What `game_x64.exe` stands in for a Unity game with
+            check("C#", function()
+                same(monopipe, nil)
+                same(LaunchMonoDataCollector() ~= 0, true)
+                same(monopipe ~= nil, true)
+                same(mono_isil2cpp(), false)
+                same(#mono_enumDomains(), 1)
+                local player = mono_findClass("Game", "Player")
+                same(mono_class_getName(player), "Player")
+                same(mono_class_getNamespace(player), "Game")
+                same(mono_findClass("Game", "Nobody"), nil)
+                local nested = mono_findClass("Game", "Player+Stats")
+                same(mono_class_getName(nested), "Stats")
+                same(mono_class_getNestingType(nested), player)
+                same(mono_class_getNestedTypes(player)[1], nested)
+                same(mono_image_get_name(mono_class_getImage(player)), "Assembly-CSharp")
+                local boss = mono_findClass("Game", "Boss")
+                same(mono_class_getParent(boss), player)
+                same(mono_class_isSubClassOf(boss, player), true)
+                same(mono_class_isEnum(mono_findClass("Game", "Kind")), true)
+                same(mono_class_getEnumValues(mono_findClass("Game", "Kind")).Flyer, 2)
+                local found = {}
+                for _, c in ipairs(mono_image_enumClasses(mono_class_getImage(player))) do found[c.namespace .. ":" .. c.classname] = c.class end
+                same(found["Game:Player"], player)
+                same(found[":Stats"], nested)
+
+                local fields = {}
+                for _, f in ipairs(mono_class_enumFields(player)) do fields[f.name] = f end
+                same(fields.health.typename, "System.Int32")
+                same(fields.health.monotype, MONO_TYPE_I4)
+                same(monoTypeToVarType(fields.health.monotype), vtDword)
+                same(fields.health.isStatic, false)
+                same(fields.count.isStatic, true)
+                same(fields.Most.isConst, true)
+                same(#mono_class_enumFields(boss, true), #mono_class_enumFields(player))
+                local statics = mono_class_getStaticFieldAddress(mono_enumDomains()[1], player)
+                mono_class_setStaticFieldValue(player, fields.count.field, 12)
+                same(readInteger(statics + fields.count.offset), 12)
+                same(mono_class_getStaticFieldValue(player, fields.count.field), 12)
+
+                local signature, names, gives
+                for _, m in ipairs(mono_class_enumMethods(player)) do
+                    if m.name == "Spawn" then
+                        signature, names, gives = mono_method_getSignature(m.method)
+                        same(mono_method_getClass(m.method), player)
+                    end
+                end
+                same(signature, "System.Int32")
+                same(names[1], "health")
+                same(gives, "Game.Player")
+                local spawn = mono_findMethod("Game", "Player", "Spawn")
+                local heal = mono_compile_method(mono_findMethodByDesc("", "Game.Player:Heal(float)"))
+                same(heal ~= 0, true)
+                same(getAddress("Game.Player:Heal(System.Single)"), heal)
+                same(mono_method_getName(mono_findMethodByDesc("Assembly-CSharp", "Game.Player:Heal(int,string)")), "Heal")
+                same(#mono_method_get_parameters(mono_findMethodByDesc("", "Game.Player:Heal(int,string)")).parameters, 2)
+                local object = mono_invoke_method(1, spawn, nil, { 9 })
+                same(select(2, mono_object_getClass(object)), "Game.Player")
+                same(readInteger(object + fields.health.offset), 9)
+                same(mono_object_enumValues(object).health, 9)
+                same(executeCodeEx(1, nil, heal, object, { type = 1, value = 3 }) & 0xFFFFFFFF, 12)
+                same(mono_invoke_method(1, mono_findMethod("Game", "Player", "Fail"), object), nil)
+                same(select(2, mono_invoke_method(1, mono_findMethod("Game", "Player", "Fail"), object)):find("mana") ~= nil, true)
+                autoAssemble("usemono()\nfindmonomethod(aaHeal,Game.Player:Heal(System.Single))\nalloc(aaMethod,16)\nregistersymbol(aaMethod)\naaMethod:\n  dq aaHeal")
+                same(readQword("aaMethod"), heal)
+                same(mono_array_element_size(mono_findClass("System", "Int32")), 4)
+            end)
+            check("speed", function()
+                same(speedhack_getSpeed(), 1)
+                local ok, why = pcall(speedhack_setSpeed, 2)
+                print("speed: " .. tostring(ok) .. " " .. tostring(why))
+                if ok then speedhack_setSpeed(1) end
+            end)
+
+            check("controls", function()
+                local form = createForm(false)
+                form.Width, form.Height, form.Name = 300, 200, "Trial"
+                same(form.Visible, false)
+                same(form.ClassName, "TForm")
+                local panel = createPanel(form)
+                panel.Align = alTop
+                panel.Height = 40
+                same(panel.Parent == form, true)
+                local rest = createMemo(form)
+                rest.Align = alClient
+                form.show()
+                form.hide()
+                rest.Lines.add("one")
+                rest.Lines.add("two")
+                same(rest.Lines.Count, 2)
+                same(rest.Lines[1], "two")
+                local button = createButton(panel)
+                button.Name = "Go"
+                button.setPosition(5, 6)
+                button.setSize(70, 25)
+                same(button.Left + button.Top, 11)
+                same(form.ControlCount, 2)
+                same(form.findComponentByName("Go") == nil, true)
+                same(panel.Control[0] == button, true)
+                local clicks = 0
+                button.OnClick = function(sender)
+                    same(sender == button, true)
+                    clicks = clicks + 1
+                end
+                button.doClick()
+                same(clicks, 1)
+                local box = createCheckBox(panel)
+                box.Checked = true
+                same(box.State, cbChecked)
+                setProperty(button, "Caption", "Press")
+                same(getProperty(button, "Caption"), "Press")
+                button.destroy()
+                same(panel.ControlCount, 1)
+                form.destroy()
+            end)
+            check("lists", function()
+                local form = createForm(false)
+                local list = createListBox(form)
+                list.Items.Text = "b\na\nc"
+                list.ItemIndex = 1
+                same(list.Items[list.ItemIndex], "a")
+                same(list.Selected[1], true)
+                list.clear()
+                same(list.ItemIndex, -1)
+                local combo = createComboBox(form)
+                combo.Items.add("x")
+                combo.Items.add("y")
+                combo.ItemIndex = 1
+                same(combo.Text, "y")
+                local view = createListView(form)
+                local column = view.Columns.add()
+                column.Caption, column.Width = "Name", 90
+                view.Columns.add().Caption = "Value"
+                local item = view.Items.add()
+                item.Caption = "health"
+                item.SubItems.add("100")
+                view.Items.add().Caption = "mana"
+                same(view.Items.Count, 2)
+                same(view.Items[0].SubItems[0], "100")
+                view.ItemIndex = 1
+                same(view.Selected.Caption, "mana")
+                item.delete()
+                same(view.Items.Count, 1)
+                same(view.ItemIndex, 0)
+                local tree = createTreeView(form)
+                local top = tree.Items.add(nil, "top")
+                local under = top.add("under")
+                under.add("deep")
+                tree.Items.add("last")
+                same(tree.Items.Count, 4)
+                same(under.Level, 1)
+                same(under.Parent == top, true)
+                same(tree.Items[3].Text, "last")
+                same(top.getNextSibling().Text, "last")
+                top.delete()
+                same(tree.Items.Count, 1)
+                form.destroy()
+            end)
+            check("menus", function()
+                local form = createForm(false)
+                local menu = createMainMenu(form)
+                local file = createMenuItem(menu)
+                file.Caption = "&File"
+                menu.Items.add(file)
+                local open = createMenuItem(file)
+                open.Caption = "Open"
+                local ran = 0
+                open.OnClick = function() ran = ran + 1 end
+                file.add(open)
+                same(menu.Items.Count, 1)
+                same(menu.Items[0].Item[0].Caption, "Open")
+                open.doClick()
+                same(ran, 1)
+                form.destroy()
+            end)
+            check("designed", function()
+                local pressed = 0
+                function DesignedClick(sender)
+                    same(sender == Designed.CEButton1, true)
+                    pressed = pressed + 1
+                end
+                same(Designed.Caption, "From a designer")
+                same(Designed.Visible, false)
+                same(Designed.Width, 260)
+                same(Designed.BorderStyle, bsDialog)
+                same(Designed.CEButton1.Parent == Designed.CEPanel1, true)
+                same(Designed.CEButton1.Font.Color, clRed)
+                Designed.CEButton1.doClick()
+                same(pressed, 1)
+                same(Designed.CEComboBox1.Text, "b")
+                same(Designed.CEListView1.Columns.Count, 2)
+                same(Designed.CEListView1.Columns[0].Caption, "Name")
+                same(Designed.Timer1.Enabled, false)
+                same(Designed.Timer1.Interval, 50)
+                same(Designed.Menu == Designed.MainMenu1, true)
+                same(Designed.MainMenu1.Items[0][0].Caption, "Open")
+                Designed.destroy()
+            end)
+            check("scripts from text", function()
+                local function run(text, left)
+                    local ok, made = autoAssemble(text, left)
+                    if not ok then error(made, 2) end
+                    return made
+                end
+                local target = run([[
+                    alloc(aaTarget,64)
+                    registersymbol(aaTarget)
+                    aaTarget:
+                      mov eax,A
+                      add eax,5
+                      ret
+                ]])
+                same(executeCode("aaTarget") & 0xFFFFFFFF, 15)
+                local hook = [[
+                    define(start,aaTarget)
+                    { a comment }
+                    [ENABLE]
+                    alloc(aaCave,1000,start)
+                    alloc(aaCount,8,start)
+                    label(back)
+                    registersymbol(aaCount aaCave)
+                    aaCount:
+                      dd 7
+                    aaCave:
+                      inc [aaCount]
+                      readmem(start,5)
+                      cmp eax,#10
+                      jne @f
+                      add eax,#100
+                    @@:
+                      jmp back
+                    start:
+                      jmp aaCave
+                    back:
+                    [DISABLE]
+                    start:
+                      mov eax,A // as it was
+                    unregistersymbol(aaCount aaCave)
+                    dealloc(aaCave)
+                    dealloc(aaCount)
+                ]]
+                same(autoAssembleCheck(hook, true), true)
+                same(executeCode("aaTarget") & 0xFFFFFFFF, 15)
+                local hooked = run(hook)
+                same(executeCode("aaTarget") & 0xFFFFFFFF, 115)
+                same(readInteger("aaCount"), 8)
+                same(hooked.allocs.aacave.address, getAddress("aaCave"))
+                run(hook, hooked)
+                same(executeCode("aaTarget") & 0xFFFFFFFF, 15)
+                same(getAddressSafe("aaCount"), nil)
+                -- A jump of 5 bytes in the game's code, however far it goes
+                local away = allocateMemory(64)
+                run(([[
+                    aobscanmodule(aaGap,$process,%s)
+                    registersymbol(aaGap)
+                    aaGap:
+                      jmp %X
+                    %X:
+                      mov eax,2A
+                      ret
+                ]]):format(("CC "):rep(16), away, away))
+                same(readBytes("aaGap", 1), 0xE9)
+                same(executeCode("aaGap") & 0xFFFFFFFF, 42)
+                local function claimed(at)
+                    for _, c in ipairs(wraith:claims():at(at, 1)) do
+                        if c.kind == "reserved" then return true end
+                    end
+                    return false
+                end
+                same(claimed(getAddress("aaGap")), true)
+                run("aaGap:\n  db CC CC CC CC CC\nunregistersymbol(aaGap)")
+                -- Another script's memory is no more the game's than its own, and can be too far away for a relay
+                run(("%X:\n  jmp aaTarget"):format(away))
+                same(executeCode(away) & 0xFFFFFFFF, 15)
+                deAlloc(away)
+                -- One that fails puts the game's code back, and lets go of everything
+                local before, start = readQword("aaTarget"), getAddress("aaTarget")
+                same(autoAssemble("alloc(aaLost,64)\naaLost:\n  ret\naaTarget:\n  jmp aaLost\nregistersymbol(aaNowhere)"), false)
+                same(readQword(start), before)
+                registerAutoAssemblerCommand("putNumber", function(arguments, checking)
+                    same(checking, false)
+                    return arguments .. ":\n  dd (int)1234"
+                end)
+                run("putNumber(aaTarget+20)\ncreatethreadandwait(aaTarget)\nluacall(aaRan = true)")
+                same(readInteger("aaTarget+20"), 1234)
+                same(aaRan, true)
+                run("{$lua}\nreturn 'aaTarget+20:\\n  db 01 02 00 00'\n{$asm}")
+                same(readInteger("aaTarget+20"), 0x201)
+                writeQword("aaTarget+30", getAddress("aaTarget+38"))
+                writeInteger("aaTarget+3C", 77)
+                run("alloc(aaDeep,32)\nregistersymbol(aaDeep)\naaDeep:\n  mov eax,[[aaTarget+30]+4]\n  ret")
+                same(executeCode("aaDeep") & 0xFFFFFFFF, 77)
+                same(autoAssemble("aobscanmodule(aaNone,$process,12 34 56 78 9A BC DE F0 11 22 33)"), false)
+                same(select(2, autoAssemble("aaTarget:\n  wrong eax")):find("wrong eax") ~= nil, true)
+                run("[ENABLE]\n[DISABLE]\nunregistersymbol(aaTarget)\ndealloc(aaTarget)", target)
+            end)
+            check("types from text", function()
+                local swapped = registerCustomTypeAutoAssembler([[
+                    alloc(TypeName,256)
+                    alloc(ByteSize,4)
+                    alloc(ConvertRoutine,1024)
+                    alloc(ConvertBackRoutine,1024)
+                    TypeName:
+                    db 'Swapped',0
+                    ByteSize:
+                    dd 4
+                    ConvertRoutine:
+                    [64-bit]
+                    mov eax,[rcx]
+                    bswap eax
+                    ret
+                    [/64-bit]
+                    [32-bit]
+                    mov eax,[esp+4]
+                    mov eax,[eax]
+                    bswap eax
+                    ret 4
+                    [/32-bit]
+                    ConvertBackRoutine:
+                    [64-bit]
+                    bswap ecx
+                    mov [rdx],ecx
+                    ret
+                    [/64-bit]
+                    [32-bit]
+                    mov eax,[esp+4]
+                    mov edx,[esp+8]
+                    bswap eax
+                    mov [edx],eax
+                    ret 8
+                    [/32-bit]
+                ]])
+                same(swapped.name, "Swapped")
+                same(getCustomType("swapped"), swapped)
+                same(getCustomType("none"), nil)
+                same(swapped.byteTableToValue({ 0, 0, 1, 2 }), 258)
+                same(swapped.byteTableToValue({ 0xFF, 0xFF, 0xFF, 0xFE }), -2)
+                same(table.concat(swapped.valueToByteTable(258), " "), "0 0 1 2")
+                local r = getAddressList().createMemoryRecord()
+                r.Address, r.Type, r.CustomTypeName = "pOther", vtCustom, "Swapped"
+                r.Value = "7"
+                same(readInteger("pOther"), 0x07000000)
+                same(r.Value, "7")
+                r.destroy()
+                local half = registerCustomTypeLua("Half", 4, function(...) return byteTableToFloat({ ... }) / 2 end, function(v)
+                    return table.unpack(floatToByteTable(v * 2))
+                end, true)
+                same(half.scriptUsesFloat, true)
+                same(half.byteTableToValue(half.valueToByteTable(1.25)), 1.25)
+            end)
+            check("objects as numbers", function()
+                local list = createStringlist()
+                local n = userDataToInteger(list)
+                same(math.type(n), "integer")
+                same(userDataToInteger(list), n)
+                same(integerToUserData(n), list)
+                same(userDataToInteger(createStringlist()) ~= n, true)
+            end)
+            check("breakpoints", function()
+                local at = allocateMemory(64)
+                autoAssemble(("%X:\n  mov eax,5\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  ret"):format(at))
+                local seen, broken
+                debug_setBreakpoint(at + 5, function()
+                    seen, broken = EAX, debug_isBroken()
+                    EAX = 9
+                    debug_continueFromBreakpoint(co_run)
+                    return 1
+                end)
+                same(#debug_getBreakpointList(), 1)
+                same(debug_getBreakpointList()[1], at + 5)
+                same(executeCode(at) & 0xFFFFFFFF, 9)
+                same(seen, 5)
+                same(broken, true)
+                same(debug_isBroken(), false)
+                debug_removeBreakpoint(at + 5)
+                same(executeCode(at) & 0xFFFFFFFF, 5)
+                function debugger_onBreakpoint()
+                    seen = "global"
+                    debug_getContext(true)
+                    same(#XMM0, 16)
+                    debug_removeBreakpoint(at + 5)
+                end
+                debug_setBreakpoint(at + 5, 1, bptExecute)
+                same(executeCode(at) & 0xFFFFFFFF, 5)
+                same(seen, "global")
+                debugger_onBreakpoint = nil
+                same(#debug_getBreakpointList(), 0)
+                same(pcall(debug_setBreakpoint, "pData", 4, bptWrite), false)
+            end)
+            check("a trainer's row", function()
+                local form = createForm(false)
+                local cheat = createCheat(form)
+                same(cheat.ClassName, "TCheat")
+                cheatcomponent_setDescription(cheat, "Endless gold")
+                same(cheat.Description, "Endless gold")
+                cheatcomponent_setActive(cheat, true, 50)
+                same(cheatcomponent_getActive(cheat), true)
+                sleep(200)
+                same(cheat.Activated, false)
+                cheat.HasEditBox, cheat.EditValue = true, "12"
+                same(cheatcomponent_getEditValue(cheat), "12")
+                form.destroy()
+            end)
+            check("saved files", function()
+                same(findTableFile("notes.txt").Stream.Size, 14)
+                same(findTableFile("NOTES.TXT").getData().read(5)[1], 115)
+                same(findTableFile("other"), nil)
+            end)
+            createTimer(500, function()
+                check("a form", function()
+                    local form = createForm(false)
+                    form.Caption, form.Width, form.Height = "A trainer", 420, 380
+                    form.Position = poScreenCenter
+                    local menu = createMainMenu(form)
+                    form.Menu = menu
+                    local file = createMenuItem(menu)
+                    file.Caption = "File"
+                    menu.Items.add(file)
+                    local quit = createMenuItem(file)
+                    quit.Caption = "Quit"
+                    quit.OnClick = function() form.close() end
+                    file.add(quit)
+                    local function put(o, x, y, w, h, caption)
+                        o.setPosition(x, y)
+                        o.setSize(w, h)
+                        if caption then o.Caption = caption end
+                        return o
+                    end
+                    local title = put(createLabel(form), 10, 8, 200, 24, "Big red title")
+                    title.AutoSize = false
+                    title.Font.Size, title.Font.Color = 16, clRed
+                    put(createCheckBox(form), 10, 40, 150, 24, "Endless health").Checked = true
+                    put(createRadioButton(form), 10, 66, 150, 24, "One")
+                    put(createRadioButton(form), 10, 90, 150, 24, "Two").Checked = true
+                    local edit = put(createEdit(form), 170, 40, 120, 25)
+                    edit.Text = "typed"
+                    put(createButton(form), 300, 40, 100, 27, "Close").OnClick = function() form.close() end
+                    local combo = put(createComboBox(form), 170, 72, 120, 25)
+                    combo.Items.Text = "a\nb"
+                    combo.ItemIndex = 0
+                    put(createTrackBar(form), 170, 104, 230, 25).Position = 4
+                    local bar = put(createProgressBar(form), 10, 122, 150, 14)
+                    bar.Position = 60
+                    local group = put(createGroupBox(form), 10, 145, 190, 110, "A group")
+                    put(createToggleBox(group), 10, 10, 80, 25, "Toggle")
+                    local list = put(createListBox(group), 100, 5, 80, 75)
+                    list.Items.Text = "one\ntwo\nthree"
+                    local view = put(createListView(form), 210, 145, 200, 110)
+                    view.Columns.add().Caption = "Name"
+                    view.Columns.add().Caption = "Value"
+                    for i = 1, 3 do
+                        local item = view.Items.add()
+                        item.Caption = "Row " .. i
+                        item.SubItems.add(tostring(i * 10))
+                    end
+                    local tree = put(createTreeView(form), 10, 265, 190, 100)
+                    local top = tree.Items.add(nil, "Top")
+                    top.add("Under")
+                    top.Expanded = true
+                    local paint = put(createPaintBox(form), 210, 265, 200, 100)
+                    paint.OnPaint = function(o)
+                        o.Canvas.Brush.Color = 0x402000
+                        o.Canvas.fillRect(0, 0, 200, 100)
+                        o.Canvas.Pen.Color = clYellow
+                        o.Canvas.line(0, 0, 200, 100)
+                        o.Canvas.Brush.Color = clLime
+                        o.Canvas.ellipse(60, 20, 140, 80)
+                        o.Canvas.Font.Color = clBlack
+                        o.Canvas.textOut(80, 40, "Drawn")
+                    end
+                    form.show()
+                    sleep(300)
+                    same(form.Visible, true)
+                    form.setPosition(120, 90)
+                    sleep(200)
+                    same(form.Left, 120)
+                    same(form.Top, 90)
+                    same(form.Width, 420)
+                    same(form.Height, 380)
+                end)
+            end)
+
+            -- What's done by COVERAGE.md has to be there. Filled in from it as it's run
+            function onOpenProcess(id)
+                check("onOpenProcess", function() same(id, getOpenedProcessID()) end)
+            end
+
+            local heard = {}
+            function onMemRecPostExecute(r, on, ok) heard[#heard + 1] = r.ID .. (on and " on" or " off") end
+
+            createTimer(1500, function()
+                check("tweaks", function()
+                    local r = getAddressList().getMemoryRecordByID(4)
+                    -- Turned on as the table opened
+                    same(r.Active, true)
+                    same(ran, "on 4")
+                    r.Active = false
+                    same(r.Active, false)
+                    same(ran, "off 4")
+                    heard = {}
+                    r.Active = true
+                    same(r.Active, true)
+                    same(ran, "on 4")
+                    same(readInteger("pOther"), 77)
+                    r.Active = false
+                    same(ran, "off 4")
+                    sleep(100)
+                    same(table.concat(heard, ", "), "4 on, 4 off")
+                    -- One that can't go on isn't turned off
+                    fails = true
+                    r.Active = true
+                    sleep(300)
+                    same(r.Active, false)
+                    same(ran, "tried 4")
+                end)
+                print(("DONE: %d passed, %d failed"):format(passed, failed))
+            end)
+            getAddressList().getMemoryRecordByID(4).Active = true
+        end,
+    })
+}
+
+[Tweak("Tweak")]
+namespace Switch {
+    code lua {
+        function stop()
+            local _ENV = _G
+            cheatTable.off(4, function(memrec)
+                ran = "off " .. memrec.ID
+            end)
+        end
+        local _ENV = _G
+        cheatTable.on(4, function(memrec)
+            if fails then ran = "tried " .. memrec.ID error("Executed") end
+            ran = "on " .. memrec.ID
+            writeInteger("pOther", 77)
+        end)
+    }
+}

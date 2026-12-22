@@ -9,7 +9,7 @@
 // isn't there, or a change is outside the plugins, like to these scripts. `wraith` and `zig` come from PATH, or `wraith`
 // from --wraith: a Wraith checkout, whose zig-out/bin/wraith.exe and its SDK are used, or an exe.
 
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { findPlugins, folderOf, git, github, group, isExample, root, run, start, withDependents, wraithAt } from "./plugins.mjs";
 
@@ -75,6 +75,10 @@ async function main(argv) {
                 // One with only scripts has no Zig
                 if (existsSync(join(p.path, "build.zig"))) run(p.path, "zig", ["fmt", "--check", "build.zig", "build.zig.zon", "src"]);
                 if (existsSync(join(p.path, "Cargo.toml"))) run(p.path, "rustfmt", ["--check", "--edition", "2024", "src/lib.rs"]);
+                for (const crate of cratesIn(p.path)) {
+                    run(crate, "cargo", ["fmt", "--check"]);
+                    run(crate, "cargo", ["test"]);
+                }
                 run(root, options.wraith, ["build", p.dir, ...(options.optimize === "debug" ? ["--debug"] : [])]);
                 if (options.simulate && isExample(p)) run(root, options.wraith, ["publish", "--simulate", p.dir]);
             } catch (e) {
@@ -89,6 +93,12 @@ async function main(argv) {
     }
     console.log(`All ${picked.length} built`);
     return 0;
+}
+
+/** Crates of its own in a plugin's folder, which are tested apart from it. */
+function cratesIn(path) {
+    const folders = readdirSync(path, { withFileTypes: true }).filter((f) => f.isDirectory() && !f.name.startsWith("."));
+    return folders.map((f) => join(path, f.name)).filter((f) => existsSync(join(f, "Cargo.toml")));
 }
 
 await start(main);

@@ -8,7 +8,8 @@ use skry::{Own, Owned};
 use std::sync::OnceLock;
 use wraith::Wraith::{
     Api, Cpu, Detour, Hook, HookOptions, Level, MidHookOptions, Patch, PatchCode_Value,
-    PatchOptions, PatchPlace, PluginMainInterface, StartError, TweakError, Tweaks,
+    PatchOptions, PatchPlace, PluginMainInterface, StartError, TweakCode, TweakCodeInterface,
+    TweakError, Tweaks,
 };
 use wraith_sdk::Mutex;
 
@@ -72,59 +73,78 @@ fn add_free_shopping(tweaks: Tweaks) -> Option<Own<Owned>> {
         return None;
     }
     SPEND_HOOKED.store(true, Ordering::Release);
-    tweaks.of::<Horizon::FreeShopping>().attach(|on, _| {
-        unsafe { (*spend()).hook.setEnabled(on) };
+    tweaks
+        .of::<Horizon::FreeShopping>()
+        .attach(TweakCode::from(&FreeShopping))
+}
+
+struct FreeShopping;
+
+impl TweakCodeInterface<Horizon::FreeShopping> for FreeShopping {
+    fn start(&self, _: *const Horizon::FreeShopping) -> Result<(), TweakError> {
+        unsafe { (*spend()).hook.setEnabled(true) };
         Ok(())
-    })
+    }
+
+    fn stop(&self) {
+        unsafe { (*spend()).hook.setEnabled(false) };
+    }
 }
 
 // Give Mira, with an amount you choose
 
-fn give_mira(values: *const Horizon::GiveMira) -> Result<(), TweakError> {
-    let Some(manager) = Horizon::GameStateManager::instance() else {
-        wraith().log().write(Level::warn, "Load a save first");
-        return Err(TweakError::Failed);
-    };
-    manager.giveMira(unsafe { (*values).amount });
-    Ok(())
+struct GiveMira;
+
+impl TweakCodeInterface<Horizon::GiveMira> for GiveMira {
+    fn start(&self, values: *const Horizon::GiveMira) -> Result<(), TweakError> {
+        let Some(manager) = Horizon::GameStateManager::instance() else {
+            wraith().log().write(Level::warn, "Load a save first");
+            return Err(TweakError::Failed);
+        };
+        manager.giveMira(unsafe { (*values).amount });
+        Ok(())
+    }
 }
 
 // Tailing without being seen. `expect` stops it patching a changed game
 
-fn tailing_stealth(on: bool, _: *const Horizon::TailingStealth) -> Result<(), TweakError> {
-    let mut tailing = EXAMPLE.tailing.lock();
-    if !on {
-        *tailing = None;
-        return Ok(());
+struct TailingStealth;
+
+impl TweakCodeInterface<Horizon::TailingStealth> for TailingStealth {
+    fn start(&self, _: *const Horizon::TailingStealth) -> Result<(), TweakError> {
+        // Both go in, or neither
+        let places = [
+            PatchPlace {
+                at: Horizon::tailingSeen_find(),
+                code: PatchCode_Value::hex("EB".into()).into(),
+                options: PatchOptions {
+                    expect: "76".into(),
+                    ..Default::default()
+                },
+            },
+            PatchPlace {
+                at: Horizon::tailingGauge_find(),
+                code: PatchCode_Value::hex("EB 02".into()).into(),
+                options: PatchOptions {
+                    expect: "F3 0F 5F FE".into(),
+                    ..Default::default()
+                },
+            },
+        ];
+        match wraith().code().patchAll(&places) {
+            Ok(patch) => {
+                *EXAMPLE.tailing.lock() = Some(patch);
+                Ok(())
+            }
+            Err(_) => {
+                wraith().log().failed("can't patch tailing");
+                Err(TweakError::Failed)
+            }
+        }
     }
-    // Both go in, or neither
-    let places = [
-        PatchPlace {
-            at: Horizon::tailingSeen_find(),
-            code: PatchCode_Value::hex("EB".into()).into(),
-            options: PatchOptions {
-                expect: "76".into(),
-                ..Default::default()
-            },
-        },
-        PatchPlace {
-            at: Horizon::tailingGauge_find(),
-            code: PatchCode_Value::hex("EB 02".into()).into(),
-            options: PatchOptions {
-                expect: "F3 0F 5F FE".into(),
-                ..Default::default()
-            },
-        },
-    ];
-    match wraith().code().patchAll(&places) {
-        Ok(patch) => {
-            *tailing = Some(patch);
-            Ok(())
-        }
-        Err(_) => {
-            wraith().log().failed("can't patch tailing");
-            Err(TweakError::Failed)
-        }
+
+    fn stop(&self) {
+        *EXAMPLE.tailing.lock() = None;
     }
 }
 
@@ -156,15 +176,36 @@ fn add_slow_tailing_gauge(tweaks: Tweaks) -> Option<Own<Owned>> {
     *EXAMPLE.gauge_hook.lock() = Some(hook);
     tweaks
         .of::<Horizon::SlowTailingGauge>()
-        .attach(|on, values| {
-            EXAMPLE
-                .gauge_speed
-                .store(unsafe { (*values).speed }.to_bits(), Ordering::Relaxed);
-            if let Some(hook) = EXAMPLE.gauge_hook.lock().as_ref() {
-                hook.setEnabled(on);
-            }
-            Ok(())
-        })
+        .attach(TweakCode::from(&SlowTailingGauge))
+}
+
+struct SlowTailingGauge;
+
+impl SlowTailingGauge {
+    fn enable(&self, on: bool) {
+        if let Some(hook) = EXAMPLE.gauge_hook.lock().as_ref() {
+            hook.setEnabled(on);
+        }
+    }
+}
+
+impl TweakCodeInterface<Horizon::SlowTailingGauge> for SlowTailingGauge {
+    fn start(&self, values: *const Horizon::SlowTailingGauge) -> Result<(), TweakError> {
+        self.changed(values)?;
+        self.enable(true);
+        Ok(())
+    }
+
+    fn changed(&self, values: *const Horizon::SlowTailingGauge) -> Result<(), TweakError> {
+        EXAMPLE
+            .gauge_speed
+            .store(unsafe { (*values).speed }.to_bits(), Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn stop(&self) {
+        self.enable(false);
+    }
 }
 
 // What Wraith calls
@@ -176,11 +217,15 @@ impl PluginMainInterface for Example {
         let tweaks = wraith.tweaks();
         let mut attached = self.attached.lock();
         attached.extend(add_free_shopping(tweaks));
-        attached.extend(tweaks.action::<Horizon::GiveMira>().attach(give_mira));
+        attached.extend(
+            tweaks
+                .of::<Horizon::GiveMira>()
+                .attach(TweakCode::from(&GiveMira)),
+        );
         attached.extend(
             tweaks
                 .of::<Horizon::TailingStealth>()
-                .attach(tailing_stealth),
+                .attach(TweakCode::from(&TailingStealth)),
         );
         attached.extend(add_slow_tailing_gauge(tweaks));
         Ok(())

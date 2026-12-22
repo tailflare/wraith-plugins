@@ -1,0 +1,28 @@
+[package]
+name = "wraith_cheat_engine"
+version = "0.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+# What `wraith sdk` writes in .wraith, and the converter
+[dependencies]
+skry = { path = ".wraith/rust/skry" }
+wraith = { path = ".wraith/rust/wraith" }
+wraith_sdk = { path = ".wraith/rust/wraith_sdk" }
+cheatengine = { path = ".wraith/rust/cheatengine" }
+wraith_workbench = { path = ".wraith/rust/wraith_workbench" }
+cheat_table = { path = "table" }
+
+[profile.release]
+debug = true
+panic = "abort"
+
+[profile.dev]
+panic = "abort"
+
+# Too slow on whole sections otherwise
+[profile.dev.package.cheat_table]
+opt-level = 3

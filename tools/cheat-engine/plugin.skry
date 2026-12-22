@@ -1,0 +1,13 @@
+namespace CheatEngine;
+use Wraith;
+
+const plugin: Wraith.Plugin = {
+    id: "cheat-engine",
+    title: "Cheat Engine",
+    version: "0.0.0",
+    summary: "Imports Cheat Engine tables into the workbench, as tweaks and addresses, and runs their Lua.",
+    author: "Wraith",
+    native: { x64: "wraith-cheat-engine_x64.dll", x86: "wraith-cheat-engine_x86.dll" },
+    depends: { { id: "wraith.workbench" } },
+    preludes: { "lua/init.lua" },
+};

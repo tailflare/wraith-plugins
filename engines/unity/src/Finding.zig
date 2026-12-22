@@ -345,9 +345,9 @@ fn make(f: *Finding, found: W.Located, kinds: []const Kind, result: Kind, p: Pla
         .object, .text, .list, .slots, .values => if (m.byRef()) "void" else "usize",
         .class => unreachable,
     };
-    const types = f.api.types();
-    m.caller = try types.caller(found.plugin.slice(), raw.items, gives);
-    m.stub = try types.stub(found.plugin.slice(), found.decl.slice(), .init(m, call));
+    const code = f.api.code();
+    m.caller = try code.caller(.{ .params = .from(raw.items), .result = .from(gives), .plugin = found.plugin });
+    m.stub = try code.stub(found.plugin.slice(), found.decl.slice(), .init(m, call));
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
     try f.made.append(gpa, m);

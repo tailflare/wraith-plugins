@@ -15,34 +15,39 @@ class Example implements Wraith.PluginMain {
         // Off till the tweak's on
         const spend = this.wraith.hooks().hook(Game.GameStateManager.spendMira, (hook, manager) => hook.original(manager, 0), { disabled: true });
         this.spend = spend;
-        return this.wraith.tweaks().of(Game.FreeShopping).attach((on) => {
-            if (on) spend.enable();
-            else spend.disable();
+        return this.wraith.tweaks().of(Game.FreeShopping).attach({
+            start() { spend.enable(); },
+            stop() { spend.disable(); },
         });
     }
 
     // Give Mira, with an amount you choose
 
     addGiveMira() {
-        return this.wraith.tweaks().action(Game.GiveMira).attach((values) => {
-            const manager = Game.GameStateManager.instance;
-            if (!manager) throw new Error('Load a save first');
-            manager.giveMira(values.amount);
+        return this.wraith.tweaks().of(Game.GiveMira).attach({
+            start(values) {
+                const manager = Game.GameStateManager.instance;
+                if (!manager) throw new Error('Load a save first');
+                manager.giveMira(values.amount);
+            },
         });
     }
 
     // Tailing without being seen. `expect` stops it patching a changed game
 
     addTailingStealth() {
-        return this.wraith.tweaks().of(Game.TailingStealth).attach((on) => {
-            this.tailing?.drop();
-            this.tailing = null;
-            if (!on) return;
-            // Both go in, or neither
-            this.tailing = this.wraith.code().patchAll([
-                { at: Game.addresses.tailingSeen(), code: { hex: 'EB' }, options: { expect: '76' } },
-                { at: Game.addresses.tailingGauge(), code: { hex: 'EB 02' }, options: { expect: 'F3 0F 5F FE' } },
-            ]);
+        return this.wraith.tweaks().of(Game.TailingStealth).attach({
+            start: () => {
+                // Both go in, or neither
+                this.tailing = this.wraith.code().patchAll([
+                    { at: Game.addresses.tailingSeen(), code: { hex: 'EB' }, options: { expect: '76' } },
+                    { at: Game.addresses.tailingGauge(), code: { hex: 'EB 02' }, options: { expect: 'F3 0F 5F FE' } },
+                ]);
+            },
+            stop: () => {
+                this.tailing?.drop();
+                this.tailing = null;
+            },
         });
     }
 
@@ -60,9 +65,13 @@ class Example implements Wraith.PluginMain {
         }, {});
         this.gauge = gauge;
         gauge.setEnabled(false);
-        return this.wraith.tweaks().of(Game.SlowTailingGauge).attach((on, values) => {
-            speed = values.speed;
-            gauge.setEnabled(on);
+        return this.wraith.tweaks().of(Game.SlowTailingGauge).attach({
+            start(values) {
+                speed = values.speed;
+                gauge.setEnabled(true);
+            },
+            changed(values) { speed = values.speed; },
+            stop() { gauge.setEnabled(false); },
         });
     }
 

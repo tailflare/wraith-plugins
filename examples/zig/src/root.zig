@@ -15,8 +15,6 @@ const Example = struct {
 
     spend: W.Detour(SpendMira) = .{ .hook = .none, .original = undefined },
 
-    tailing: W.Patch = .none,
-
     gauge_hook: W.Hook = .none,
     gauge_speed: f32 = 0.25,
 
@@ -25,8 +23,8 @@ const Example = struct {
         // Each adds what it can, so one the game changed doesn't stop the rest
         const tweaks = given.tweaks();
         x.attached[0] = x.addFreeShopping(tweaks);
-        x.attached[1] = tweaks.action(Horizon.GiveMira).attach(.init(x, giveMira));
-        x.attached[2] = tweaks.of(Horizon.TailingStealth).attach(.init(x, tailingStealth));
+        x.attached[1] = tweaks.of(Horizon.GiveMira).attach(.from(&give_mira));
+        x.attached[2] = tweaks.of(Horizon.TailingStealth).attach(.from(&tailing_stealth));
         x.attached[3] = x.addSlowTailingGauge(tweaks);
         return .ready(given.runtime(), {});
     }
@@ -49,7 +47,7 @@ const Example = struct {
             x.wraith.log().failed("can't hook spendMira");
             return .none;
         };
-        return tweaks.of(Horizon.FreeShopping).attach(.init(x, freeShopping));
+        return tweaks.of(Horizon.FreeShopping).attach(.from(&free_shopping));
     }
 
     fn spendMira(x: *Example, manager: *Horizon.GameStateManager, amount: u32) u32 {
@@ -57,34 +55,45 @@ const Example = struct {
         return x.spend.original(manager, 0);
     }
 
-    fn freeShopping(x: *Example, on: bool, _: Horizon.FreeShopping) W.TweakError.Error!void {
-        x.spend.hook.setEnabled(on);
-    }
+    const FreeShopping = struct {
+        pub fn start(_: *FreeShopping, _: Horizon.FreeShopping) W.TweakError.Error!void {
+            example.spend.hook.setEnabled(true);
+        }
+
+        pub fn stop(_: *FreeShopping) void {
+            example.spend.hook.setEnabled(false);
+        }
+    };
 
     // Give Mira, with an amount you choose
 
-    fn giveMira(_: *Example, values: Horizon.GiveMira) W.TweakError.Error!void {
-        // NotFound before a save's loaded
-        _ = (try Horizon.GameStateManager.instanceOrFail()).giveMira(values.amount);
-    }
+    const GiveMira = struct {
+        pub fn start(_: *GiveMira, values: Horizon.GiveMira) W.TweakError.Error!void {
+            // NotFound before a save's loaded
+            _ = (try Horizon.GameStateManager.instanceOrFail()).giveMira(values.amount);
+        }
+    };
 
     // Tailing without being seen. `expect` stops it patching a changed game
 
-    fn tailingStealth(x: *Example, on: bool, _: Horizon.TailingStealth) W.TweakError.Error!void {
-        if (!on) {
-            if (x.tailing.table != null) x.tailing.drop();
-            x.tailing = .none;
-            return;
+    const TailingStealth = struct {
+        patch: W.Patch = .none,
+
+        pub fn start(t: *TailingStealth, _: Horizon.TailingStealth) W.TweakError.Error!void {
+            // Both go in, or neither
+            t.patch = example.wraith.code().patchAll(&[_]W.PatchPlace{
+                .{ .at = Horizon.tailingSeen_find(), .code = .of(.{ .hex = .from("EB") }), .options = .{ .expect = .from("76") } },
+                .{ .at = Horizon.tailingGauge_find(), .code = .of(.{ .hex = .from("EB 02") }), .options = .{ .expect = .from("F3 0F 5F FE") } },
+            }) catch {
+                example.wraith.log().failed("can't patch tailing");
+                return error.Failed;
+            };
         }
-        // Both go in, or neither
-        x.tailing = x.wraith.code().patchAll(&[_]W.PatchPlace{
-            .{ .at = Horizon.tailingSeen_find(), .code = .of(.{ .hex = .from("EB") }), .options = .{ .expect = .from("76") } },
-            .{ .at = Horizon.tailingGauge_find(), .code = .of(.{ .hex = .from("EB 02") }), .options = .{ .expect = .from("F3 0F 5F FE") } },
-        }) catch {
-            x.wraith.log().failed("can't patch tailing");
-            return error.Failed;
-        };
-    }
+
+        pub fn stop(t: *TailingStealth) void {
+            t.patch.drop();
+        }
+    };
 
     // Or let it fill, slower, with a mid hook on the game's registers
 
@@ -94,7 +103,7 @@ const Example = struct {
             return .none;
         };
         x.gauge_hook.setEnabled(false);
-        return tweaks.of(Horizon.SlowTailingGauge).attach(.init(x, slowTailingGauge));
+        return tweaks.of(Horizon.SlowTailingGauge).attach(.from(&slow_tailing_gauge));
     }
 
     /// xmm7 has the new gauge and rdi what it goes in, so only part of the change is kept.
@@ -104,13 +113,27 @@ const Example = struct {
         cpu.xmm7.f32x4[0] = state.gauge + (next - state.gauge) * @atomicLoad(f32, &x.gauge_speed, .monotonic);
     }
 
-    fn slowTailingGauge(x: *Example, on: bool, values: Horizon.SlowTailingGauge) W.TweakError.Error!void {
-        @atomicStore(f32, &x.gauge_speed, values.speed, .monotonic);
-        x.gauge_hook.setEnabled(on);
-    }
+    const SlowTailingGauge = struct {
+        pub fn start(s: *SlowTailingGauge, values: Horizon.SlowTailingGauge) W.TweakError.Error!void {
+            try s.changed(values);
+            example.gauge_hook.setEnabled(true);
+        }
+
+        pub fn changed(_: *SlowTailingGauge, values: Horizon.SlowTailingGauge) W.TweakError.Error!void {
+            @atomicStore(f32, &example.gauge_speed, values.speed, .monotonic);
+        }
+
+        pub fn stop(_: *SlowTailingGauge) void {
+            example.gauge_hook.setEnabled(false);
+        }
+    };
 };
 
 var example: Example = .{};
+var free_shopping: Example.FreeShopping = .{};
+var give_mira: Example.GiveMira = .{};
+var tailing_stealth: Example.TailingStealth = .{};
+var slow_tailing_gauge: Example.SlowTailingGauge = .{};
 
 comptime {
     W.entry.give(&example);

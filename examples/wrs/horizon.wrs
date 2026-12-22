@@ -20,8 +20,10 @@ fn giveMira(manager: *GameStateManager, amount: u32) bool;
 
     [Label("Mira to give"), Range(1, 9999999)] static amount: u32 = 10000;
 
-    [Action("Give Mira")] fn give() void lua {
-        ExampleWrs.giveMira(ExampleWrs.GameStateManager.instance, data.amount)
+    [Tweak("Give Mira", once)] namespace GiveMira {
+        code lua {
+            ExampleWrs.giveMira(ExampleWrs.GameStateManager.instance, data.amount)
+        }
     }
 }
 

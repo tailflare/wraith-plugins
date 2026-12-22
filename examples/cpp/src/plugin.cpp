@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <expected>
 #include <type_traits>
 #include <utility>
 
@@ -44,10 +45,14 @@ static uint32_t spendMira(Horizon::GameStateManager *manager, uint32_t) {
     return example.spend.original(manager, 0);
 }
 
-static Wraith::TweakError freeShopping(bool on, const Horizon::FreeShopping *) {
-    example.spend.hook.setEnabled(on);
-    return {};
-}
+static struct : Wraith::TweakCode<Horizon::FreeShopping>::Interface {
+    std::expected<void, Wraith::TweakError> start(const Horizon::FreeShopping &) override {
+        example.spend.hook.setEnabled(true);
+        return {};
+    }
+
+    void stop() override { example.spend.hook.setEnabled(false); }
+} freeShopping;
 
 Skry::Own<Skry::Owned> Example::addFreeShopping(Wraith::Tweaks tweaks) {
     // Off till the tweak's on
@@ -55,41 +60,43 @@ Skry::Own<Skry::Owned> Example::addFreeShopping(Wraith::Tweaks tweaks) {
         wraith.log().failed("can't hook spendMira");
         return {};
     }
-    return tweaks.of<Horizon::FreeShopping>().attach(freeShopping);
+    return tweaks.of<Horizon::FreeShopping>().attach(Wraith::TweakCode<Horizon::FreeShopping>::from(&freeShopping));
 }
 
 // Give Mira, with an amount you choose
 
-static Wraith::TweakError giveMira(const Horizon::GiveMira *values) {
-    Horizon::GameStateManager *manager = Horizon::GameStateManager::instance();
-    if (!manager) {
-        example.wraith.log().write(Wraith::Level::warn, "Load a save first");
-        return Wraith::TweakError::Failed;
+static struct : Wraith::TweakCode<Horizon::GiveMira>::Interface {
+    std::expected<void, Wraith::TweakError> start(const Horizon::GiveMira &values) override {
+        Horizon::GameStateManager *manager = Horizon::GameStateManager::instance();
+        if (!manager) {
+            example.wraith.log().write(Wraith::Level::warn, "Load a save first");
+            return std::unexpected(Wraith::TweakError::Failed);
+        }
+        manager->giveMira(values.amount);
+        return {};
     }
-    manager->giveMira(values->amount);
-    return {};
-}
+} giveMira;
 
 // Tailing without being seen. `expect` stops it patching a changed game
 
-static Wraith::TweakError tailingStealth(bool on, const Horizon::TailingStealth *) {
-    if (!on) {
-        example.tailing.reset();
+static struct : Wraith::TweakCode<Horizon::TailingStealth>::Interface {
+    std::expected<void, Wraith::TweakError> start(const Horizon::TailingStealth &) override {
+        // Both go in, or neither
+        const Wraith::PatchPlace places[] = {
+            { Horizon::tailingSeen_find(), Wraith::PatchCode::of_hex("EB"), { .expect = "76" } },
+            { Horizon::tailingGauge_find(), Wraith::PatchCode::of_hex("EB 02"), { .expect = "F3 0F 5F FE" } },
+        };
+        auto patched = example.wraith.code().patchAll(places);
+        if (!patched) {
+            example.wraith.log().failed("can't patch tailing");
+            return std::unexpected(Wraith::TweakError::Failed);
+        }
+        example.tailing = std::move(*patched);
         return {};
     }
-    // Both go in, or neither
-    const Wraith::PatchPlace places[] = {
-        { Horizon::tailingSeen_find(), Wraith::PatchCode::of_hex("EB"), { .expect = "76" } },
-        { Horizon::tailingGauge_find(), Wraith::PatchCode::of_hex("EB 02"), { .expect = "F3 0F 5F FE" } },
-    };
-    auto patched = example.wraith.code().patchAll(places);
-    if (!patched) {
-        example.wraith.log().failed("can't patch tailing");
-        return Wraith::TweakError::Failed;
-    }
-    example.tailing = std::move(*patched);
-    return {};
-}
+
+    void stop() override { example.tailing.reset(); }
+} tailingStealth;
 
 // Or let it fill, slower, with a mid hook on the game's registers
 
@@ -100,11 +107,20 @@ static void gaugeStore(Wraith::Cpu *cpu) {
     cpu->xmm7.f32x4[0] = state->gauge + (next - state->gauge) * example.gauge_speed.load(std::memory_order_relaxed);
 }
 
-static Wraith::TweakError slowTailingGauge(bool on, const Horizon::SlowTailingGauge *values) {
-    example.gauge_speed.store(values->speed, std::memory_order_relaxed);
-    example.gauge_hook->setEnabled(on);
-    return {};
-}
+static struct : Wraith::TweakCode<Horizon::SlowTailingGauge>::Interface {
+    std::expected<void, Wraith::TweakError> start(const Horizon::SlowTailingGauge &values) override {
+        example.gauge_speed.store(values.speed, std::memory_order_relaxed);
+        example.gauge_hook->setEnabled(true);
+        return {};
+    }
+
+    std::expected<void, Wraith::TweakError> changed(const Horizon::SlowTailingGauge &values) override {
+        example.gauge_speed.store(values.speed, std::memory_order_relaxed);
+        return {};
+    }
+
+    void stop() override { example.gauge_hook->setEnabled(false); }
+} slowTailingGauge;
 
 Skry::Own<Skry::Owned> Example::addSlowTailingGauge(Wraith::Tweaks tweaks) {
     auto hooked = wraith.hooks().mid(Horizon::tailingGaugeStore_find(), gaugeStore, {});
@@ -114,7 +130,7 @@ Skry::Own<Skry::Owned> Example::addSlowTailingGauge(Wraith::Tweaks tweaks) {
     }
     gauge_hook = std::move(*hooked);
     gauge_hook->setEnabled(false);
-    return tweaks.of<Horizon::SlowTailingGauge>().attach(slowTailingGauge);
+    return tweaks.of<Horizon::SlowTailingGauge>().attach(Wraith::TweakCode<Horizon::SlowTailingGauge>::from(&slowTailingGauge));
 }
 
 // What Wraith calls
@@ -125,8 +141,8 @@ Skry::Promise<Wraith::StartError> Example::start(Wraith::Api given) {
     // Each adds what it can, so one the game changed doesn't stop the rest
     auto tweaks = wraith.tweaks();
     attached[0] = addFreeShopping(tweaks);
-    attached[1] = tweaks.action<Horizon::GiveMira>().attach(giveMira);
-    attached[2] = tweaks.of<Horizon::TailingStealth>().attach(tailingStealth);
+    attached[1] = tweaks.of<Horizon::GiveMira>().attach(Wraith::TweakCode<Horizon::GiveMira>::from(&giveMira));
+    attached[2] = tweaks.of<Horizon::TailingStealth>().attach(Wraith::TweakCode<Horizon::TailingStealth>::from(&tailingStealth));
     attached[3] = addSlowTailingGauge(tweaks);
     co_return {};
 }

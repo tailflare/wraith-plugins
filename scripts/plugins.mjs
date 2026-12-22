@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const github = !!process.env.GITHUB_ACTIONS;
-const groups = ["libraries", "games", "engines", "examples"];
+const groups = ["libraries", "games", "engines", "tools", "examples"];
 
 /** The wraith.exe `path` names: a Wraith checkout's dev build, or an exe. */
 export function wraithAt(path) {

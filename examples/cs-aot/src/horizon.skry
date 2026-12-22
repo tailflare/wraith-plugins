@@ -38,7 +38,7 @@ struct TailingState {
 [Tweak("Free shopping")]
 struct FreeShopping {}
 
-[Action("Give Mira")]
+[Tweak("Give Mira", once)]
 struct GiveMira {
     [Range(1, 9999999)] amount: u32 = 10000,
 }

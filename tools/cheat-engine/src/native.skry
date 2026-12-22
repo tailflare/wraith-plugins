@@ -1,0 +1,52 @@
+namespace CheatEngine;
+
+/// The explanation says what isn't understood.
+error TextError { Invalid }
+
+/// A name an address can use, and what it is as location text.
+struct Symbol {
+    name: string,
+    location: string,
+}
+
+/// What a line of an Auto Assembler script is.
+enum StatementKind {
+    /// A command, like `alloc`, with its name in lower case.
+    call,
+
+    /// Where what follows goes.
+    place,
+
+    /// An instruction or data.
+    code,
+
+    /// Lua to run once it's all in.
+    lua,
+}
+
+/// What Cheat Engine's Lua gets from the plugin, so it reads text as importing does.
+trait Native {
+    /// Gives `found` an address as location text: `[game.exe+10]+#8` as `[game.exe+0x10]+8`. Names ignore case.
+    fn location(text: string, symbols: []const Symbol, found: fn(location: string) void) TextError!void;
+
+    /// Gives `found` a byte pattern as Wraith's: `48 8B * 4?` as `48 8B ?? ??`.
+    fn pattern(text: string, found: fn(pattern: string) void) TextError!void;
+
+    /// Gives `found` a line of assembly as Wraith's, whose numbers aren't hex.
+    fn instruction(text: string, symbols: []const Symbol, found: fn(asm: string) void) TextError!void;
+
+    /// Gives `found` the bytes of a line of data, like `db 90 90`. False if it isn't one.
+    fn data(text: string, symbols: []const Symbol, found: fn(bytes: []const u8) void) TextError!bool;
+
+    /// Gives `found` each statement of a script's section, in order.
+    fn script(text: string, found: fn(kind: StatementKind, text: string, args: []const string) void) TextError!void;
+
+    /// Gives `found` Lua that returns what a form's file has, as `table/src/saved.rs` makes it.
+    fn form(data: []const u8, found: fn(lua: string) void) TextError!void;
+
+    /// Gives `found` the MD5 of `data`, in hex.
+    fn md5(data: []const u8, found: fn(hash: string) void) void;
+
+    /// The game's.
+    fn processId() u32;
+}

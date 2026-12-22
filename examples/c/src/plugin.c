@@ -25,13 +25,18 @@ static uint32_t spend_mira(void *self, ExampleC_GameStateManager *manager, uint3
 
 static const Skry_Fn_0void_Table spend_mira_table = { .call = (void (*)(void *))(void (*)(void))spend_mira };
 
-static Wraith_TweakError free_shopping(void *self, bool on, const Skry_AnyValue *values) {
+static Wraith_TweakError free_shopping_start(void *self, const Skry_AnyValue *values) {
     (void)self, (void)values;
-    Wraith_Hook_setEnabled(spend.hook, on);
+    Wraith_Hook_setEnabled(spend.hook, true);
     return 0;
 }
 
-static const Skry_Fn_2boolpcSkry_AnyValuerWraith_TweakError_void_Table free_shopping_table = { .call = free_shopping };
+static void free_shopping_stop(void *self) {
+    (void)self;
+    Wraith_Hook_setEnabled(spend.hook, false);
+}
+
+static const Wraith_TweakCode_Skry_AnyValue_Table free_shopping_code = { .start = free_shopping_start, .changed = Wraith_TweakCode_Skry_AnyValue_changed_default, .stop = free_shopping_stop };
 
 static Skry_Owned add_free_shopping(Wraith_Tweaks tweaks) {
     ExampleC_GameStateManager_spendMira_fn at = ExampleC_GameStateManager_spendMira_find();
@@ -43,13 +48,13 @@ static Skry_Owned add_free_shopping(Wraith_Tweaks tweaks) {
         failed("can't hook spendMira");
         return (Skry_Owned){ 0 };
     }
-    Skry_Fn_2boolpcSkry_AnyValuerWraith_TweakError_void heard = { NULL, &free_shopping_table };
-    return Wraith_TweakSwitch_Skry_AnyValue_attach(Wraith_Tweaks_of(tweaks, ExampleC_FreeShopping_skry_type), heard);
+    Wraith_TweakCode_Skry_AnyValue code = { NULL, &free_shopping_code };
+    return Wraith_TweakSwitch_Skry_AnyValue_attach(Wraith_Tweaks_of(tweaks, ExampleC_FreeShopping_skry_type), code);
 }
 
 /* Give Mira, with an amount you choose */
 
-static Wraith_TweakError give_mira(void *self, const Skry_AnyValue *values) {
+static Wraith_TweakError give_mira_start(void *self, const Skry_AnyValue *values) {
     (void)self;
     const ExampleC_GiveMira *give = (const ExampleC_GiveMira *)values;
     ExampleC_GameStateManager *manager = ExampleC_GameStateManager_instance();
@@ -61,19 +66,14 @@ static Wraith_TweakError give_mira(void *self, const Skry_AnyValue *values) {
     return 0;
 }
 
-static const Skry_Fn_1pcSkry_AnyValuerWraith_TweakError_void_Table give_mira_table = { .call = give_mira };
+static const Wraith_TweakCode_Skry_AnyValue_Table give_mira_code = { .start = give_mira_start, .changed = Wraith_TweakCode_Skry_AnyValue_changed_default, .stop = Wraith_TweakCode_Skry_AnyValue_stop_default };
 
 /* Tailing without being seen. `expect` stops it patching a changed game */
 
 static Wraith_Patch tailing;
 
-static Wraith_TweakError tailing_stealth(void *self, bool on, const Skry_AnyValue *values) {
+static Wraith_TweakError tailing_stealth_start(void *self, const Skry_AnyValue *values) {
     (void)self, (void)values;
-    if (!on) {
-        if (tailing.table) Wraith_Patch_drop(tailing);
-        tailing = (Wraith_Patch){ 0 };
-        return 0;
-    }
     /* Both go in, or neither */
     const Wraith_PatchPlace places[] = {
         { ExampleC_tailingSeen_find(), { Wraith_PatchCodeKind_hex, { .hex = Skry_String_from("EB") } }, { .expect = Skry_String_from("76") } },
@@ -88,7 +88,13 @@ static Wraith_TweakError tailing_stealth(void *self, bool on, const Skry_AnyValu
     return 0;
 }
 
-static const Skry_Fn_2boolpcSkry_AnyValuerWraith_TweakError_void_Table tailing_stealth_table = { .call = tailing_stealth };
+static void tailing_stealth_stop(void *self) {
+    (void)self;
+    if (tailing.table) Wraith_Patch_drop(tailing);
+    tailing = (Wraith_Patch){ 0 };
+}
+
+static const Wraith_TweakCode_Skry_AnyValue_Table tailing_stealth_code = { .start = tailing_stealth_start, .changed = Wraith_TweakCode_Skry_AnyValue_changed_default, .stop = tailing_stealth_stop };
 
 /* Or let it fill, slower, with a mid hook on the game's registers */
 
@@ -107,14 +113,24 @@ static void gauge_store(void *self, Wraith_Cpu *cpu) {
 
 static const Skry_Fn_1pWraith_Cpuvoid_Table gauge_store_table = { .call = gauge_store };
 
-static Wraith_TweakError slow_tailing_gauge(void *self, bool on, const Skry_AnyValue *values) {
+static Wraith_TweakError slow_tailing_gauge_changed(void *self, const Skry_AnyValue *values) {
     (void)self;
     gauge_speed = ((const ExampleC_SlowTailingGauge *)values)->speed;
-    Wraith_Hook_setEnabled(gauge_hook, on);
     return 0;
 }
 
-static const Skry_Fn_2boolpcSkry_AnyValuerWraith_TweakError_void_Table slow_tailing_gauge_table = { .call = slow_tailing_gauge };
+static Wraith_TweakError slow_tailing_gauge_start(void *self, const Skry_AnyValue *values) {
+    slow_tailing_gauge_changed(self, values);
+    Wraith_Hook_setEnabled(gauge_hook, true);
+    return 0;
+}
+
+static void slow_tailing_gauge_stop(void *self) {
+    (void)self;
+    Wraith_Hook_setEnabled(gauge_hook, false);
+}
+
+static const Wraith_TweakCode_Skry_AnyValue_Table slow_tailing_gauge_code = { .start = slow_tailing_gauge_start, .changed = slow_tailing_gauge_changed, .stop = slow_tailing_gauge_stop };
 
 static Skry_Owned add_slow_tailing_gauge(Wraith_Tweaks tweaks) {
     Skry_Fn_1pWraith_Cpuvoid callback = { NULL, &gauge_store_table };
@@ -126,8 +142,8 @@ static Skry_Owned add_slow_tailing_gauge(Wraith_Tweaks tweaks) {
     }
     gauge_hook = hooked.value;
     Wraith_Hook_setEnabled(gauge_hook, false);
-    Skry_Fn_2boolpcSkry_AnyValuerWraith_TweakError_void heard = { NULL, &slow_tailing_gauge_table };
-    return Wraith_TweakSwitch_Skry_AnyValue_attach(Wraith_Tweaks_of(tweaks, ExampleC_SlowTailingGauge_skry_type), heard);
+    Wraith_TweakCode_Skry_AnyValue code = { NULL, &slow_tailing_gauge_code };
+    return Wraith_TweakSwitch_Skry_AnyValue_attach(Wraith_Tweaks_of(tweaks, ExampleC_SlowTailingGauge_skry_type), code);
 }
 
 /* What Wraith calls */
@@ -139,10 +155,10 @@ static Skry_Promise_rWraith_StartError_void start(void *self, Wraith_Api given) 
     // Each adds what it can, so one the game changed doesn't stop the rest
     Wraith_Tweaks tweaks = Wraith_Api_tweaks(api);
     attached[0] = add_free_shopping(tweaks);
-    Skry_Fn_1pcSkry_AnyValuerWraith_TweakError_void run = { NULL, &give_mira_table };
-    attached[1] = Wraith_TweakAction_Skry_AnyValue_attach(Wraith_Tweaks_action(tweaks, ExampleC_GiveMira_skry_type), run);
-    Skry_Fn_2boolpcSkry_AnyValuerWraith_TweakError_void heard = { NULL, &tailing_stealth_table };
-    attached[2] = Wraith_TweakSwitch_Skry_AnyValue_attach(Wraith_Tweaks_of(tweaks, ExampleC_TailingStealth_skry_type), heard);
+    Wraith_TweakCode_Skry_AnyValue give = { NULL, &give_mira_code };
+    attached[1] = Wraith_TweakSwitch_Skry_AnyValue_attach(Wraith_Tweaks_of(tweaks, ExampleC_GiveMira_skry_type), give);
+    Wraith_TweakCode_Skry_AnyValue stealth = { NULL, &tailing_stealth_code };
+    attached[2] = Wraith_TweakSwitch_Skry_AnyValue_attach(Wraith_Tweaks_of(tweaks, ExampleC_TailingStealth_skry_type), stealth);
     attached[3] = add_slow_tailing_gauge(tweaks);
 
     SkryRt_Resolver resolver;

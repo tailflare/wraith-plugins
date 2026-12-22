@@ -394,7 +394,7 @@ fn functionIn(f: *Finding, ue: *const Reflection, decl: []const u8, full: []cons
     return .{ .found = .{ .func = func, .class = class, .name = full } };
 }
 
-const MakeError = error{ OutOfMemory, Mismatch, Unreadable, NoDefault } || W.TypeError.Error;
+const MakeError = error{ OutOfMemory, Mismatch, Unreadable, NoDefault } || W.CodeError.Error;
 
 fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class: usize) MakeError!usize {
     const decl = found.decl.slice();
@@ -507,7 +507,7 @@ fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class
     m.engine_spans = try engine_spans.toOwnedSlice(gpa);
     m.params = try gpa.alignedAlloc(u8, .@"16", @max(size, 1));
     @memset(m.params, 0);
-    m.stub = try f.api.types().stub(found.plugin.slice(), found.decl.slice(), .init(m, call));
+    m.stub = try f.api.code().stub(found.plugin.slice(), found.decl.slice(), .init(m, call));
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
     try f.made.append(gpa, m);

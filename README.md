@@ -9,6 +9,7 @@ Get the Wraith app from [wraith.io](https://wraith.io). It installs Wraith, find
 ## Examples
 
 [examples](examples) has the same plugin in each language, to compare or start from. They're built, never published.
+With this repo as a dev folder they don't load, as `.wraithignore` lists them. `wraith dev add examples/rust` loads one.
 
 ## Building
 

@@ -53,7 +53,7 @@ async function main(argv) {
             if (missing) throw new Error(`${p.id} ${versionOf(p)} can't go out: ${missing}`);
             if (options.dryRun) continue;
             group(p.dir, () => {
-                run(root, options.wraith, ["publish", p.dir]);
+                run(root, options.wraith, ["publish", "--oidc", p.dir]);
                 tag(p);
             });
         } catch (e) {

@@ -4,7 +4,7 @@ const std = @import("std");
 const memory = @import("memory.zig");
 const Loop = @import("Loop.zig");
 const Reflection = @import("Reflection.zig");
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 
 const gpa = memory.allocator;
 const FString = U.TArray(u16);

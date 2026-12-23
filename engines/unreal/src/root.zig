@@ -1,6 +1,7 @@
 //! Games made with Unreal Engine 4 or 5, its reflection found without per-version signatures.
 
 const std = @import("std");
+const Api = @import("Api.zig");
 const Camera = @import("Camera.zig");
 const Declarations = @import("Declarations.zig");
 const Finding = @import("Finding.zig");
@@ -58,6 +59,7 @@ const Unreal = struct {
         log.api = given;
         u.memory = given.memory();
         u.finder.start(given);
+        Api.only.start(given);
         u.finding = given.tasks().group();
         if (u.finding.table != null) _ = u.finding.start(.init(u, find));
         return .ready(given.runtime(), {});
@@ -75,6 +77,7 @@ const Unreal = struct {
         u.loop.stop();
         Posing.deinit();
         u.scene.stop();
+        Api.only.stop();
         Assets.stop();
         u.finder.stop();
         u.declarations.stop();
@@ -134,8 +137,9 @@ const Unreal = struct {
         if (process_event.find(found)) |at| u.loop.start(u.api, at) else log.write(.err, "Can't find ProcessEvent, so Unreal's functions can't be called", .{});
         Assets.start(u.api, found);
         Textures.start(u.api, found);
-        u.scene.start(u.api, found, &u.declarations);
+        // First, as the scene's other cameras get its settings
         Camera.start(u.api, found);
+        u.scene.start(u.api, found, &u.declarations);
         Posing.start(u.api, found);
         Speed.start(u.api, found);
         Hud.start(u.api, found);
@@ -203,6 +207,7 @@ comptime {
 }
 
 test {
+    _ = Api;
     _ = Mem;
     _ = Loop;
     _ = Finding;
@@ -211,6 +216,7 @@ test {
     _ = @import("Listeners.zig");
     _ = Scene;
     _ = Camera;
+    _ = @import("PostProcess.zig");
     _ = Textures;
     _ = @import("Gpu.zig");
     _ = Speed;
@@ -221,6 +227,7 @@ test {
     _ = Assets;
     _ = @import("Animation.zig");
     _ = @import("Bones.zig");
+    _ = @import("LaterTicks.zig");
     _ = @import("PostEvaluate.zig");
     _ = process_event;
     _ = @import("names.zig");

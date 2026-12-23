@@ -1,6 +1,6 @@
 //! What the scene hooks to follow Unity's GameObjects and their components, and what it calls to list them.
 
-internal namespace Unity.Scene;
+internal namespace UnityPlugin.Scene;
 
 /// What a hooked call says happened.
 enum Saw {
@@ -68,13 +68,13 @@ const hooked: []const Site = {
 /// A loaded scene.
 struct Loaded { handle: i32 }
 
-[Unity.Unity("UnityEngine.GameObject::get_scene", "UnityEngine.GameObject::get_scene_Injected")]
-fn sceneOf(this: *Unity.GameObject) Loaded;
+[UnityPlugin.Unity("UnityEngine.GameObject::get_scene", "UnityEngine.GameObject::get_scene_Injected")]
+fn sceneOf(this: *UnityPlugin.GameObject) Loaded;
 
 /// For an object a Unity 6 hook gave as a native one.
-[Unity.Unity("UnityEngine.Object::FindObjectFromInstanceID")]
-fn fromInstanceId(id: i32) ?*Unity.Object;
+[UnityPlugin.Unity("UnityEngine.Object::FindObjectFromInstanceID")]
+fn fromInstanceId(id: i32) ?*UnityPlugin.Object;
 
 /// `this`'s components of `type`. From Unity 7 it has no `resultList`.
-[Unity.Unity("UnityEngine.GameObject::GetComponentsInternal")]
-fn components(this: *Unity.GameObject, type: string, useSearchTypeAsArrayReturnType: bool, recursive: bool, includeInactive: bool, reverse: bool, resultList: ?*Unity.Object) []*Unity.Component;
+[UnityPlugin.Unity("UnityEngine.GameObject::GetComponentsInternal")]
+fn components(this: *UnityPlugin.GameObject, type: string, useSearchTypeAsArrayReturnType: bool, recursive: bool, includeInactive: bool, reverse: bool, resultList: ?*UnityPlugin.Object) []*UnityPlugin.Component;

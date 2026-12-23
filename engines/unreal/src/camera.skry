@@ -1,46 +1,35 @@
-//! Where `BlueprintModifyCamera`'s params are, as the camera manager hands them to our modifier.
+//! The params the camera manager hands our modifier.
 
-internal namespace Unreal.Camera;
+internal namespace UnrealPlugin.Camera;
 
-[UnrealOffset("CameraModifier:BlueprintModifyCamera:ViewLocation")]
-static viewLocation: u32;
+/// `BlueprintModifyCamera`'s.
+opaque ModifyCamera {
+    [Unreal("CameraModifier:BlueprintModifyCamera:ViewLocation")]
+    ViewLocation: UnrealPlugin.Vector,
 
-[UnrealOffset("CameraModifier:BlueprintModifyCamera:ViewRotation")]
-static viewRotation: u32;
+    [Unreal("CameraModifier:BlueprintModifyCamera:ViewRotation")]
+    ViewRotation: UnrealPlugin.Vector,
 
-/// Horizontal, in degrees.
-[UnrealOffset("CameraModifier:BlueprintModifyCamera:FOV")]
-static fov: u32;
+    /// Horizontal, in degrees.
+    [Unreal("CameraModifier:BlueprintModifyCamera:FOV")]
+    FOV: f32,
 
-[UnrealOffset("CameraModifier:BlueprintModifyCamera:NewViewLocation")]
-static newViewLocation: u32;
+    [Unreal("CameraModifier:BlueprintModifyCamera:NewViewLocation")]
+    NewViewLocation: UnrealPlugin.Vector,
 
-[UnrealOffset("CameraModifier:BlueprintModifyCamera:NewViewRotation")]
-static newViewRotation: u32;
+    [Unreal("CameraModifier:BlueprintModifyCamera:NewViewRotation")]
+    NewViewRotation: UnrealPlugin.Vector,
 
-[UnrealOffset("CameraModifier:BlueprintModifyCamera:NewFOV")]
-static newFov: u32;
+    [Unreal("CameraModifier:BlueprintModifyCamera:NewFOV")]
+    NewFOV: f32,
+}
 
-/// A `CameraComponent`'s horizontal field of view, in degrees.
-[UnrealOffset("CameraComponent:FieldOfView")]
-static componentFov: u32;
+/// `BlueprintModifyPostProcess`'s.
+opaque ModifyPostProcess {
+    /// How much of the settings counts.
+    [Unreal("CameraModifier:BlueprintModifyPostProcess:PostProcessBlendWeight")]
+    PostProcessBlendWeight: f32,
 
-/// Width over height, as a `CameraComponent` keeps its picture if it's constrained.
-[UnrealOffset("CameraComponent:AspectRatio")]
-static componentAspect: u32;
-
-[UnrealOffset("CameraComponent:bConstrainAspectRatio")]
-static componentConstrained: Unreal.UnrealBit;
-
-/// What the camera manager's drawing this frame, before its modifiers.
-[UnrealOffset("PlayerCameraManager:ViewTarget")]
-static viewTarget: u32;
-
-[UnrealOffset("TViewTarget:POV")]
-static targetView: u32;
-
-[UnrealOffset("MinimalViewInfo:AspectRatio")]
-static viewAspect: u32;
-
-[UnrealOffset("MinimalViewInfo:bConstrainAspectRatio")]
-static viewConstrained: Unreal.UnrealBit;
+    [Unreal("CameraModifier:BlueprintModifyPostProcess:PostProcessSettings")]
+    PostProcessSettings: UnrealPlugin.PostProcessSettings,
+}

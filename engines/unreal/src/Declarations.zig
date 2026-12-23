@@ -214,6 +214,28 @@ fn objectNamed(d: *Declarations, name: []const u8) ?usize {
     return d.named.get(name);
 }
 
+/// Has `class` and its supers found by name without listing everything again. False if it's gone.
+pub fn know(d: *Declarations, class: usize) error{OutOfMemory}!bool {
+    const ue = d.ue orelse return false;
+    if (!ue.objects.isObject(class)) return false;
+    var at: ?usize = class;
+    var depth: usize = 0;
+    while (at) |c| : (at = ue.superOf(c)) {
+        depth += 1;
+        if (depth > 64) break;
+        const name = try declaredName(ue, gpa, c) orelse return false;
+        d.lock.lockUncancelable(io);
+        defer d.lock.unlock(io);
+        const entry = d.named.getOrPut(gpa, name) catch |err| {
+            gpa.free(name);
+            return err;
+        };
+        if (entry.found_existing) gpa.free(name);
+        entry.value_ptr.* = c;
+    }
+    return true;
+}
+
 pub fn outline(d: *Declarations, name: []const u8) Given(W.TypeOutline) {
     return .from(d.outlineIn(name) catch |err| failed(err));
 }

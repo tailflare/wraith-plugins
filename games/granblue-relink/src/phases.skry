@@ -1,0 +1,16 @@
+//! Where the game is in a frame, beyond Wraith's `Update`.
+
+namespace GranblueRelink;
+use Wraith;
+
+/// The scene is read, right after the game's update.
+[Phase(Game, after: Update)] struct ReadScene;
+
+/// The camera's placed, and edits to it are on till the game has it.
+[Phase(Game)] struct WriteCamera;
+
+/// Works out one model for drawing, on any of the game's threads, several at once.
+[Pipeline] struct Skinning { entity: EntityId }
+
+/// The model's drawn from its joints, and edits to them are on till that's done.
+[Phase(Skinning)] struct WriteBones;

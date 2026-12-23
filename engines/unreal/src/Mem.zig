@@ -32,7 +32,7 @@ pub const Source = struct {
 pub const ptr_size = @sizeOf(usize);
 
 /// A TArray or FString's header, whatever it holds.
-pub const TArray = @import("unreal").Unreal.TArray(u8);
+pub const TArray = @import("unrealplugin").UnrealPlugin.TArray(u8);
 
 /// User addresses on Windows. 32-bit games are mostly large address aware, so nearly 4GB.
 const lowest = 0x10000;

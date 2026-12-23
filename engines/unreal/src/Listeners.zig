@@ -7,7 +7,7 @@ const Assets = @import("Assets.zig");
 const Loop = @import("Loop.zig");
 const Reflection = @import("Reflection.zig");
 const skry = @import("skry").skry;
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 
 const P = @import("Mem.zig").ptr_size;
 const TArray = Reflection.TArray;
@@ -177,6 +177,8 @@ fn isActor(obj: usize) bool {
 }
 
 fn learn(world: usize) void {
+    if (U.GameplayStatics.BeginDeferredActorSpawnFromClass_find() == null or U.GameplayStatics.FinishSpawningActor_find() == null or U.Actor.K2_DestroyActor_find() == null or
+        U.KismetSystemLibrary.CollectGarbage_find() == null or U.KismetStringLibrary.LeftPad_find() == null) return fail("This Unreal can't make an actor to learn GUObjectArray's listeners from");
     const found = arrays() orelse return fail("Can't find GUObjectArray's listeners");
     for (found, &learners, &tables) |array, *l, *t| {
         t.* = table;

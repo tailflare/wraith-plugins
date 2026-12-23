@@ -128,6 +128,30 @@ pub fn readName(self: *const Reflection, at: usize) ?FName {
     return self.nameFrom(&bytes);
 }
 
+/// A vector the engine holds, in floats before UE5.
+pub fn vector(self: *const Reflection, comptime n: usize, at: *const anyopaque) [n]f64 {
+    if (self.layout.doubles) return @as(*align(1) const [n]f64, @ptrCast(at)).*;
+    var out: [n]f64 = undefined;
+    for (&out, @as(*align(1) const [n]f32, @ptrCast(at)).*) |*x, y| x.* = y;
+    return out;
+}
+
+pub fn setVector(self: *const Reflection, comptime n: usize, at: *anyopaque, value: [n]f64) void {
+    if (self.layout.doubles) {
+        @as(*align(1) [n]f64, @ptrCast(at)).* = value;
+        return;
+    }
+    var singles: [n]f32 = undefined;
+    for (&singles, value) |*x, y| x.* = @floatCast(y);
+    @as(*align(1) [n]f32, @ptrCast(at)).* = singles;
+}
+
+/// What a `UnrealPlugin.TArray` holds, till the engine changes it.
+pub fn itemsOf(list: anytype) []const @typeInfo(@typeInfo(@TypeOf(list.data)).optional.child).pointer.child {
+    const data = list.data orelse return &.{};
+    return @as([*]const @TypeOf(data.*), @ptrCast(data))[0..@intCast(@max(list.num, 0))];
+}
+
 /// The FName in `bytes`, like a UFunction's params.
 pub fn nameFrom(self: *const Reflection, bytes: []const u8) FName {
     return .{

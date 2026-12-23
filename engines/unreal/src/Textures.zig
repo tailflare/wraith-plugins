@@ -9,7 +9,7 @@ const Mem = @import("Mem.zig");
 const memory = @import("memory.zig");
 const Reflection = @import("Reflection.zig");
 const wraith = @import("wraith");
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -197,15 +197,15 @@ fn sizeOf(obj: usize, kind: Kind) [2]u32 {
             positive(U.Texture2D.Blueprint_GetSizeX(@ptrFromInt(obj)).get() catch 0),
             positive(U.Texture2D.Blueprint_GetSizeY(@ptrFromInt(obj)).get() catch 0),
         },
-        .render_target => fieldSize(obj, U.Textures.targetWidth_find, U.Textures.targetHeight_find),
-        .dynamic => fieldSize(obj, U.Textures.dynamicWidth_find, U.Textures.dynamicHeight_find),
+        .render_target => fieldSize(@as(*U.TextureRenderTarget2D, @ptrFromInt(obj))),
+        .dynamic => fieldSize(@as(*U.Texture2DDynamic, @ptrFromInt(obj))),
     };
 }
 
-fn fieldSize(obj: usize, width: anytype, height: anytype) [2]u32 {
-    const w = declared(width) orelse return .{ 0, 0 };
-    const h = declared(height) orelse return .{ 0, 0 };
-    return .{ positive(ue.mem.live(i32, obj + w)), positive(ue.mem.live(i32, obj + h)) };
+fn fieldSize(of: anytype) [2]u32 {
+    const T = @typeInfo(@TypeOf(of)).pointer.child;
+    if (T.SizeX_place_find() == null or T.SizeY_place_find() == null) return .{ 0, 0 };
+    return .{ positive(of.SizeX()), positive(of.SizeY()) };
 }
 
 fn positive(v: i32) u32 {
@@ -230,29 +230,30 @@ fn resolve(obj: usize, item: u64, hops: usize) ?Source {
     if (kindOf(obj) != null) return .{ .texture = obj };
     if (is(obj, classes.instance)) {
         if (instanceTexture(obj, item)) |tex| return resolve(tex, 0, hops + 1);
-        const parent = ue.mem.ptr(obj + (declared(U.Textures.parent_find) orelse return null)) orelse return null;
-        return resolve(parent, item, hops + 1);
+        if (U.MaterialInstance.Parent_place_find() == null) return null;
+        return resolve(@intFromPtr(U.MaterialInstance.Parent(@ptrFromInt(obj))), item, hops + 1);
     }
     if (is(obj, classes.material)) return materialTexture(obj, item);
     if (is(obj, classes.sprite)) {
-        const tex = ue.mem.ptr(obj + (declared(U.Textures.spriteTexture_find) orelse return null)) orelse return null;
-        var s = resolve(tex, 0, hops + 1) orelse return null;
-        const corner = declared(U.Textures.spriteCorner_find) orelse return s;
-        const size = declared(U.Textures.spriteSize_find) orelse return s;
-        const at = vector2(obj + corner);
-        const wh = vector2(obj + size);
+        const S = U.PaperSprite;
+        const sprite: *S = @ptrFromInt(obj);
+        if (S.BakedSourceTexture_place_find() == null) return null;
+        var s = resolve(@intFromPtr(sprite.BakedSourceTexture()), 0, hops + 1) orelse return null;
+        if (S.BakedSourceUV_place_find() == null or S.BakedSourceDimension_place_find() == null) return s;
+        const at = ue.vector(2, sprite.BakedSourceUV());
+        const wh = ue.vector(2, sprite.BakedSourceDimension());
         if (wh[0] >= 1 and wh[1] >= 1) s.crop = .{ .x = @intFromFloat(@round(@max(at[0], 0))), .y = @intFromFloat(@round(@max(at[1], 0))), .width = @intFromFloat(@round(wh[0])), .height = @intFromFloat(@round(wh[1])) };
         return s;
     }
     if (brushOf(obj)) |brush| {
-        const resource = ue.mem.ptr(brush + (declared(U.Textures.brushResource_find) orelse return null)) orelse return null;
-        return resolve(resource, item, hops + 1);
+        if (U.SlateBrush.ResourceObject_place_find() == null) return null;
+        return resolve(@intFromPtr(brush.ResourceObject()), item, hops + 1);
     }
     if (is(obj, classes.font)) {
-        const pages = listAt(obj, U.Textures.fontPages_find) orelse return null;
+        const pages = pagesOf(obj);
         const page: usize = if (item > 0) @intCast(item - 1) else 0;
-        if (page >= pages.num) return null;
-        return resolve(ue.mem.ptr(pages.data + page * P) orelse return null, 0, hops + 1);
+        if (page >= pages.len) return null;
+        return resolve(@intFromPtr(pages[page]), 0, hops + 1);
     }
     return null;
 }
@@ -262,25 +263,21 @@ fn is(obj: usize, class: usize) bool {
 }
 
 /// A brush asset's or UMG image's `SlateBrush`.
-fn brushOf(obj: usize) ?usize {
-    if (is(obj, classes.brush_asset)) return obj + (declared(U.Textures.brushAsset_find) orelse return null);
-    if (is(obj, classes.image)) return obj + (declared(U.Textures.imageBrush_find) orelse return null);
+fn brushOf(obj: usize) ?*U.SlateBrush {
+    if (is(obj, classes.brush_asset)) return if (U.SlateBrushAsset.Brush_place_find() != null) U.SlateBrushAsset.Brush(@ptrFromInt(obj)) else null;
+    if (is(obj, classes.image)) return if (U.Image.Brush_place_find() != null) U.Image.Brush(@ptrFromInt(obj)) else null;
     return null;
 }
 
 /// A material instance's parameter by `item`, or the one most like a base colour.
 fn instanceTexture(obj: usize, item: u64) ?usize {
-    const params = listAt(obj, U.Textures.params_find) orelse return null;
-    const stride = structSize(classes.param) orelse return null;
-    const name_at = declared(U.Textures.paramName_find) orelse return null;
-    const value_at = declared(U.Textures.paramValue_find) orelse return null;
+    const params = paramsOf(obj);
     var buf: [Reflection.Names.text_most]u8 = undefined;
     var best: usize = 0;
     var best_score: u8 = 0;
     for (0..params.num) |i| {
-        const at = params.data + i * stride;
-        const tex = ue.mem.ptr(at + value_at) orelse continue;
-        const name = ue.fname(at + name_at, &buf) orelse continue;
+        const tex = @intFromPtr(params.at(i).ParameterValue() orelse continue);
+        const name = ue.fname(@intFromPtr(params.at(i).ParameterInfo()), &buf) orelse continue;
         const score = scoreOf(name, item);
         if (score > best_score) {
             best = tex;
@@ -295,22 +292,20 @@ fn materialTexture(obj: usize, item: u64) ?Source {
     var buf: [Reflection.Names.text_most]u8 = undefined;
     var best: usize = 0;
     var best_score: u8 = 0;
-    if (referenced(obj)) |refs| for (0..refs.num) |i| {
-        const tex = ue.mem.ptr(refs.data + i * P) orelse continue;
+    for (referenced(obj)) |ref| {
+        const tex = @intFromPtr(ref orelse continue);
         if (kindOf(tex) == null) continue;
         const score = scoreOf(ue.nameOf(tex, &buf) orelse continue, item);
         if (score > best_score) {
             best = tex;
             best_score = score;
         }
-    };
+    }
     if (best != 0) return .{ .texture = best };
-    const infos = listAt(obj, U.Textures.streaming_find) orelse return null;
-    const stride = structSize(classes.info) orelse return null;
-    const name_at = declared(U.Textures.infoName_find) orelse return null;
+    const infos = infosOf(obj);
     var best_name: ?Reflection.FName = null;
     for (0..infos.num) |i| {
-        const at = infos.data + i * stride + name_at;
+        const at = @intFromPtr(infos.at(i).TextureName());
         const score = scoreOf(ue.fname(at, &buf) orelse continue, item);
         if (score > best_score) {
             best_name = ue.readName(at);
@@ -320,10 +315,9 @@ fn materialTexture(obj: usize, item: u64) ?Source {
     return .{ .named = best_name orelse return null };
 }
 
-fn referenced(obj: usize) ?List {
-    const cached = declared(U.Textures.cached_find) orelse return null;
-    const refs = declared(U.Textures.referenced_find) orelse return null;
-    return listAtOffset(obj + cached + refs);
+fn referenced(obj: usize) []const ?*U.Texture {
+    if (U.Material.CachedExpressionData_place_find() == null or U.MaterialCachedExpressionData.ReferencedTextures_place_find() == null) return &.{};
+    return Reflection.itemsOf(U.Material.CachedExpressionData(@ptrFromInt(obj)).ReferencedTextures());
 }
 
 /// A loaded 2D texture by name, in one look through the objects.
@@ -357,29 +351,44 @@ fn colourScore(name: []const u8) u8 {
     return 2;
 }
 
-const List = struct { data: usize, num: usize };
-
-fn listAt(obj: usize, find: anytype) ?List {
-    return listAtOffset(obj + (declared(find) orelse return null));
+fn pagesOf(font: usize) []const ?*U.Texture {
+    return if (U.Font.Textures_place_find() != null) Reflection.itemsOf(U.Font.Textures(@ptrFromInt(font))) else &.{};
 }
 
-fn listAtOffset(at: usize) ?List {
-    const a = ue.mem.read(Mem.TArray, at) orelse return null;
-    const data = @intFromPtr(a.data orelse return null);
-    if (a.num <= 0) return null;
-    return .{ .data = data, .num = @intCast(a.num) };
+/// A material instance's, or none.
+fn paramsOf(instance: usize) Structs(U.TextureParameterValue) {
+    const V = U.TextureParameterValue;
+    if (V.ParameterInfo_place_find() == null or V.ParameterValue_place_find() == null or U.MaterialInstance.TextureParameterValues_place_find() == null) return .{};
+    return .of(U.MaterialInstance.TextureParameterValues(@ptrFromInt(instance)), classes.param);
+}
+
+fn infosOf(material: usize) Structs(U.MaterialTextureInfo) {
+    if (U.MaterialTextureInfo.TextureName_place_find() == null or U.MaterialInterface.TextureStreamingData_place_find() == null) return .{};
+    return .of(U.MaterialInterface.TextureStreamingData(@ptrFromInt(material)), classes.info);
+}
+
+/// A list of structs, whose size differs between games.
+fn Structs(comptime T: type) type {
+    return struct {
+        data: usize = 0,
+        num: usize = 0,
+        size: usize = 0,
+
+        fn of(list: U.TArray(T), strct: usize) @This() {
+            const data = list.data orelse return .{};
+            return .{ .data = @intFromPtr(data), .num = @intCast(@max(list.num, 0)), .size = structSize(strct) orelse return .{} };
+        }
+
+        fn at(l: @This(), i: usize) *T {
+            return @ptrFromInt(l.data + i * l.size);
+        }
+    };
 }
 
 fn structSize(strct: usize) ?usize {
     if (strct == 0) return null;
     const size = ue.structSize(strct) orelse return null;
     return if (size > 0) @intCast(size) else null;
-}
-
-fn vector2(at: usize) [2]f64 {
-    if (ue.layout.doubles) return ue.mem.read([2]f64, at) orelse .{ 0, 0 };
-    const v = ue.mem.read([2]f32, at) orelse return .{ 0, 0 };
-    return .{ v[0], v[1] };
 }
 
 // Items
@@ -411,29 +420,22 @@ const Listing = struct {
         const obj = Assets.loaded(l.key) orelse return;
         var buf: [Reflection.Names.text_most]u8 = undefined;
         if (is(obj, classes.instance)) {
-            const params = listAt(obj, U.Textures.params_find) orelse return;
-            const stride = structSize(classes.param) orelse return;
-            const name_at = declared(U.Textures.paramName_find) orelse return;
-            const value_at = declared(U.Textures.paramValue_find) orelse return;
+            const params = paramsOf(obj);
             for (0..params.num) |i| {
-                const at = params.data + i * stride;
-                if ((ue.mem.ptr(at + value_at) orelse 0) == 0) continue;
-                try l.add(ue.fname(at + name_at, &buf) orelse continue);
+                if (params.at(i).ParameterValue() == null) continue;
+                try l.add(ue.fname(@intFromPtr(params.at(i).ParameterInfo()), &buf) orelse continue);
             }
         } else if (is(obj, classes.material)) {
-            if (referenced(obj)) |refs| for (0..refs.num) |i| {
-                const tex = ue.mem.ptr(refs.data + i * P) orelse continue;
+            for (referenced(obj)) |ref| {
+                const tex = @intFromPtr(ref orelse continue);
                 if (kindOf(tex) == null) continue;
                 try l.add(ue.nameOf(tex, &buf) orelse continue);
-            };
+            }
             if (l.found.items.len > 0) return;
-            const infos = listAt(obj, U.Textures.streaming_find) orelse return;
-            const stride = structSize(classes.info) orelse return;
-            const name_at = declared(U.Textures.infoName_find) orelse return;
-            for (0..infos.num) |i| try l.add(ue.fname(infos.data + i * stride + name_at, &buf) orelse continue);
+            const infos = infosOf(obj);
+            for (0..infos.num) |i| try l.add(ue.fname(@intFromPtr(infos.at(i).TextureName()), &buf) orelse continue);
         } else if (is(obj, classes.font)) {
-            const pages = listAt(obj, U.Textures.fontPages_find) orelse return;
-            for (0..pages.num) |i| try l.found.append(l.a, .{ .id = i + 1, .name = .from(try std.fmt.allocPrint(l.a, page_prefix ++ "{d}", .{i})) });
+            for (0..pagesOf(obj).len) |i| try l.found.append(l.a, .{ .id = i + 1, .name = .from(try std.fmt.allocPrint(l.a, page_prefix ++ "{d}", .{i})) });
         }
     }
 
@@ -453,11 +455,6 @@ fn whyNot(err: W.PhaseError.Error) []const u8 {
         error.Cancelled => "it was cancelled",
         error.Unexpected => "of an unknown error",
     };
-}
-
-fn declared(find: anytype) ?usize {
-    const o = find() orelse return null;
-    return if (o.* == 0) null else o.*;
 }
 
 test "base colours first, else by name" {

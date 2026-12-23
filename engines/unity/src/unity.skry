@@ -1,6 +1,6 @@
 //! Unity's engine, as its C# API has it, for plugins to call. Its calls are Unity's main thread's only.
 
-namespace Unity;
+namespace UnityPlugin;
 use Wraith.Math;
 
 /// Unity's engine call, the first of `names` this Unity has, like `UnityEngine.Transform::get_position`.
@@ -67,16 +67,16 @@ opaque Transform: Component {
     [Unity("UnityEngine.Transform::GetChild")]
     fn GetChild(index: i32) ?*Transform;
 
-    [Unity("UnityEngine.Transform::get_position", "UnityEngine.Transform::INTERNAL_get_position")]
+    [Unity("UnityEngine.Transform::get_position", "UnityEngine.Transform::INTERNAL_get_position"), Wraith.Maps(Wraith.Transform.position)]
     fn get_position() Vec3f;
 
-    [Unity("UnityEngine.Transform::set_position", "UnityEngine.Transform::INTERNAL_set_position")]
+    [Unity("UnityEngine.Transform::set_position", "UnityEngine.Transform::INTERNAL_set_position"), Wraith.Maps(Wraith.Transform.position)]
     fn set_position(value: Vec3f) void;
 
-    [Unity("UnityEngine.Transform::get_rotation", "UnityEngine.Transform::INTERNAL_get_rotation")]
+    [Unity("UnityEngine.Transform::get_rotation", "UnityEngine.Transform::INTERNAL_get_rotation"), Wraith.Maps(Wraith.Transform.rotation)]
     fn get_rotation() Quatf;
 
-    [Unity("UnityEngine.Transform::set_rotation", "UnityEngine.Transform::INTERNAL_set_rotation")]
+    [Unity("UnityEngine.Transform::set_rotation", "UnityEngine.Transform::INTERNAL_set_rotation"), Wraith.Maps(Wraith.Transform.rotation)]
     fn set_rotation(value: Quatf) void;
 
     [Unity("UnityEngine.Transform::get_localPosition", "UnityEngine.Transform::INTERNAL_get_localPosition", "UnityEngine.Transform::GetLocalPositionInternal")]
@@ -91,14 +91,41 @@ opaque Transform: Component {
     [Unity("UnityEngine.Transform::set_localRotation", "UnityEngine.Transform::INTERNAL_set_localRotation", "UnityEngine.Transform::SetLocalRotationInternal")]
     fn set_localRotation(value: Quatf) void;
 
-    [Unity("UnityEngine.Transform::get_localScale", "UnityEngine.Transform::INTERNAL_get_localScale", "UnityEngine.Transform::GetLocalScaleInternal")]
+    [Unity("UnityEngine.Transform::get_localScale", "UnityEngine.Transform::INTERNAL_get_localScale", "UnityEngine.Transform::GetLocalScaleInternal"), Wraith.Maps(Wraith.Transform.scale)]
     fn get_localScale() Vec3f;
 
-    [Unity("UnityEngine.Transform::set_localScale", "UnityEngine.Transform::INTERNAL_set_localScale", "UnityEngine.Transform::SetLocalScaleInternal")]
+    [Unity("UnityEngine.Transform::set_localScale", "UnityEngine.Transform::INTERNAL_set_localScale", "UnityEngine.Transform::SetLocalScaleInternal"), Wraith.Maps(Wraith.Transform.scale)]
     fn set_localScale(value: Vec3f) void;
 
     [Unity("UnityEngine.Transform::get_localToWorldMatrix", "UnityEngine.Transform::INTERNAL_get_localToWorldMatrix")]
     fn get_localToWorldMatrix() Mat4f;
+}
+
+opaque RectTransform: Transform {
+    [Unity("UnityEngine.RectTransform::get_rect", "UnityEngine.RectTransform::INTERNAL_get_rect")]
+    fn get_rect() Rect;
+}
+
+enum RenderMode: i32 { ScreenSpaceOverlay, ScreenSpaceCamera, WorldSpace }
+
+opaque Canvas: Behaviour {
+    [Unity("UnityEngine.Canvas::get_rootCanvas")]
+    fn get_rootCanvas() ?*Canvas;
+
+    [Unity("UnityEngine.Canvas::get_renderMode")]
+    fn get_renderMode() RenderMode;
+
+    [Unity("UnityEngine.Canvas::get_worldCamera")]
+    fn get_worldCamera() ?*Camera;
+}
+
+/// The game's window, in pixels.
+opaque Screen {
+    [Unity("UnityEngine.Screen::get_width")]
+    static fn get_width() i32;
+
+    [Unity("UnityEngine.Screen::get_height")]
+    static fn get_height() i32;
 }
 
 opaque Renderer: Component {
@@ -174,8 +201,24 @@ opaque Camera: Behaviour {
     [Unity("UnityEngine.Camera::set_fieldOfView")]
     fn set_fieldOfView(value: f32) void;
 
-    [Unity("UnityEngine.Camera::get_nearClipPlane")]
+    [Unity("UnityEngine.Camera::get_nearClipPlane"), Wraith.Maps(CameraLens.nearClip)]
     fn get_nearClipPlane() f32;
+
+    [Unity("UnityEngine.Camera::set_nearClipPlane"), Wraith.Maps(CameraLens.nearClip)]
+    fn set_nearClipPlane(value: f32) void;
+
+    [Unity("UnityEngine.Camera::get_orthographic"), Wraith.Maps(CameraLens.orthographic)]
+    fn get_orthographic() bool;
+
+    [Unity("UnityEngine.Camera::set_orthographic"), Wraith.Maps(CameraLens.orthographic)]
+    fn set_orthographic(value: bool) void;
+
+    /// Half the view's height.
+    [Unity("UnityEngine.Camera::get_orthographicSize"), Wraith.Maps(CameraLens.size)]
+    fn get_orthographicSize() f32;
+
+    [Unity("UnityEngine.Camera::set_orthographicSize"), Wraith.Maps(CameraLens.size)]
+    fn set_orthographicSize(value: f32) void;
 
     [Unity("UnityEngine.Camera::get_farClipPlane")]
     fn get_farClipPlane() f32;

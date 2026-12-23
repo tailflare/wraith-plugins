@@ -130,6 +130,9 @@ arrays: ?usize = null,
 /// `CurrentReadComponentTransforms`, with the editable index just before it.
 read_index: ?usize = null,
 
+/// Said that the arrays can't be found.
+warned: bool = false,
+
 /// No mesh's had a second array, so there's only the one.
 single: bool = false,
 
@@ -169,6 +172,10 @@ pub fn learn(b: *Bones, meshes: []const usize, first_count: ?u32) void {
     if (meshes.len == 0 or b.ready()) return;
     const arrays = b.arrays orelse {
         b.arrays = b.findArrays(meshes[0], first_count orelse return);
+        if (b.arrays == null and !b.warned) {
+            b.warned = true;
+            log.write(.warn, "Can't find where a skinned mesh keeps its bones yet, so nothing can be posed", .{});
+        }
         return;
     };
     b.watched_for += 1;
@@ -256,7 +263,7 @@ pub fn requiredOf(b: *const Bones, component: usize, count: u32) ?[]const u16 {
 }
 
 /// Meshes looked through for `RequiredBones` before giving up.
-const most_required_tries = 64;
+const most_required_tries = 600;
 
 fn isRequiredList(list: []const u16, count: u32) bool {
     if (list.len == 0 or list[0] != 0) return false;
@@ -316,7 +323,6 @@ fn findArrays(b: *const Bones, component: usize, n: u32) ?usize {
         if (!b.layout.plausible(b.ue, @intFromPtr(first.data))) continue;
         return o;
     }
-    log.write(.warn, "Can't find where skinned meshes keep their bones, so nothing can be posed", .{});
     return null;
 }
 

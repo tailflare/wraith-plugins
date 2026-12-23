@@ -1,18 +1,18 @@
 //! What the assets need of Unity: its loaded bundles, everything it has in memory, and how big each is.
 
-internal namespace Unity.Assets;
+internal namespace UnityPlugin.Assets;
 use Wraith;
 
 /// Unity 6 and up's string arguments: UTF-16 at `begin`, not null-terminated.
 struct Span { begin: usize, length: i32 }
 
-[Unity.Unity("UnityEngine.AssetBundle::GetAllLoadedAssetBundles_Native")]
-fn loadedBundles() []*Unity.Object;
+[UnityPlugin.Unity("UnityEngine.AssetBundle::GetAllLoadedAssetBundles_Native")]
+fn loadedBundles() []*UnityPlugin.Object;
 
 /// Every object of `type` Unity has, loaded or made, in a scene or not.
-[Unity.Unity("UnityEngine.ResourcesAPIInternal::FindObjectsOfTypeAll", "UnityEngine.Resources::FindObjectsOfTypeAll")]
-fn allOf(type: string) []*Unity.Object;
+[UnityPlugin.Unity("UnityEngine.ResourcesAPIInternal::FindObjectsOfTypeAll", "UnityEngine.Resources::FindObjectsOfTypeAll")]
+fn allOf(type: string) []*UnityPlugin.Object;
 
 /// 0 outside development builds.
-[Unity.Unity("UnityEngine.Profiling.Profiler::GetRuntimeMemorySizeLong")]
-fn sizeOf(object: *Unity.Object) i64;
+[UnityPlugin.Unity("UnityEngine.Profiling.Profiler::GetRuntimeMemorySizeLong")]
+fn sizeOf(object: *UnityPlugin.Object) i64;

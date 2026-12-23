@@ -1,0 +1,10 @@
+.{
+    .name = .ff7,
+    .version = "0.0.0",
+    .fingerprint = 0x380107ae73f42119,
+    .minimum_zig_version = "0.18.0-dev.1936+475c4cee8",
+    .dependencies = .{
+        .wraith = .{ .path = ".wraith/zig" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "plugin.skry", "src" },
+}

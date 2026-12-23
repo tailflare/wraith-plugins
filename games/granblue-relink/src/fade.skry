@@ -1,0 +1,10 @@
+namespace GranblueRelink;
+use Wraith;
+
+/// As each frame's fade job is set up, where whether it's on has just been read into al.
+[At(Sig("0F B6 05 ?? ?? ?? ?? 24 01 88 43 ?? 0F B6 05 ?? ?? ?? ?? 24 01 88 43", Add(7)))]
+static fadeIsOn: u8;
+
+/// Characters stay solid when the camera's close or they're in its way.
+[Tweak("Don't fade characters")]
+struct NoFade {}

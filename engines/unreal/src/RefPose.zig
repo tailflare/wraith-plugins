@@ -4,6 +4,7 @@ const std = @import("std");
 const Bones = @import("Bones.zig");
 const log = @import("log.zig");
 const Reflection = @import("Reflection.zig");
+const U = @import("unrealplugin").UnrealPlugin;
 const math = @import("wraith_math").Wraith.Math;
 
 const RefPose = @This();
@@ -12,9 +13,6 @@ const Mat4d = math.Mat4d;
 
 ue: *const Reflection,
 layout: Bones.Layout,
-
-/// The component's `SkinnedAsset`, or `SkeletalMesh` before 5.1.
-mesh_at: usize,
 
 /// How much of a `USkeletalMesh` to look through.
 mesh_size: usize,
@@ -31,15 +29,14 @@ const object_size = 0x28;
 
 const max_mesh_size = 0x2000;
 
-pub fn init(ue: *const Reflection, layout: Bones.Layout, mesh_at: usize, skeletal_mesh: usize) ?RefPose {
+pub fn init(ue: *const Reflection, layout: Bones.Layout, skeletal_mesh: usize) ?RefPose {
     const size: usize = @intCast(@max(0, ue.structSize(skeletal_mesh) orelse return null));
-    return .{ .ue = ue, .layout = layout, .mesh_at = mesh_at, .mesh_size = @min(size, max_mesh_size) };
+    return .{ .ue = ue, .layout = layout, .mesh_size = @min(size, max_mesh_size) };
 }
 
 /// Bones at rest, relative to their parents. Game thread, mesh live.
 pub fn read(r: *RefPose, component: usize, root: []const u8, out: []Mat4d) bool {
-    const mesh = r.ue.mem.live(usize, component + r.mesh_at);
-    if (mesh == 0) return false;
+    const mesh = @intFromPtr(U.SkinnedMeshComponent.SkinnedAsset(@ptrFromInt(component)) orelse return false);
     const total: u32 = @intCast(out.len);
     const at = r.found orelse r.learn(mesh, total, root) orelse return false;
     const pair = r.ue.mem.read([2]TArray, mesh + at) orelse return false;

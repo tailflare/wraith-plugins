@@ -1,0 +1,13 @@
+//! For plugins made for one Unreal game.
+
+namespace UnrealPlugin;
+use Wraith;
+
+/// Unreal, for plugins that depend on this one.
+///
+///     const unreal = api.plugins().get<UnrealPlugin.Api>();
+trait Api {
+    /// What `camera` is drawn with, blended as the engine does, for `Scene.objects`. What's changed there in `WriteCamera` goes over the game's.
+    /// Null till a camera's been drawn. Game thread only.
+    fn settings(camera: Wraith.EntityId) ?*PostProcessSettings;
+}

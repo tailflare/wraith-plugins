@@ -1,17 +1,17 @@
-//! Each Unity camera's view, the one on screen as the active camera, and `ActiveCameraOverride`.
+//! Each Unity camera's view and place, the one on screen as the active camera, and `ActiveCameraOverride`.
 
 const std = @import("std");
 const Engine = @import("Engine.zig");
+const Loop = @import("Loop.zig");
 const Scene = @import("Scene.zig");
 const log = @import("log.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
-const U = @import("unity").Unity;
+const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
-const Declared = U.Views;
 const Handle = Engine.Handle;
 const math = @import("wraith_math").Wraith.Math;
 const Mat4f = math.Mat4f;
@@ -21,7 +21,11 @@ const io = @import("io.zig").io;
 
 var api: W.Api = .none;
 var scene: W.Scene = .none;
-var map: Skry.Owned = .none;
+
+/// Each camera's view, and its place, whose edits are only on as it's drawn.
+var map: W.ComponentMap(W.Camera) = .none;
+
+var places: W.ComponentMap(W.Transform) = .none;
 
 /// The camera on screen and its push, the main thread's.
 var active: Skry.Owned = .none;
@@ -34,25 +38,22 @@ var round: std.heap.ArenaAllocator = .init(gpa);
 /// The `RawImage` showing the texture the active camera draws to, if it draws to one.
 var shown_image: ?Scene.Image = null;
 
-/// Shows another camera over the game's, at the top depth, drawing to the screen.
-var switch_applied: Skry.Owned = .none;
+/// Applies `ActiveCameraOverride`, and shows that camera only as cameras are drawn.
+var showing: [3]Skry.Owned = @splat(.none);
 
-var switch_queue: Skry.Queue = .none;
-var switch_posted: bool = false;
-
-/// What `ActiveCameraOverride` asks, under `lock`.
+/// The camera to show, under `wanted_lock`.
 var wanted: ?W.EntityId = null;
 
-/// Something's turned. Set on the main thread, read by the hooks.
-var switched: bool = false;
+var wanted_lock: std.Io.Mutex = .init;
 
-/// The camera shown, with whether the game wants it on. Main thread.
+/// The main thread's.
 var shown: ?Shown = null;
 
-/// What it had before: its depth if it was raised, and the texture it drew to, held meanwhile.
-const Shown = struct { handle: Handle, id: u64, on: bool, depth: ?f32 = null, texture: Handle = .none, hold: W.ManagedHold = .none };
+/// What it had before.
+const Shown = struct { handle: Handle, id: u64, on: bool, depth: f32, texture: Handle = .none, hold: W.ManagedHold = .none };
 
-var lock: std.Io.Mutex = .init;
+/// Over any game's.
+const top_depth = 1_000_000;
 
 pub fn start(given: W.Api) void {
     api = given;
@@ -61,40 +62,53 @@ pub fn start(given: W.Api) void {
         log.write(.info, "This Unity's cameras can't be read, so there are none", .{});
         return;
     }
-    map = scene.components(W.Camera).map(.from(read), if (U.Camera.set_fieldOfView_find() != null) .from(writeFov) else .none, .none);
-    if (U.Behaviour.get_enabled_find() == null or U.Behaviour.set_enabled_find() == null)
+    map = scene.components(W.Camera).map(.from(read));
+    if (map.table == null) return;
+    if (U.Camera.set_fieldOfView_find() != null) Loop.applyDrawn(map, writeFov) catch |err| log.write(.warn, "Cameras can't be zoomed: {s}", .{log.explain(err)});
+    places = scene.components(W.Transform).map(.none);
+    if (places.table != null) Loop.applyDrawn(places, null) catch |err| log.write(.warn, "Cameras can't be moved: {s}", .{log.explain(err)});
+    if (U.Behaviour.get_enabled_find() == null or U.Behaviour.set_enabled_find() == null or U.Camera.get_depth_find() == null or U.Camera.set_depth_find() == null)
         return log.write(.info, "This Unity can't turn its cameras on and off, so another can't be shown", .{});
-    switch_queue = given.phases().queue(W.Update, .after);
-    switch_applied = scene.components(W.ActiveCameraOverride).apply(.from(switchTo));
+    const around = Loop.aroundDrawn(given.phases(), show, hide);
+    showing = .{ scene.components(W.ActiveCameraOverride).apply(.from(switchTo)), around[0], around[1] };
 }
 
-/// What it wrote stays, as games set their cameras every frame.
 pub fn stop() void {
-    // They post to the queues
-    if (switch_applied.table != null) switch_applied.drop();
-    switch_applied = .none;
-    if (switch_queue.table != null) switch_queue.drop();
-    switch_queue = .none;
-    @atomicStore(bool, &switch_posted, false, .release);
-    if (@atomicLoad(bool, &switched, .acquire)) {
-        var nothing: u8 = 0;
-        api.tasks().within(W.Update, .after, .init(&nothing, giveBackNow)) catch |err|
-            log.write(.info, "The game's camera wasn't turned back on, as {t}", .{err});
-    }
-    for ([_]*Skry.Owned{ &map, &active }) |x| {
+    for (&showing) |*x| {
         if (x.table != null) x.drop();
         x.* = .none;
     }
+    // Stopped as it's drawn, or without a `WriteCamera`
+    if (shown != null) {
+        var nothing: u8 = 0;
+        api.tasks().within(W.Update, .after, .init(&nothing, hideNow)) catch |err|
+            log.write(.info, "The game's camera wasn't turned back on, as {t}", .{err});
+    }
+    if (places.table != null) places.drop();
+    if (map.table != null) map.drop();
+    if (active.table != null) active.drop();
+    places = .none;
+    map = .none;
+    active = .none;
     active_id = 0;
     shown_image = null;
     round.deinit();
     round = .init(gpa);
-    lock.lockUncancelable(io);
-    wanted = null;
-    lock.unlock(io);
-    @atomicStore(bool, &switched, false, .release);
+    want(null);
     shown = null;
     scene = .none;
+}
+
+/// `entity` has a Camera. On the main thread.
+pub fn add(entity: W.EntityId) void {
+    if (map.table != null) map.add(entity, .{ .held = .onTop }) catch {};
+    if (places.table != null) places.add(entity, .{ .held = .onTop }) catch {};
+}
+
+/// It has none now.
+pub fn remove(entity: W.EntityId) void {
+    scene.components(W.Camera).remove(entity) catch {};
+    scene.components(W.Transform).add(entity, .{}) catch {};
 }
 
 // The one on screen
@@ -111,10 +125,6 @@ pub fn picks() void {
         active = .none;
         active_id = id;
         if (chosen) |c| active = scene.pushActiveCamera(c.entity);
-        // The game chose another, which may be over the shown one
-        if (shown) |*s| if (Engine.stillIs(s.handle, s.id)) if (raise(s.handle, s.id)) |was| {
-            if (s.depth == null) s.depth = was;
-        };
     }
     shown_image = null;
     const c = chosen orelse return;
@@ -127,6 +137,12 @@ pub fn picks() void {
         shown_image = image;
         break;
     }
+}
+
+/// The Camera that's drawn, the game's or one shown over it. Main thread.
+pub fn drawnHandle() ?struct { id: u64, camera: Handle } {
+    if (wantedNow()) |x| return .{ .id = x.id, .camera = x.camera };
+    return .{ .id = active_id, .camera = activeHandle() orelse return null };
 }
 
 /// The Camera on screen, as the game chose it. Main thread.
@@ -154,10 +170,8 @@ fn deepest(all: []const Scene.Viewer, screen: bool) ?Scene.Viewer {
     const depth_of = U.Camera.get_depth_find() orelse return null;
     var best: ?Scene.Viewer = null;
     var depth: f32 = 0;
-    const over = if (@atomicLoad(bool, &switched, .acquire)) if (shown) |s| s.id else 0 else 0;
     for (all) |c| {
-        // The one shown is raised over the game's, which is still the one on screen
-        if (c.id == over or !Engine.stillIs(c.camera, c.id) or !seesWorld(c.camera, screen)) continue;
+        if (!Engine.stillIs(c.camera, c.id) or !seesWorld(c.camera, screen)) continue;
         const d = depth_of(Scene.ptr(U.Camera, c.camera));
         if (best != null and d < depth) continue;
         best = c;
@@ -191,12 +205,8 @@ fn seesWorld(camera: Handle, screen: bool) bool {
     return if (screen) mask & ~ui_layer != 0 else mask & default_layer != 0;
 }
 
-/// Enabled, on a GameObject that's active. A turned camera is as the game wants it.
+/// Enabled, on a GameObject that's active.
 fn enabled(behaviour: Handle) bool {
-    if (@atomicLoad(bool, &switched, .acquire)) {
-        const id = Engine.idOf(behaviour);
-        if (shown) |x| if (x.id == id) return x.on;
-    }
     const f = U.Behaviour.get_isActiveAndEnabled_find() orelse return true;
     return f(Scene.ptr(U.Behaviour, behaviour));
 }
@@ -224,53 +234,53 @@ fn screenOf(id: u64, camera: Handle) Mat4f {
     return m.mul(placed(image) orelse return m);
 }
 
-/// A field of an object of Unity's holding another, or none.
-fn objectAt(object: Handle, offset: ?*const u32) Handle {
-    const o = offset orelse return .none;
-    const pinned = Engine.pin(object);
-    defer pinned.release();
-    if (pinned.at == 0) return .none;
-    return Engine.handleOf(api.memory().readPointer(pinned.at + o.*) catch return .none);
-}
+const Image = U.Engine.ManagedRawImage;
 
 fn textureOf(image: Handle) Handle {
-    return objectAt(image, Declared.imageTexture_find());
+    const pinned = Engine.pin(image);
+    defer pinned.release();
+    return if (pinned.at == 0) .none else Engine.handleOf(@intFromPtr(Image.m_Texture(@ptrFromInt(pinned.at))));
+}
+
+fn canvasOf(image: Handle) Handle {
+    const pinned = Engine.pin(image);
+    defer pinned.release();
+    return if (pinned.at == 0) .none else Engine.handleOf(@intFromPtr(Image.m_Canvas(@ptrFromInt(pinned.at))));
 }
 
 fn uvOf(image: Handle) U.Rect {
     const whole: U.Rect = .{ .x = 0, .y = 0, .width = 1, .height = 1 };
-    const offset = Declared.imageUv_find() orelse return whole;
+    if (Image.m_UVRect_place_find() == null) return whole;
     const pinned = Engine.pin(image);
     defer pinned.release();
     if (pinned.at == 0) return whole;
-    var r: U.Rect = whole;
-    api.memory().read(pinned.at + offset.*, std.mem.asBytes(&r)) catch return whole;
+    const r = Image.m_UVRect(@ptrFromInt(pinned.at));
     return if (valid(r)) r else whole;
 }
 
 /// The image's corners on screen, in clip space, with only the part of the texture it shows.
 fn placed(image: Scene.Image) ?Mat4f {
-    const rect_of = Declared.rectOf_find() orelse return null;
+    const rect_of = U.RectTransform.get_rect_find() orelse return null;
     const to_world = U.Transform.get_localToWorldMatrix_find() orelse return null;
     const t = Scene.ptr(U.Transform, image.transform);
-    const r = rect_of(t);
+    const r = rect_of(Scene.ptr(U.RectTransform, image.transform));
     const l2w = to_world(t);
     const lo = l2w.transformPoint(.{ .x = r.x, .y = r.y });
     const hi = l2w.transformPoint(.{ .x = r.x + r.width, .y = r.y + r.height });
     // Through the canvas it's on, which decides what its world is
-    var canvas = objectAt(image.image, Declared.imageCanvas_find());
+    var canvas = canvasOf(image.image);
     if (canvas == .none) return null;
-    if (Declared.rootCanvas_find()) |f| {
-        const root = Scene.handle(f(Scene.ptr(U.Object, canvas)));
+    if (U.Canvas.get_rootCanvas_find()) |f| {
+        const root = Scene.handle(f(Scene.ptr(U.Canvas, canvas)));
         if (root != .none) canvas = root;
     }
-    const mode: Declared.RenderMode = if (Declared.renderMode_find()) |f| f(Scene.ptr(U.Object, canvas)) else .ScreenSpaceOverlay;
-    const camera: Handle = if (mode != .ScreenSpaceCamera) .none else if (Declared.worldCamera_find()) |f| Scene.handle(f(Scene.ptr(U.Object, canvas))) else .none;
+    const mode: U.RenderMode = if (U.Canvas.get_renderMode_find()) |f| f(Scene.ptr(U.Canvas, canvas)) else .ScreenSpaceOverlay;
+    const camera: Handle = if (mode != .ScreenSpaceCamera) .none else if (U.Canvas.get_worldCamera_find()) |f| Scene.handle(f(Scene.ptr(U.Canvas, canvas))) else .none;
     const a: Vec3f, const b: Vec3f = switch (mode) {
         // Its world is the screen's pixels, as is a camera's canvas without a camera
         .ScreenSpaceCamera, .ScreenSpaceOverlay => if (camera == .none) blk: {
-            const w: f32 = @floatFromInt((Declared.screenWidth_find() orelse return null)());
-            const h: f32 = @floatFromInt((Declared.screenHeight_find() orelse return null)());
+            const w: f32 = @floatFromInt((U.Screen.get_width_find() orelse return null)());
+            const h: f32 = @floatFromInt((U.Screen.get_height_find() orelse return null)());
             if (w <= 0 or h <= 0) return null;
             break :blk .{ .{ .x = lo.x / w * 2 - 1, .y = lo.y / h * 2 - 1 }, .{ .x = hi.x / w * 2 - 1, .y = hi.y / h * 2 - 1 } };
         } else blk: {
@@ -310,19 +320,26 @@ fn projectionOf(camera: Handle) ?Mat4f {
     return null;
 }
 
-/// As Unity's drawing it. Only on the main thread.
+/// Only on the main thread.
 fn read(entity: W.EntityId, into: *W.Camera) bool {
     if (std.Thread.getCurrentId() != Scene.main_id) return false;
     const c = Scene.cameraOf(entity) orelse return false;
     if (!Engine.stillIs(c.camera, c.id)) return false;
-    const at = Scene.ptr(U.Camera, c.camera);
-    into.view = (U.Camera.get_worldToCameraMatrix_find() orelse return false)(at).cast(f64);
-    into.projection = (projectionOf(c.camera) orelse return false).cast(f64);
+    into.* = lensOf(c.id, c.camera) orelse return false;
+    return true;
+}
+
+/// As Unity has it now. Main thread.
+fn lensOf(id: u64, camera: Handle) ?W.Camera {
+    const at = Scene.ptr(U.Camera, camera);
+    var into = std.mem.zeroes(W.Camera);
+    into.view = (U.Camera.get_worldToCameraMatrix_find() orelse return null)(at).cast(f64);
+    into.projection = (projectionOf(camera) orelse return null).cast(f64);
     into.fov = if (U.Camera.get_fieldOfView_find()) |f| std.math.degreesToRadians(f(at)) else 0;
     into.near = if (U.Camera.get_nearClipPlane_find()) |f| f(at) else 0;
     into.far = if (U.Camera.get_farClipPlane_find()) |f| f(at) else 0;
-    into.screen = screenOf(c.id, c.camera).cast(f64);
-    return true;
+    into.screen = screenOf(id, camera).cast(f64);
+    return into;
 }
 
 /// Its field of view, on the main thread, where the scene's written.
@@ -337,43 +354,43 @@ fn writeFov(entity: W.EntityId, to: W.Camera) W.SceneError.Error!void {
 
 /// Any thread. The game has one screen, so only its own counts.
 fn switchTo(entity: W.EntityId, to: ?W.ActiveCameraOverride) W.SceneError.Error!void {
-    if (entity != W.game_entity) return;
-    {
-        lock.lockUncancelable(io);
-        defer lock.unlock(io);
-        wanted = if (to) |x| x.camera else null;
-    }
-    if (@atomicRmw(bool, &switch_posted, .Xchg, true, .acq_rel)) return;
-    if (switch_queue.table == null or !switch_queue.post(.init(&switch_queue, rechoose))) @atomicStore(bool, &switch_posted, false, .release);
+    if (entity == W.game_entity) want(if (to) |x| x.camera else null);
 }
 
-fn wantedNow() ?W.EntityId {
-    lock.lockUncancelable(io);
-    defer lock.unlock(io);
-    return wanted;
+fn want(camera: ?W.EntityId) void {
+    wanted_lock.lockUncancelable(io);
+    defer wanted_lock.unlock(io);
+    wanted = camera;
 }
 
-/// After an update, on the main thread.
-fn rechoose(_: *Skry.Queue) void {
-    @atomicStore(bool, &switch_posted, false, .release);
+/// The Camera asked for, while it's there. Main thread.
+fn wantedNow() ?@typeInfo(@typeInfo(@TypeOf(Scene.cameraOf)).@"fn".return_type.?).optional.child {
+    wanted_lock.lockUncancelable(io);
+    const camera = wanted;
+    wanted_lock.unlock(io);
+    const c = Scene.cameraOf(camera orelse return null) orelse return null;
+    return if (Engine.stillIs(c.camera, c.id)) c else null;
+}
+
+/// Whether what's turned now is by this, which Scene's hooks pass over. Main thread.
+pub fn isTurning() bool {
+    return turning;
+}
+
+var turning: bool = false;
+
+/// Draws the one asked for last, to the screen.
+fn show() void {
     if (std.Thread.getCurrentId() != Scene.main_id) return;
-    turn(wantedNow());
-}
-
-/// Shows `want` over the game's camera, or gives it back. Main thread.
-fn turn(want: ?W.EntityId) void {
-    const c = if (want) |e| Scene.cameraOf(e) else null;
-    if (c) |x| if (shown) |s| if (s.id == x.id) return;
-    giveBack();
-    const x = c orelse return;
-    if (!Engine.stillIs(x.camera, x.id)) return;
-    const b = U.Behaviour;
-    const at = Scene.ptr(U.Camera, x.camera);
-    // Turned before they're tracked, so the hook doesn't count it as the game's
-    const on = b.get_enabled(Scene.ptr(U.Behaviour, x.camera));
-    var s: Shown = .{ .handle = x.camera, .id = x.id, .on = on };
-    // Its texture comes off, so it draws to the screen, held so the collector leaves it be
-    const texture = targetOf(x.camera);
+    hide();
+    const c = wantedNow() orelse return;
+    turning = true;
+    defer turning = false;
+    const at = Scene.ptr(U.Camera, c.camera);
+    const switch_ = Scene.ptr(U.Behaviour, c.camera);
+    var s: Shown = .{ .handle = c.camera, .id = c.id, .on = U.Behaviour.get_enabled(switch_), .depth = U.Camera.get_depth(at) };
+    // Its texture comes off, held so the collector leaves it be
+    const texture = targetOf(c.camera);
     if (texture != .none) if (U.Camera.set_targetTexture_find()) |set| {
         s.hold = Engine.hold(texture);
         if (s.hold.table != null) {
@@ -381,58 +398,26 @@ fn turn(want: ?W.EntityId) void {
             set(at, null);
         }
     };
-    s.depth = raise(x.camera, x.id);
-    if (!on) b.set_enabled(Scene.ptr(U.Behaviour, x.camera), true);
+    U.Camera.set_depth(at, top_depth);
+    if (!s.on) U.Behaviour.set_enabled(switch_, true);
     shown = s;
-    @atomicStore(bool, &switched, true, .release);
 }
 
-/// Over every other camera, so it draws last and is what's seen. What it had, if it changed.
-fn raise(camera: Handle, id: u64) ?f32 {
-    const get = U.Camera.get_depth_find() orelse return null;
-    const set = U.Camera.set_depth_find() orelse return null;
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    const all = Scene.allCameras(arena.allocator()) catch return null;
-    const was = get(Scene.ptr(U.Camera, camera));
-    var top = was;
-    for (all) |c| if (c.id != id and Engine.stillIs(c.camera, c.id)) {
-        top = @max(top, get(Scene.ptr(U.Camera, c.camera)) + 1);
-    };
-    if (top == was) return null;
-    set(Scene.ptr(U.Camera, camera), top);
-    return was;
-}
-
-/// The shown one as it was, and as the game last asked. Main thread.
-fn giveBack() void {
-    // So the hook lets it through
-    @atomicStore(bool, &switched, false, .release);
+/// It's as the game has it again.
+fn hide() void {
     const s = shown orelse return;
+    if (std.Thread.getCurrentId() != Scene.main_id) return;
     shown = null;
     defer if (s.hold.table != null) s.hold.drop();
     if (!Engine.stillIs(s.handle, s.id)) return;
+    turning = true;
+    defer turning = false;
     const at = Scene.ptr(U.Camera, s.handle);
-    if (s.depth) |d| if (U.Camera.set_depth_find()) |set| set(at, d);
+    U.Camera.set_depth(at, s.depth);
     if (s.texture != .none) if (U.Camera.set_targetTexture_find()) |set| set(at, Scene.ptr(U.RenderTexture, s.texture));
     if (!s.on) U.Behaviour.set_enabled(Scene.ptr(U.Behaviour, s.handle), false);
 }
 
-fn giveBackNow(_: *u8) void {
-    giveBack();
-}
-
-/// For Scene's hooks, so they don't look at objects while nothing's turned.
-pub fn switching() bool {
-    return @atomicLoad(bool, &switched, .acquire);
-}
-
-/// From Scene's hook on `Behaviour.set_enabled`, before the call: the value it gets instead. Main thread.
-pub fn enabling(id: u64, value: usize) usize {
-    const on = @as(u8, @truncate(value)) != 0;
-    if (shown) |*s| if (s.id == id) {
-        s.on = on;
-        return (value & ~@as(usize, 0xff)) | 1;
-    };
-    return value;
+fn hideNow(_: *u8) void {
+    hide();
 }

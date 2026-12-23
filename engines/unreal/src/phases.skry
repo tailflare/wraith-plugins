@@ -1,0 +1,16 @@
+//! Where Unreal is in a frame, beyond Wraith's `Update`.
+
+namespace UnrealPlugin;
+use Wraith;
+
+/// The scene is read, right after the game's update.
+[Phase(Game, after: Update)] struct ReadScene;
+
+/// The camera's worked out, and edits to it are on till Unreal has it.
+[Phase(Game)] struct WriteCamera;
+
+/// Animates one entity's mesh, on any of Unreal's threads, several at once.
+[Pipeline] struct Skinning { entity: EntityId }
+
+/// Its bones are just worked out, so poses are written over them.
+[Phase(Skinning)] struct WriteBones;

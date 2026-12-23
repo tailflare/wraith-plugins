@@ -1,4 +1,4 @@
-//! Finds what plugins declare with `Unity.Unity`, called through code made at run time.
+//! Finds what plugins declare with `UnityPlugin.Unity`, called through code made at run time.
 
 const std = @import("std");
 const Engine = @import("Engine.zig");
@@ -6,13 +6,12 @@ const log = @import("log.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
-const Scheme = @import("unity").Unity.Unity;
+const Scheme = @import("unityplugin").UnityPlugin.Unity;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
 const Handle = Engine.Handle;
 const gpa = memory.allocator;
-const io = @import("io.zig").io;
 
 const Finding = @This();
 
@@ -22,11 +21,6 @@ held: Skry.Owned = .none,
 /// The game's, which has Unity's engine.
 runtime: W.ManagedRuntime = .none,
 
-/// What was made for each plugin, under `lock`.
-made: std.ArrayList(*Made) = .empty,
-
-lock: std.Io.Mutex = .init,
-
 /// Each class a `string` named, as Unity's calls take it. The main thread's.
 classes: std.StringHashMapUnmanaged(Engine.TypeArg) = .empty,
 
@@ -34,15 +28,13 @@ classes: std.StringHashMapUnmanaged(Engine.TypeArg) = .empty,
 pub fn start(f: *Finding, given: W.Api, runtime: W.ManagedRuntime) void {
     f.api = given;
     f.runtime = runtime;
-    f.held = given.plugins().locate("Unity.Unity", .from(f));
-    if (f.held.table == null) log.write(.err, "Can't find what plugins declare with Unity.Unity", .{});
+    f.held = given.plugins().locate("UnityPlugin.Unity", .from(f));
+    if (f.held.table == null) log.write(.err, "Can't find what plugins declare with UnityPlugin.Unity", .{});
 }
 
 pub fn stop(f: *Finding) void {
     if (f.held.table != null) f.held.drop();
     f.held = .none;
-    for (f.made.items) |m| m.destroy();
-    f.made.clearAndFree(gpa);
     var keys = f.classes.keyIterator();
     while (keys.next()) |k| gpa.free(k.*);
     f.classes.clearAndFree(gpa);
@@ -131,16 +123,13 @@ const Plan = struct {
     native: bool = true,
 };
 
-/// One declaration's call, made for a plugin.
+/// One declaration's call. Wraith drops it.
 const Made = struct {
     finding: *Finding,
 
-    /// Copies.
-    user: []const u8,
-
+    /// A copy.
     decl: []const u8,
 
-    stub: W.CallStub = .none,
     caller: W.Caller = .none,
     plan: Plan,
     inputs: []Input,
@@ -170,30 +159,28 @@ const Made = struct {
     }
 
     fn destroy(m: *Made) void {
-        if (m.stub.table != null) m.stub.drop();
         if (m.caller.table != null) m.caller.drop();
         m.text.deinit(gpa);
         m.handles.deinit(gpa);
         m.items.deinit(gpa);
         m.bytes.deinit(gpa);
         gpa.free(m.inputs);
-        gpa.free(m.user);
         gpa.free(m.decl);
         gpa.destroy(m);
     }
 };
 
-pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) skry.Opt(usize) {
+pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) skry.Opt(W.Found) {
     const scheme: *const Scheme = @ptrCast(@alignCast(where));
     // Called as it's declared, so it's Unity's own code
     if (scheme.exact.get() orelse false) {
-        for (scheme.names.slice()) |n| if (exactAt(f.runtime, n.slice())) |at| return .from(at);
+        for (scheme.names.slice()) |n| if (exactAt(f.runtime, n.slice())) |at| return .from(W.Found.of(.{ .address = at }));
         log.write(.debug, "This Unity has none of {s}'s calls", .{found.decl.slice()});
-        return .from(@as(usize, 0));
+        return .from(W.Found.of(.nowhere));
     }
     // Till it's known how this Unity takes objects
     const b = Engine.current() orelse return .none;
-    return .from(f.find(b, found, scheme));
+    return .from(W.Found.of(if (f.find(b, found, scheme)) |m| .{ .call = .{ .run = .owned(m, call, Made.destroy) } } else .nowhere));
 }
 
 /// A native function, like `UnityEngine.Time::get_frameCount`, or a C# method's compiled code, like `UnityEngine.Camera:FireOnPreCull`.
@@ -202,21 +189,21 @@ fn exactAt(runtime: W.ManagedRuntime, name: []const u8) ?usize {
     return runtime.entry(name) catch null;
 }
 
-fn find(f: *Finding, b: *const Engine.Bindings, found: W.Located, scheme: *const Scheme) usize {
+fn find(f: *Finding, b: *const Engine.Bindings, found: W.Located, scheme: *const Scheme) ?*Made {
     const decl = found.decl.slice();
     const params = found.params.slice();
     const result = kindOf(found.result, true) orelse {
         log.write(.err, "{s}: Unity's calls can't give a {s}", .{ decl, found.result.type.slice() });
-        return 0;
+        return null;
     };
     var kinds: std.ArrayList(Kind) = .empty;
     defer kinds.deinit(gpa);
     for (params) |p| {
         const k = kindOf(p, false) orelse {
             log.write(.err, "{s}: Unity's calls can't take a {s}", .{ decl, p.type.slice() });
-            return 0;
+            return null;
         };
-        kinds.append(gpa, k) catch return 0;
+        kinds.append(gpa, k) catch return null;
     }
     for (scheme.names.slice()) |n| {
         const full = n.slice();
@@ -227,31 +214,11 @@ fn find(f: *Finding, b: *const Engine.Bindings, found: W.Located, scheme: *const
         const p = plan(b, full[0..split], full[split + 2 ..], kinds.items, result) orelse continue;
         return f.make(found, kinds.items, result, p) catch |err| {
             log.write(.err, "{s}: can't call Unity's {s}: {t}", .{ decl, full, err });
-            return 0;
+            return null;
         };
     }
     log.write(.debug, "This Unity has none of {s}'s calls", .{decl});
-    return 0;
-}
-
-pub fn forget(f: *Finding, plugin: []const u8) void {
-    var going: std.ArrayList(*Made) = .empty;
-    defer going.deinit(gpa);
-    {
-        f.lock.lockUncancelable(io);
-        defer f.lock.unlock(io);
-        var i: usize = 0;
-        while (i < f.made.items.len) {
-            const m = f.made.items[i];
-            if (!std.mem.eql(u8, m.user, plugin)) {
-                i += 1;
-                continue;
-            }
-            _ = f.made.swapRemove(i);
-            going.append(gpa, m) catch m.destroy();
-        }
-    }
-    for (going.items) |m| m.destroy();
+    return null;
 }
 
 /// How this Unity has `class::name`, called with `params` and giving `result`, or null if it hasn't.
@@ -301,7 +268,7 @@ fn plan(b: *const Engine.Bindings, class: []const u8, name: []const u8, params: 
     }
 }
 
-fn make(f: *Finding, found: W.Located, kinds: []const Kind, result: Kind, p: Plan) !usize {
+fn make(f: *Finding, found: W.Located, kinds: []const Kind, result: Kind, p: Plan) !*Made {
     const params = found.params.slice();
     var inputs: std.ArrayList(Input) = .empty;
     defer inputs.deinit(gpa);
@@ -317,9 +284,8 @@ fn make(f: *Finding, found: W.Located, kinds: []const Kind, result: Kind, p: Pla
     if (p.shape.drop) _ = inputs.pop();
 
     const m = try gpa.create(Made);
-    m.* = .{ .finding = f, .user = "", .decl = "", .plan = p, .inputs = &.{}, .result = result, .result_size = found.result.size, .stride = if (found.result.items.get()) |x| x.stride else 0 };
+    m.* = .{ .finding = f, .decl = "", .plan = p, .inputs = &.{}, .result = result, .result_size = found.result.size, .stride = if (found.result.items.get()) |x| x.stride else 0 };
     errdefer m.destroy();
-    m.user = try gpa.dupe(u8, found.plugin.slice());
     m.decl = try gpa.dupe(u8, found.decl.slice());
     m.inputs = try inputs.toOwnedSlice(gpa);
 
@@ -345,13 +311,8 @@ fn make(f: *Finding, found: W.Located, kinds: []const Kind, result: Kind, p: Pla
         .object, .text, .list, .slots, .values => if (m.byRef()) "void" else "usize",
         .class => unreachable,
     };
-    const code = f.api.code();
-    m.caller = try code.caller(.{ .params = .from(raw.items), .result = .from(gives), .plugin = found.plugin });
-    m.stub = try code.stub(found.plugin.slice(), found.decl.slice(), .init(m, call));
-    f.lock.lockUncancelable(io);
-    defer f.lock.unlock(io);
-    try f.made.append(gpa, m);
-    return m.stub.address();
+    m.caller = try f.api.code().caller(.{ .params = .from(raw.items), .result = .from(gives), .plugin = found.plugin });
+    return m;
 }
 
 /// `name` as Unity's calls take a class, or none.

@@ -1,0 +1,71 @@
+namespace UnityPlugin;
+use Wraith;
+
+/// How a camera sees, as the game has it or as it's changed.
+[Component(live), Needs(Wraith.Camera), Label("Unity camera"), Icon("aperture")]
+struct CameraLens {
+    /// Without perspective, so far things look as big as near ones.
+    orthographic: bool,
+
+    /// Half of how much of the world fits up and down, when orthographic.
+    [Range(min: 0.01), Unit("m")]
+    size: f32,
+
+    /// How close things can be before they're cut away.
+    [Range(min: 0.001), Unit("m")]
+    nearClip: f32,
+}
+
+/// What's done to a camera's picture, as the game has it or as it's changed. It shows while the camera's drawn.
+[Component(live), Needs(Wraith.Camera), Label("Post-processing"), Icon("sliders-horizontal")]
+struct CameraLook {
+    [Range(-6, 6), Step(0.05), Unit("EV")]
+    exposure: f32,
+
+    [Range(-100, 100), Step(1)]
+    temperature: f32,
+
+    [Range(-100, 100), Step(1)]
+    tint: f32,
+
+    [Range(-100, 100), Step(1)]
+    saturation: f32,
+
+    [Range(-100, 100), Step(1)]
+    contrast: f32,
+
+    [Range(-180, 180), Step(1), Unit("°")]
+    hue: f32,
+
+    [Range(0, 1), Step(0.01)]
+    vignette: f32,
+
+    [Range(0, 10), Step(0.01)]
+    bloom: f32,
+
+    [Range(0, 1), Step(0.01)]
+    filmGrain: f32,
+
+    [Range(0, 1), Step(0.01)]
+    chromaticAberration: f32,
+
+    [Range(0, 1), Step(0.01)]
+    motionBlur: f32,
+
+    [Range(-1, 1), Step(0.01)]
+    lensDistortion: f32,
+
+    /// Blurs what's nearer or farther than the focus distance.
+    depthOfField: bool,
+
+    [Range(min: 0.1), Step(0.1), Unit("m")]
+    focusDistance: f32,
+
+    /// The f-stop. Lower blurs more.
+    [Range(1, 32), Step(0.1)]
+    aperture: f32,
+
+    /// Longer blurs more.
+    [Range(1, 300), Step(1), Unit("mm")]
+    focalLength: f32,
+}

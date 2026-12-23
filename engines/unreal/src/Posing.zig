@@ -15,7 +15,7 @@ const Speed = @import("Speed.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
 const math = @import("wraith_math").Wraith.Math;
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -33,14 +33,15 @@ const retry_every = 60;
 /// Skeletons listed before an update, as each is a few calls a bone.
 const builds_at_once = 4;
 
-/// Writes remembered for each bone, as Unreal swaps its arrays.
-const wrote_most = 4;
+/// How often it's animated after its override's gone, as Unreal swaps its arrays and each may have the pose.
+const rounds_after = 4;
 
 var api: W.Api = .none;
 var scene: W.Scene = .none;
 var ue: *const Reflection = undefined;
 var maps: [4]Skry.Owned = @splat(.none);
-var applied: [2]Skry.Owned = @splat(.none);
+var applied: Skry.Owned = .none;
+var skinning: W.ProvidedPipeline(U.Skinning) = .none;
 
 /// Builds skeletons and learns where bones are, before the next update.
 var queue: Skry.Queue = .none;
@@ -52,20 +53,25 @@ var found: Found = .{};
 var native_hook: W.Hook = .none;
 var native: W.Detour(PostEvaluateFn) = undefined;
 
-/// A skeleton or pose was asked for, so where bones are is learned.
-var wanted: bool = false;
-
 /// Characters and those posed, under `lock`. Only the game thread adds or removes.
 var lock: std.Io.Mutex = .init;
 
 var characters: std.AutoHashMapUnmanaged(W.EntityId, *Character) = .empty;
 var posed: std.array_hash_map.Auto(W.EntityId, void) = .empty;
-var blended: std.array_hash_map.Auto(W.EntityId, void) = .empty;
 
 /// Holds the posed meshes each update, while any are posed or held, under `holding`.
 var each_update: Skry.Owned = .none;
 
 var holding: std.Io.Mutex = .init;
+
+/// Held while bones are posed, on whichever thread animated them, and while what that uses changes. Taken before `lock`.
+var applying: std.Io.Mutex = .init;
+
+/// Some mesh is posed or being put back, so events off the game thread matter.
+var is_holding: bool = false;
+
+/// For `restore`, under `applying`.
+var worlds: std.ArrayList(Mat4d) = .empty;
 
 // Game thread only from here down
 
@@ -80,21 +86,13 @@ var meshes: std.AutoHashMapUnmanaged(usize, Mesh) = .empty;
 /// Those animated since the last update, for learning.
 var animated: std.ArrayList(Live) = .empty;
 
-var input: std.ArrayList(Mat4d) = .empty;
 var held_wanted: std.ArrayList(Live) = .empty;
-var stales: std.ArrayList(bool) = .empty;
-var worlds: std.ArrayList(Mat4d) = .empty;
-var weights: std.ArrayList(f64) = .empty;
-var weights_in: std.ArrayList(f64) = .empty;
 
 const Found = struct {
     /// `SkeletalMeshComponent`.
     skeletal: usize = 0,
 
     skinned: usize = 0,
-
-    anim_instance: usize = 0,
-    leader: ?usize = null,
 
     /// `BlueprintPostEvaluateAnimation`'s name, by index, or 0 where the native one's hooked.
     post_evaluate: u32 = 0,
@@ -147,16 +145,11 @@ const Character = struct {
     /// Its skeleton was read before it was built.
     asked: bool = false,
 
-    /// No longer blended, so what was set is handed back.
-    unblend: bool = false,
+    /// Where its mesh is, or was at the last update off the game thread. Under `applying`.
+    to_world: ?Mat4d = null,
 
-    /// Each bone as the game last set it, in mesh space. Game thread only.
-    base: []Mat4d = &.{},
-
-    /// Hashes of the last writes into each bone. Game thread only.
-    wrote: [][wrote_most]u64 = &.{},
-
-    ring: u8 = 0,
+    /// Rounds left that may still have a pose to take off. Under `applying`.
+    left: u8 = 0,
 
     fn destroy(c: *Character) void {
         for (&c.built_in) |*x| x.deinit();
@@ -177,31 +170,35 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
     ue.findIn("/Script/Engine", &.{ "AnimInstance", "MeshComponent", "SkinnedMeshComponent", "SkeletalMeshComponent", "SkeletalMesh" }, &classes);
     const anim, const mesh, const skinned, const skeletal, const skeletal_mesh = classes;
     if (anim == 0 or mesh == 0 or skinned == 0 or skeletal == 0) return log.write(.err, "Unreal's skeletal meshes aren't there, so nothing can be posed", .{});
-    const anim_at = declared(U.Posing.animInstance_find) orelse return log.write(.err, "Unreal's AnimScriptInstance isn't there, so nothing can be posed", .{});
+    const anim_place = U.SkeletalMeshComponent.AnimScriptInstance_place_find() orelse return log.write(.err, "Unreal's AnimScriptInstance isn't there, so nothing can be posed", .{});
     const s = U.SkinnedMeshComponent;
     if (s.GetNumBones_find() == null or s.GetBoneName_find() == null or s.GetParentBone_find() == null or U.SceneComponent.K2_GetComponentToWorld_find() == null)
         return log.write(.err, "Unreal's bones can't be listed, so nothing can be posed", .{});
-    found = .{ .skeletal = skeletal, .skinned = skinned, .anim_instance = anim_at, .leader = declared(U.Posing.leader_find) };
+    found = .{ .skeletal = skeletal, .skinned = skinned };
     if (ue.functionNamed(anim, "BlueprintPostEvaluateAnimation")) |f| {
         found.post_evaluate = (ue.readName(f + object.name) orelse return).index;
-    } else if (!hookNative(skeletal, anim_at)) return;
+    } else if (!hookNative(skeletal, anim_place.offset)) return;
     queue = given.phases().queue(W.Update, .before);
+    skinning = given.phases().providePipeline(U.Skinning);
+    const poses = scene.components(W.Pose).map(.from(readPose));
+    const weights = scene.components(W.BlendWeights).map(.from(readWeights));
     maps = .{
-        scene.components(W.Skeleton).map(.from(readSkeleton), .none, .none),
-        scene.components(W.Pose).map(.from(readPose), .none, .none),
-        scene.components(W.BlendShapes).map(.from(readShapes), .none, .none),
-        scene.components(W.BlendWeights).map(.from(readWeights), .none, .none),
+        scene.components(W.Skeleton).map(.from(readSkeleton)).asOwned(),
+        poses.asOwned(),
+        scene.components(W.BlendShapes).map(.from(readShapes)).asOwned(),
+        weights.asOwned(),
     };
-    applied[0] = scene.components(W.SkeletonOverride).apply(.from(pose));
+    if (poses.table != null) poses.apply(U.WriteBones, .on, .from(writePose)) catch {};
+    applied = scene.components(W.SkeletonOverride).apply(.from(posing));
     if (canBlend()) {
-        applied[1] = scene.components(W.BlendShapesOverride).apply(.from(blend));
+        // Unreal's functions can only be called on the game thread
+        if (weights.table != null) weights.apply(W.Update, .after, .from(writeWeights)) catch {};
     } else log.write(.info, "Unreal's morph targets can't be set, so blend shapes stay the game's", .{});
-    Holding.start(ue, skinned, found.leader);
-    Animation.start(given, ue, anim_at);
+    const main = given.memory().main();
+    Holding.start(ue, skinned, sizeOf(skeletal), .{ .start = main.base, .end = main.base + main.size });
+    Animation.start(given, ue);
     const layout: Bones.Layout = .{ .doubles = ue.layout.doubles };
-    if (skeletal_mesh != 0) if (declared(U.Posing.asset_find)) |at| {
-        ref_pose = RefPose.init(ue, layout, at, skeletal_mesh);
-    };
+    if (skeletal_mesh != 0 and U.SkinnedMeshComponent.SkinnedAsset_place_find() != null) ref_pose = RefPose.init(ue, layout, skeletal_mesh);
     // Last, as meshes join once it's there
     bones = .{
         .ue = ue,
@@ -245,16 +242,16 @@ pub fn stop() void {
         each_update = .none;
     }
     Animation.drop();
-    for (&applied) |*x| {
-        if (x.table != null) x.drop();
-        x.* = .none;
-    }
+    if (applied.table != null) applied.drop();
+    applied = .none;
     for (&maps) |*m| {
         if (m.table != null) m.drop();
         m.* = .none;
     }
     if (native_hook.table != null) native_hook.drop();
     native_hook = .none;
+    if (skinning.table != null) skinning.drop();
+    skinning = .none;
     // After what posts to it, waiting out a `between` still running
     if (queue.table != null) queue.drop();
     queue = .none;
@@ -264,7 +261,6 @@ pub fn stop() void {
         api.tasks().within(W.Update, .after, .init(&nothing, putBack)) catch |err|
             log.write(.warn, "Posed bones are left as they were, as {t}", .{err});
     }
-    @atomicStore(bool, &wanted, false, .release);
 }
 
 /// After the loop's stopped, so its hook no longer reads what's freed.
@@ -277,11 +273,9 @@ pub fn deinit() void {
     characters = .empty;
     posed.deinit(gpa);
     posed = .empty;
-    blended.deinit(gpa);
-    blended = .empty;
     meshes.deinit(gpa);
     meshes = .empty;
-    inline for (.{ &animated, &input, &held_wanted, &stales, &worlds, &weights, &weights_in }) |list| {
+    inline for (.{ &animated, &held_wanted, &worlds }) |list| {
         list.deinit(gpa);
         list.* = .empty;
     }
@@ -293,7 +287,11 @@ pub fn deinit() void {
 fn putBack(_: *u8) void {
     var each = characters.valueIterator();
     while (each.next()) |c| if (ue.objects.isAt(c.*.mesh.component, c.*.mesh.slot)) {
-        restore(c.*);
+        {
+            applying.lockUncancelable(io);
+            defer applying.unlock(io);
+            restore(c.*);
+        }
         handBack(c.*);
     };
     Holding.releaseAll();
@@ -303,12 +301,7 @@ fn putBack(_: *u8) void {
 /// Whether a bone may still have what posing wrote. Game thread or stopped.
 fn anyWritten() bool {
     var each = characters.valueIterator();
-    while (each.next()) |c| if (edited(c.*)) return true;
-    return false;
-}
-
-fn edited(c: *const Character) bool {
-    for (c.wrote) |w| if (std.mem.findNone(u64, &w, &.{0}) != null) return true;
+    while (each.next()) |c| if (c.*.left > 0) return true;
     return false;
 }
 
@@ -336,10 +329,9 @@ fn onNative(anim_instance: usize) callconv(skry.thiscall) void {
 /// An anim instance has animated its mesh, which is live, so it's read plainly.
 fn evaluated(anim_instance: usize) void {
     const b = if (bones) |*b| b else return;
-    if (!Loop.onGameThread()) return;
+    if (!Loop.onGameThread()) return evaluatedElsewhere(b, anim_instance);
     if (Animation.isActive()) wake();
-    const mem = ue.mem;
-    const component = mem.live(usize, anim_instance + ue.outerAt());
+    const component = ue.mem.live(usize, anim_instance + ue.outerAt());
     if (component == 0) return;
     const entry = meshes.getOrPut(gpa, component) catch return;
     // A new one, or another at a freed one's address
@@ -348,11 +340,13 @@ fn evaluated(anim_instance: usize) void {
     const m = entry.value_ptr;
     if (m.skip) return;
     // Linked and post-process instances get this too, only the main one counts
-    if (mem.live(usize, component + found.anim_instance) != anim_instance) return;
+    const skeletal: *U.SkeletalMeshComponent = @ptrFromInt(component);
+    if (@intFromPtr(skeletal.AnimScriptInstance()) != anim_instance) return;
     // Draws a leader's bones, so the leader's posed instead
-    if (found.leader) |at| if (mem.live(i32, component + at) >= 0 and mem.live(i32, component + at + 4) != 0) return;
+    if (Holding.leaderOf(component)) |leader| if (leader.index >= 0 and leader.serial != 0) return;
     b.animated(component);
-    if ((!b.ready() or b.learningRequired()) and @atomicLoad(bool, &wanted, .acquire)) {
+    // Learned before anything's posed, as nothing animates once it's paused
+    if (!b.ready() or b.learningRequired()) {
         animated.append(gpa, .{ .component = component, .slot = m.slot }) catch {};
         wake();
     }
@@ -366,8 +360,40 @@ fn evaluated(anim_instance: usize) void {
         @atomicStore(bool, &c.rebuild, true, .release);
         wake();
     };
-    if (b.ready()) if (wants.character) |c| if (wants.posed or edited(c)) poseOne(b, c, wants.posed) catch {};
-    if (wants.blended) blendOne(m.entity, anim_instance) catch {};
+    if (b.ready()) if (wants.character) |c| {
+        applying.lockUncancelable(io);
+        defer applying.unlock(io);
+        if (!wants.posed and c.left == 0) return;
+        c.to_world = toWorld(c.mesh.component) orelse return;
+        poseIn(c, wants.posed);
+    };
+}
+
+/// As `evaluated`, on a worker, as some games animate there while paused. Unreal's functions can't be called here.
+fn evaluatedElsewhere(b: *const Bones, anim_instance: usize) void {
+    if (!@atomicLoad(bool, &is_holding, .acquire) or !b.ready()) return;
+    const component = ue.mem.live(usize, anim_instance + ue.outerAt());
+    applying.lockUncancelable(io);
+    defer applying.unlock(io);
+    // Only one that's a character is surely a skeletal mesh
+    const c, const is_posed = c: {
+        lock.lockUncancelable(io);
+        defer lock.unlock(io);
+        var each = characters.valueIterator();
+        while (each.next()) |c| if (c.*.mesh.component == component and c.*.built) break :c .{ c.*, posed.contains(c.*.entity) };
+        return;
+    };
+    const skeletal: *U.SkeletalMeshComponent = @ptrFromInt(component);
+    if (@intFromPtr(skeletal.AnimScriptInstance()) != anim_instance) return;
+    if ((is_posed or c.left > 0) and c.to_world != null) poseIn(c, is_posed);
+}
+
+/// Has Wraith put its pose on, or take off what's left of it. Under `applying`.
+fn poseIn(c: *Character, is_posed: bool) void {
+    if (skinning.table == null) return;
+    c.left = if (is_posed) rounds_after else c.left - 1;
+    skinning.begin(.{ .entity = c.entity });
+    skinning.end();
 }
 
 /// Makes `component` its actor's skeleton, if the actor's in the scene and hasn't one.
@@ -398,11 +424,11 @@ fn join(component: usize, m: *Mesh) ?W.EntityId {
 }
 
 /// Its character once built, which only the game thread removes.
-fn overridden(entity: W.EntityId) struct { posed: bool, blended: bool, character: ?*Character } {
+fn overridden(entity: W.EntityId) struct { posed: bool, character: ?*Character } {
     lock.lockUncancelable(io);
     defer lock.unlock(io);
     const c = characters.get(entity);
-    return .{ .posed = posed.contains(entity), .blended = blended.contains(entity), .character = if (c != null and c.?.built) c else null };
+    return .{ .posed = posed.contains(entity), .character = if (c != null and c.?.built) c else null };
 }
 
 /// Has `between` run before the next update, once however often it's asked. Any thread.
@@ -415,7 +441,6 @@ pub fn wake() void {
 fn between(_: *Skry.Queue) void {
     @atomicStore(bool, &posted, false, .release);
     unhold();
-    unblendAll();
     buildAsked();
     forgetGone();
     Animation.between();
@@ -434,23 +459,32 @@ fn between(_: *Skry.Queue) void {
     b.learn(live.items, first);
 }
 
-/// Bones posing wrote, put back as the game set them. Game thread, mesh live.
+/// Takes its pose off, as nothing may animate it again. Game thread, mesh live, under `applying`.
 fn restore(c: *Character) void {
+    if (c.left == 0) return;
+    c.left = 0;
     const b = if (bones) |*b| b else return;
+    const to_world = c.to_world orelse return;
+    const from_world = to_world.inverse() orelse return;
     const size = b.layout.size();
+    worlds.resize(gpa, c.map.len) catch return;
     for ([_]?Bones.Array{ b.drawn(c.mesh.component), b.justAnimated(c.mesh.component) }) |got| {
         const array = got orelse continue;
         if (array.count != c.total) continue;
-        for (c.base, c.wrote, c.map) |base, wrote, k| {
-            const at = array.data + k * size;
-            if (std.mem.findScalar(u64, &wrote, hashOf(at, size)) != null) b.layout.write(at, base);
-        }
+        for (worlds.items, c.map) |*m, k| m.* = b.layout.read(array.data + k * size).mul(to_world);
+        scene.unpose(c.entity, to_world, worlds.items);
+        writeBones(b, c, array, worlds.items, from_world);
     }
-    for (c.wrote) |*w| w.* = @splat(0);
 }
 
-fn hashOf(at: usize, size: usize) u64 {
-    return std.hash.Wyhash.hash(0, @as([*]const u8, @ptrFromInt(at))[0..size]);
+/// Only those that aren't there already.
+fn writeBones(b: *const Bones, c: *const Character, array: Bones.Array, to: []const Mat4d, from_world: Mat4d) void {
+    const size = b.layout.size();
+    for (to, c.map) |world, k| {
+        const at = array.data + k * size;
+        const want = world.mul(from_world);
+        if (!want.approxEql(b.layout.read(at), 1e-5)) b.layout.write(at, want);
+    }
 }
 
 /// Characters whose mesh has gone. Their entities went with their actors.
@@ -468,12 +502,14 @@ fn forgetGone() void {
         for (gone.items) |c| {
             _ = characters.remove(c.entity);
             _ = posed.swapRemove(c.entity);
-            _ = blended.swapRemove(c.entity);
         }
     }
     for (gone.items) |c| {
         _ = meshes.remove(c.mesh.component);
         Animation.forget(c.entity);
+        // One that's still posed elsewhere is done first
+        applying.lockUncancelable(io);
+        defer applying.unlock(io);
         c.destroy();
     }
 }
@@ -519,11 +555,9 @@ fn buildAsked() void {
             log.write(.warn, "Can't list a skeleton's blend shapes: {t}", .{err});
             break :shapes &.{};
         };
-        // Bones still holding a write go back first, as they're listed afresh
+        applying.lockUncancelable(io);
+        // Off first, as they're listed afresh
         if (!first) restore(c);
-        c.base = a.alloc(Mat4d, got.bones.len) catch continue;
-        c.wrote = a.alloc([wrote_most]u64, got.bones.len) catch continue;
-        for (c.wrote) |*w| w.* = @splat(0);
         c.map = got.map;
         c.total = got.total;
         c.required = got.required;
@@ -535,6 +569,7 @@ fn buildAsked() void {
             c.side ^= 1;
             c.built = true;
         }
+        applying.unlock(io);
         scene.components(W.Skeleton).reread(c.entity);
         if (!first) continue;
         if (c.shapes.len > 0) {
@@ -549,8 +584,6 @@ fn buildAsked() void {
 /// Morph targets of its mesh and its followers. Game thread.
 fn shapesOf(c: *Character) error{OutOfMemory}![]const W.BlendShape {
     if (!canBlend()) return &.{};
-    const asset_at = declared(U.Posing.asset_find) orelse return &.{};
-    const targets_at = declared(U.Posing.morphTargets_find) orelse return &.{};
     const a = c.arena.allocator();
     var components: std.ArrayList(usize) = .empty;
     defer components.deinit(gpa);
@@ -572,16 +605,12 @@ fn shapesOf(c: *Character) error{OutOfMemory}![]const W.BlendShape {
     var morphs: std.ArrayList(Morph) = .empty;
     var buf: [Reflection.Names.text_most]u8 = undefined;
     for (components.items) |x| {
-        const asset = ue.mem.live(usize, x + asset_at);
-        if (asset == 0) continue;
-        const list = ue.mem.live(Reflection.TArray, asset + targets_at);
-        const data = @intFromPtr(list.data);
-        if (data == 0 or list.num <= 0) continue;
-        const mesh = try a.dupe(u8, ue.nameOfLive(asset, &buf) orelse "?");
-        for (0..@intCast(list.num)) |i| {
-            const target = ue.mem.live(usize, data + i * @sizeOf(usize));
-            if (target == 0) continue;
-            const name = try a.dupe(u8, ue.nameOfLive(target, &buf) orelse continue);
+        const asset = U.SkinnedMeshComponent.SkinnedAsset(@ptrFromInt(x)) orelse continue;
+        const targets = Reflection.itemsOf(asset.MorphTargets());
+        if (targets.len == 0) continue;
+        const mesh = try a.dupe(u8, ue.nameOfLive(@intFromPtr(asset), &buf) orelse "?");
+        for (targets) |target| {
+            const name = try a.dupe(u8, ue.nameOfLive(@intFromPtr(target orelse continue), &buf) orelse continue);
             const key = try std.fmt.allocPrint(a, "{x}/{s}", .{ x, name });
             try shapes.append(a, .{ .id = parts.addPart(c.entity, .of(.{ .text = .from(key) })), .name = .from(name), .mesh = .from(mesh) });
             try morphs.append(a, .{ .mesh = .{ .component = x, .slot = ue.objects.slotOf(x) }, .name = name });
@@ -593,7 +622,7 @@ fn shapesOf(c: *Character) error{OutOfMemory}![]const W.BlendShape {
 
 fn canBlend() bool {
     return U.SkeletalMeshComponent.SetMorphTarget_find() != null and U.AnimInstance.GetCurveValue_find() != null and
-        declared(U.Posing.asset_find) != null and declared(U.Posing.morphTargets_find) != null;
+        U.SkinnedMeshComponent.SkinnedAsset_place_find() != null and U.SkeletalMesh.MorphTargets_place_find() != null;
 }
 
 /// Its bones by name, each after its parent, as Unreal lists them. Game thread.
@@ -672,60 +701,37 @@ fn numBones(component: usize) ?u32 {
 
 // Applying
 
-fn blend(entity: W.EntityId, to: ?W.BlendShapesOverride) W.SceneError.Error!void {
-    {
-        lock.lockUncancelable(io);
-        defer lock.unlock(io);
-        if (to != null) {
-            blended.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to blend entity {d}", .{@backingInt(entity)});
-            return;
-        }
-        _ = blended.swapRemove(entity);
-        const c = characters.get(entity) orelse return;
-        c.unblend = true;
-    }
-    wake();
-}
-
-/// Hands back what's no longer blended.
-fn unblendAll() void {
-    var each = characters.valueIterator();
-    while (each.next()) |c| {
-        const was = was: {
-            lock.lockUncancelable(io);
-            defer lock.unlock(io);
-            defer c.*.unblend = false;
-            break :was c.*.unblend and !blended.contains(c.*.entity);
-        };
-        if (was and ue.objects.isAt(c.*.mesh.component, c.*.mesh.slot)) handBack(c.*);
-    }
-}
-
 fn handBack(c: *Character) void {
     for (c.morphs) |*m| setMorph(m, null);
 }
 
-/// The animation's weights through Wraith, changes set over them. Game thread.
-fn blendOne(entity: W.EntityId, anim_instance: usize) error{OutOfMemory}!void {
-    const c = c: {
-        lock.lockUncancelable(io);
-        defer lock.unlock(io);
-        const c = characters.get(entity) orelse return;
-        if (!c.built or c.morphs.len == 0) return;
-        break :c c;
-    };
-    const n = c.morphs.len;
-    try weights.resize(gpa, n);
-    try weights_in.resize(gpa, n);
-    for (c.morphs, weights_in.items) |m, *w| w.* = weightOf(m, anim_instance);
-    @memcpy(weights.items, weights_in.items);
-    const any = scene.blend(entity, weights.items);
-    for (c.morphs, weights.items, weights_in.items) |*m, w, was| setMorph(m, if (any and w != was) @floatCast(w) else null);
+/// Sets those that aren't as they're animated, and hands back the rest.
+fn writeWeights(entity: W.EntityId, to: W.BlendWeights) W.SceneError.Error!void {
+    if (!Loop.onGameThread()) return error.Failed;
+    const c = weighed(entity) orelse return;
+    const anim_instance = animOf(c.mesh);
+    const weights = to.weights.items();
+    if (anim_instance == 0 or weights.len != c.morphs.len) return;
+    for (c.morphs, weights) |*m, w| setMorph(m, if (@abs(w - weightOf(m.*, anim_instance)) > 1e-6) @floatCast(w) else null);
+}
+
+/// The character of `entity`, if it has shapes and its mesh is there. Game thread only.
+fn weighed(entity: W.EntityId) ?*Character {
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
+    const c = characters.get(entity) orelse return null;
+    return if (c.built and c.morphs.len > 0 and ue.objects.isAt(c.mesh.component, c.mesh.slot)) c else null;
+}
+
+/// The main one of a `SkeletalMeshComponent`, or 0. Game thread only.
+pub fn animOf(mesh: Live) usize {
+    if (!ue.objects.isAt(mesh.component, mesh.slot)) return 0;
+    return @intFromPtr(U.SkeletalMeshComponent.AnimScriptInstance(@ptrFromInt(mesh.component)));
 }
 
 /// From its mesh's animation, else the body's.
 fn weightOf(m: Morph, body: usize) f64 {
-    const anim = if (ue.objects.isAt(m.mesh.component, m.mesh.slot)) ue.mem.live(usize, m.mesh.component + found.anim_instance) else 0;
+    const anim = animOf(m.mesh);
     return curve(if (anim != 0) anim else body, m.name);
 }
 
@@ -741,12 +747,12 @@ fn setMorph(m: *Morph, value: ?f32) void {
     U.SkeletalMeshComponent.SetMorphTarget(@ptrFromInt(m.mesh.component), .from(m.name), value orelse 0, value == null).check() catch {};
 }
 
-fn pose(entity: W.EntityId, to: ?W.SkeletonOverride) W.SceneError.Error!void {
+/// A posed mesh has to animate, whatever the game's doing.
+fn posing(entity: W.EntityId, to: ?W.SkeletonOverride) W.SceneError.Error!void {
     {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
         if (to != null) posed.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to pose entity {d}", .{@backingInt(entity)}) else _ = posed.swapRemove(entity);
-        @atomicStore(bool, &wanted, true, .release);
         if (posed.count() == 0) return;
     }
     holding.lockUncancelable(io);
@@ -759,11 +765,17 @@ fn update() void {
     if (!Loop.onGameThread()) return;
     held_wanted.clearRetainingCapacity();
     {
+        applying.lockUncancelable(io);
+        defer applying.unlock(io);
         lock.lockUncancelable(io);
         defer lock.unlock(io);
         var each = characters.valueIterator();
-        while (each.next()) |c| if (c.*.built and (posed.contains(c.*.entity) or edited(c.*))) held_wanted.append(gpa, c.*.mesh) catch break;
+        while (each.next()) |c| if (c.*.built and (posed.contains(c.*.entity) or c.*.left > 0)) {
+            if (ue.objects.isAt(c.*.mesh.component, c.*.mesh.slot)) c.*.to_world = toWorld(c.*.mesh.component);
+            held_wanted.append(gpa, c.*.mesh) catch break;
+        };
     }
+    @atomicStore(bool, &is_holding, held_wanted.items.len > 0, .release);
     Holding.hold(held_wanted.items, Speed.paused());
     if (held_wanted.items.len == 0 and !Holding.any()) wake();
 }
@@ -776,38 +788,28 @@ fn unhold() void {
         defer lock.unlock(io);
         if (posed.count() > 0) return;
     }
+    @atomicStore(bool, &is_holding, false, .release);
     holding.lockUncancelable(io);
     defer holding.unlock(io);
     if (each_update.table != null) each_update.drop();
     each_update = .none;
 }
 
-/// Hands Wraith the bones just animated, and writes back what changed.
-fn poseOne(b: *const Bones, c: *Character, is_posed: bool) error{OutOfMemory}!void {
-    const count = c.base.len;
+/// Over the bones just animated, in a round of its own.
+fn writePose(entity: W.EntityId, to: W.Pose) W.SceneError.Error!void {
+    const b = if (bones) |*b| b else return;
+    const c = characterOf(entity) orelse return;
     const array = b.justAnimated(c.mesh.component) orelse return;
-    if (array.count != c.total) return;
-    const to_world = toWorld(c.mesh.component) orelse return;
-    const size = b.layout.size();
-    try input.resize(gpa, count);
-    try worlds.resize(gpa, count);
-    try stales.resize(gpa, count);
-    for (input.items, stales.items, c.base, c.wrote, c.map) |*m, *stale, *base, wrote, k| {
-        const at = array.data + k * size;
-        stale.* = std.mem.findNone(u64, &wrote, &.{0}) != null and std.mem.findScalar(u64, &wrote, hashOf(at, size)) != null;
-        if (!stale.*) base.* = b.layout.read(at);
-        m.* = base.mul(to_world);
-    }
-    @memcpy(worlds.items, input.items);
-    const any = is_posed and scene.pose(c.entity, worlds.items);
-    const from_world = to_world.inverse() orelse return;
-    c.ring = (c.ring + 1) % wrote_most;
-    for (worlds.items, input.items, stales.items, c.base, c.wrote, c.map) |world, was, stale, base, *wrote, k| {
-        const at = array.data + k * size;
-        const changed = any and !std.meta.eql(world, was);
-        if (changed) b.layout.write(at, world.mul(from_world)) else if (stale) b.layout.write(at, base);
-        wrote[c.ring] = if (changed) hashOf(at, size) else 0;
-    }
+    if (array.count != c.total or to.bones.items().len != c.map.len) return;
+    writeBones(b, c, array, to.bones.items(), (c.to_world orelse return).inverse() orelse return);
+}
+
+/// Once it's built. Only the game thread removes it, and not in a round of its own.
+fn characterOf(entity: W.EntityId) ?*Character {
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
+    const c = characters.get(entity) orelse return null;
+    return if (c.built) c else null;
 }
 
 fn toWorld(component: usize) ?Mat4d {
@@ -832,27 +834,19 @@ fn readSkeleton(entity: W.EntityId, into: *W.Skeleton) bool {
     return false;
 }
 
-/// Each bone in the world, as drawn. Game thread only.
+/// Each bone in the world, as drawn, or as just animated in a round of its own. Otherwise game thread only.
 fn readPose(entity: W.EntityId, into: *W.Pose) bool {
-    if (!Loop.onGameThread()) {
-        return false;
-    }
-    @atomicStore(bool, &wanted, true, .release);
+    const in_round = if (api.phases().context(U.Skinning)) |x| x.entity == entity else false;
+    if (!in_round and !Loop.onGameThread()) return false;
     const b = if (bones) |*b| b else return false;
     if (!b.ready()) return false;
-    // Only the game thread removes it or builds it again
-    const c = c: {
-        lock.lockUncancelable(io);
-        defer lock.unlock(io);
-        const c = characters.get(entity) orelse return false;
-        if (!c.built) return false;
-        break :c c;
-    };
-    if (!ue.objects.isAt(c.mesh.component, c.mesh.slot)) return false;
-    const array = b.drawn(c.mesh.component) orelse return false;
+    const c = characterOf(entity) orelse return false;
+    if (!in_round and !ue.objects.isAt(c.mesh.component, c.mesh.slot)) return false;
+    const array = (if (in_round) b.justAnimated(c.mesh.component) else b.drawn(c.mesh.component)) orelse return false;
     if (array.count != c.total) return false;
-    const to_world = toWorld(c.mesh.component) orelse return false;
+    const to_world = (if (in_round) c.to_world else toWorld(c.mesh.component)) orelse return false;
     if (!into.bones.resize(c.map.len)) return false;
+    into.model = to_world;
     const size = b.layout.size();
     for (into.bones.items(), c.map) |*m, k| m.* = b.layout.read(array.data + k * size).mul(to_world);
     return true;
@@ -877,21 +871,9 @@ fn readShapes(entity: W.EntityId, into: *W.BlendShapes) bool {
 /// What the animation has each at. Game thread only.
 fn readWeights(entity: W.EntityId, into: *W.BlendWeights) bool {
     if (!Loop.onGameThread()) return false;
-    const c = c: {
-        lock.lockUncancelable(io);
-        defer lock.unlock(io);
-        const c = characters.get(entity) orelse return false;
-        if (!c.built or c.morphs.len == 0) return false;
-        break :c c;
-    };
-    if (!ue.objects.isAt(c.mesh.component, c.mesh.slot)) return false;
-    const anim_instance = ue.mem.live(usize, c.mesh.component + found.anim_instance);
+    const c = weighed(entity) orelse return false;
+    const anim_instance = animOf(c.mesh);
     if (anim_instance == 0 or !into.weights.resize(c.morphs.len)) return false;
     for (into.weights.items(), c.morphs) |*w, m| w.* = weightOf(m, anim_instance);
     return true;
-}
-
-fn declared(find: anytype) ?usize {
-    const o = find() orelse return null;
-    return if (o.* == 0) null else o.*;
 }

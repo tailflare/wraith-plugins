@@ -1,6 +1,6 @@
 //! Unity's player loop, whose steps run on its main thread each frame, and its cameras for a Unity without one.
 
-internal namespace Unity.Loop;
+internal namespace UnityPlugin.Loop;
 
 /// Steps hooked after they run, best first. The first waits for the last frame to be shown.
 const begins: []const string = {
@@ -21,7 +21,7 @@ const ends: []const string = {
     "UnityEngine.Experimental.PlayerLoop.PostLateUpdate.FinishFrameRendering",
 };
 
-/// Where `ReadScene` is provided, hooked before it runs, once the game's code and Cinemachine are done with its cameras.
+/// Where `WriteCamera` is provided, hooked around it, once the game's code and Cinemachine are done with its cameras.
 const renders: []const string = {
     "UnityEngine.PlayerLoop.PostLateUpdate.FinishFrameRendering",
     "UnityEngine.Experimental.PlayerLoop.PostLateUpdate.FinishFrameRendering",
@@ -40,20 +40,20 @@ struct System {
 }
 
 /// Before Unity 7: a C# array of `System`s, so it's called through `ManagedRuntime.callNative`.
-[Unity.Unity("UnityEngine.LowLevel.PlayerLoop::GetCurrentPlayerLoopInternal", "UnityEngine.Experimental.LowLevel.PlayerLoop::GetCurrentPlayerLoopInternal", exact: true)]
+[UnityPlugin.Unity("UnityEngine.LowLevel.PlayerLoop::GetCurrentPlayerLoopInternal", "UnityEngine.Experimental.LowLevel.PlayerLoop::GetCurrentPlayerLoopInternal", exact: true)]
 fn currentArray() usize;
 
 /// From Unity 7: `System`s.
-[Unity.Unity("UnityEngine.LowLevel.PlayerLoop::GetCurrentPlayerLoopInternal")]
-fn current(systems: *Unity.Engine.MarshalledArray) void;
+[UnityPlugin.Unity("UnityEngine.LowLevel.PlayerLoop::GetCurrentPlayerLoopInternal")]
+fn current(systems: *UnityPlugin.Engine.MarshalledArray) void;
 
-[Unity.Unity("UnityEngine.Time::get_frameCount")]
+[UnityPlugin.Unity("UnityEngine.Time::get_frameCount")]
 fn frameCount() i32;
 
 /// The built-in pipeline's. IL2CPP's C# methods take their `MethodInfo` last.
-[Unity.Unity("UnityEngine.Camera:FireOnPreCull", exact: true)]
+[UnityPlugin.Unity("UnityEngine.Camera:FireOnPreCull", exact: true)]
 fn fireOnPreCull(camera: usize, info: usize) void;
 
 /// URP's and HDRP's, whose context is one pointer.
-[Unity.Unity("UnityEngine.Rendering.RenderPipelineManager:BeginCameraRendering", exact: true)]
+[UnityPlugin.Unity("UnityEngine.Rendering.RenderPipelineManager:BeginCameraRendering", exact: true)]
 fn beginCameraRendering(context: usize, camera: usize, info: usize) void;

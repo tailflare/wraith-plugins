@@ -9,7 +9,7 @@ const Reflection = @import("Reflection.zig");
 const Scene = @import("Scene.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -54,7 +54,7 @@ var user_widget: usize = 0;
 var construct: u32 = 0;
 
 /// The HUD hidden, and whether it was shown.
-var hud: usize = 0;
+var hud: ?*U.HUD = null;
 
 var hud_was: bool = false;
 
@@ -77,7 +77,7 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
         if (ue.functionNamed(user_widget, "Construct")) |f| construct = (ue.readName(f + object.name) orelse return).index;
         hookSet();
     }
-    if (user_widget == 0 and hudBit() == null) return log.write(.info, "Unreal's HUD and widgets aren't there, so the HUD can't be hidden", .{});
+    if (user_widget == 0 and !hasHud()) return log.write(.info, "Unreal's HUD and widgets aren't there, so the HUD can't be hidden", .{});
     queue = given.phases().queue(W.Update, .after);
     applied = given.scene().components(W.HideHud).apply(.from(apply));
 }
@@ -88,13 +88,13 @@ fn canWidgets(class: usize) bool {
 
 /// What writes a widget's visibility, from `SetVisibility`'s thunk through the user widget's vtable.
 fn hookSet() void {
-    const offset = declared(U.Hud.visibility_find) orelse return log.write(.info, "Widget:Visibility isn't there, so widgets the game shows again stay shown", .{});
+    const place = U.Widget.Visibility_place_find() orelse return log.write(.info, "Widget:Visibility isn't there, so widgets the game shows again stay shown", .{});
     var widget: [1]usize = undefined;
     ue.findIn("/Script/UMG", &.{"Widget"}, &widget);
     const function = if (widget[0] != 0) ue.functionNamed(widget[0], "SetVisibility") else null;
     const thunk = Natives.of(api, ue, function orelse return) orelse
         return log.write(.warn, "SetVisibility has no native function, so widgets the game shows again stay shown", .{});
-    const found = Natives.accessFrom(api, thunk, .{ .offset = @intCast(offset), .size = 1, .vtable = Natives.vtableOf(ue, user_widget) }) orelse
+    const found = Natives.accessFrom(api, thunk, .{ .offset = @intCast(place.offset), .size = 1, .vtable = Natives.vtableOf(ue, user_widget) }) orelse
         return log.write(.warn, "Nothing from SetVisibility writes a widget's visibility, so widgets the game shows again stay shown", .{});
     if (found.depth == 0) return log.write(.warn, "SetVisibility's thunk writes the visibility itself, so widgets the game shows again stay shown", .{});
     api.hooks().add(SetVisibility, @ptrFromInt(found.function), .from(onSet), &setter, .{ .direct = true, .enabled = false }) catch |err|
@@ -132,14 +132,12 @@ fn showing(visibility: u8) bool {
 
 /// In the viewport, or at the top, as `IsInViewport` misses some.
 fn onScreen(widget: usize) bool {
-    const top = if (declared(U.Hud.slot_find)) |at| ue.mem.live(usize, widget + at) == 0 else false;
+    const top = U.Widget.Slot_place_find() != null and U.Widget.Slot(@ptrFromInt(widget)) == null;
     return top or (U.UserWidget.IsInViewport(@ptrFromInt(widget)).get() catch false);
 }
 
-fn hudBit() ?U.UnrealBit {
-    if (declared(U.Hud.myHud_find) == null or U.GameplayStatics.GetPlayerController_find() == null) return null;
-    const bit = (U.Hud.showHud_find() orelse return null).*;
-    return if (bit.mask == 0) null else bit;
+fn hasHud() bool {
+    return U.PlayerController.MyHUD_place_find() != null and U.HUD.bShowHUD_place_find() != null and U.GameplayStatics.GetPlayerController_find() != null;
 }
 
 /// Before the loop stops, as what was hidden is shown on the game thread.
@@ -198,34 +196,23 @@ fn showAll(_: *u8) void {
     if (set_hook.table != null) set_hook.setEnabled(false);
     for (hidden.items) |h| if (ue.objects.isAt(h.widget, h.slot) and ue.isLive(h.widget, user_widget)) set(h.widget, h.visibility);
     hidden.clearRetainingCapacity();
-    if (hud != 0) if (hudBit()) |bit| if (controllerHud(Scene.worldNow()) == hud) {
-        _ = setBit(hud, bit, hud_was);
-    };
-    hud = 0;
+    if (hud) |h| if (controllerHud(Scene.worldNow()) == h) h.bShowHUD_set(hud_was);
+    hud = null;
 }
 
 /// The player's HUD, unless it's this one already.
 fn hideHud(world: usize) void {
-    const bit = hudBit() orelse return;
-    const now = controllerHud(world);
-    if (now == 0 or now == hud) return;
+    const now = controllerHud(world) orelse return;
+    if (now == hud) return;
     hud = now;
-    hud_was = setBit(now, bit, false);
+    hud_was = now.bShowHUD();
+    now.bShowHUD_set(false);
 }
 
-fn controllerHud(world: usize) usize {
-    if (world == 0) return 0;
-    const got = U.GameplayStatics.GetPlayerController(@ptrFromInt(world), 0).get() catch return 0;
-    const controller = @intFromPtr(got orelse return 0);
-    return ue.mem.live(usize, controller + declared(U.Hud.myHud_find).?);
-}
-
-/// Whether it was set.
-fn setBit(at: usize, bit: U.UnrealBit, on: bool) bool {
-    const byte: *u8 = @ptrFromInt(at + bit.offset);
-    const was = byte.* & bit.mask != 0;
-    if (on) byte.* |= bit.mask else byte.* &= ~bit.mask;
-    return was;
+fn controllerHud(world: usize) ?*U.HUD {
+    if (world == 0 or !hasHud()) return null;
+    const controller = U.GameplayStatics.GetPlayerController(@ptrFromInt(world), 0).get() catch return null;
+    return (controller orelse return null).MyHUD();
 }
 
 /// One on screen.
@@ -254,9 +241,4 @@ pub fn called(obj: usize, function: usize) void {
 /// From the scene after a look, for a new world's HUD. Game thread only.
 pub fn step(world: usize) void {
     if (off) hideHud(world);
-}
-
-fn declared(find: anytype) ?usize {
-    const o = find() orelse return null;
-    return if (o.* == 0) null else o.*;
 }

@@ -4,9 +4,11 @@ const std = @import("std");
 const log = @import("log.zig");
 const Reflection = @import("Reflection.zig");
 const Scene = @import("Scene.zig");
+const CameraLens = @import("CameraLens.zig");
+const PostProcess = @import("PostProcess.zig");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -23,7 +25,12 @@ const far = 1_000_000;
 var api: W.Api = .none;
 var scene: W.Scene = .none;
 var ue: *const Reflection = undefined;
-var map: Skry.Owned = .none;
+var map: W.ComponentMap(W.Camera) = .none;
+var places: W.ComponentMap(W.Transform) = .none;
+var writing: W.ProvidedPhase = .none;
+
+/// Works out what's drawn, once the camera's edits are on.
+var follows: Skry.Owned = .none;
 
 /// The camera's entity and its push, while there's one.
 var entity: ?W.EntityId = null;
@@ -40,8 +47,33 @@ var manager: usize = 0;
 
 var modifier: usize = 0;
 
-/// What the game had the camera as last, under `lock`.
-var seen: ?W.DrawnCamera = null;
+/// What the game had the camera as last, with edits on during `WriteCamera`. Under `lock`.
+var seen: ?Seen = null;
+
+/// What's drawn, and the camera it's from. Game thread only.
+var drawn: Seen = undefined;
+
+var drawn_from: W.EntityId = undefined;
+
+const Seen = struct {
+    place: W.Transform,
+
+    /// From top to bottom, in radians.
+    fov: f64,
+
+    shape: Shape,
+    near: f64 = near,
+
+    /// How wide its picture is, if it's without perspective.
+    width: ?f64 = null,
+
+    fn lens(x: Seen) W.Camera {
+        var out = lensOf(x.place, horizontal(x.fov, x.shape.aspect), x.shape);
+        out.near = x.near;
+        out.projection = if (x.width) |w| Mat4d.orthographic(w, w / x.shape.aspect, x.near, far, .left) else Mat4d.perspective(out.fov, x.shape.aspect, x.near, far, .left);
+        return out;
+    }
+};
 
 var lock: std.Io.Mutex = .init;
 
@@ -59,19 +91,41 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
     modifier_class = found[0];
     modify = if (modifier_class != 0) ue.functionNamed(modifier_class, "BlueprintModifyCamera") orelse 0 else 0;
     if (modify == 0) return log.write(.err, "Unreal's CameraModifier isn't there, so its camera can't be seen or moved", .{});
-    if (offsets() == null or U.GameplayStatics.GetPlayerCameraManager_find() == null or U.PlayerCameraManager.AddNewCameraModifier_find() == null)
+    if (!canModify() or U.GameplayStatics.GetPlayerCameraManager_find() == null or U.PlayerCameraManager.AddNewCameraModifier_find() == null)
         return log.write(.err, "Unreal's camera can't be seen or moved, as what it needs isn't there", .{});
-    map = scene.components(W.Camera).map(.from(readCamera), .from(writeCamera), .none);
+    map = scene.components(W.Camera).map(.from(readCamera));
+    places = scene.components(W.Transform).map(.from(readPlace));
+    if (map.table == null or places.table == null) return;
+    writing = given.phases().provide(U.WriteCamera);
+    follows = given.phases().before(U.WriteCamera, .from(placed));
+    onWhileWritten(map, writeFov) catch |err| log.write(.warn, "The camera can't be zoomed: {s}", .{log.explain(err)});
+    onWhileWritten(places, writePlace) catch |err| log.write(.warn, "The camera can't be moved: {s}", .{log.explain(err)});
     const e = scene.addEntity(handle());
     scene.components(W.Name).add(e, .{}) catch {};
-    scene.components(W.Camera).add(e, .{ .held = .onTop }) catch {};
-    scene.components(W.Transform).add(e, .{ .held = .onTop }) catch {};
+    map.add(e, .{ .held = .onTop }) catch {};
+    places.add(e, .{ .held = .onTop }) catch {};
     active = scene.pushActiveCamera(e);
     entity = e;
+    CameraLens.start(scene);
+    PostProcess.start(given, reflection, modifier_class);
+    addSettings(e);
+}
+
+/// Has `camera` show its lens and post-processing.
+pub fn addSettings(camera: W.EntityId) void {
+    CameraLens.add(camera);
+    PostProcess.add(camera);
+}
+
+fn onWhileWritten(of: anytype, comptime write: anytype) W.SceneError.Error!void {
+    try of.apply(U.WriteCamera, .before, .from(write));
+    try of.rollback(U.WriteCamera, .after, .from(write));
 }
 
 /// Before the loop stops, as ours is taken out on the game thread.
 pub fn stop() void {
+    CameraLens.stop();
+    PostProcess.stop(api);
     if (modifier != 0) {
         var nothing: u8 = 0;
         api.tasks().within(W.Update, .after, .init(&nothing, leave)) catch |err|
@@ -79,8 +133,14 @@ pub fn stop() void {
     }
     if (active.table != null) active.drop();
     active = .none;
+    if (follows.table != null) follows.drop();
+    follows = .none;
     if (map.table != null) map.drop();
     map = .none;
+    if (places.table != null) places.drop();
+    places = .none;
+    if (writing.table != null) writing.drop();
+    writing = .none;
     if (entity != null) scene.removeEntity(handle());
     entity = null;
     modifier_class = 0;
@@ -106,6 +166,7 @@ pub fn isCamera(e: W.EntityId) bool {
 pub fn step(world: usize) void {
     if (entity == null or world == 0) return;
     const got = U.GameplayStatics.GetPlayerCameraManager(@ptrFromInt(world), 0).get() catch return;
+    PostProcess.step(world);
     const now = got orelse return;
     // One that wouldn't take ours isn't asked again
     if (@intFromPtr(now) == manager and (modifier == 0 or ue.objects.isObjectPlain(modifier))) return;
@@ -122,39 +183,57 @@ pub fn isModifier(object: usize, function: usize) bool {
 
 /// From `ProcessEvent`'s hook, after the call. Game thread only.
 pub fn called(object: usize, function: usize, params: ?*anyopaque) void {
-    if (function != modify or object != modifier or object == 0) return;
-    const at = @intFromPtr(params orelse return);
-    const o = offsets() orelse return;
-    const rotator = vector(at + o.view_rotation);
-    const game: W.Transform = .{ .position = vector(at + o.view_location), .rotation = quatOf(rotator) };
+    if (object != modifier or object == 0) return;
+    if (function != modify) return PostProcess.called(function, params);
+    const at: *U.Camera.ModifyCamera = @ptrCast(params orelse return);
+    const rotator = vector(at.ViewRotation());
+    const game: W.Transform = .{ .position = vector(at.ViewLocation()), .rotation = quatOf(rotator) };
     const shape = shapeOf(constrainedView());
-    const lens = lensOf(game, std.math.degreesToRadians(@as(f64, @as(*align(1) const f32, @ptrFromInt(at + o.fov)).*)), shape);
-    // As it's drawn, as other engines' cameras are read
-    const drawn = scene.drawnAs(entity.?, game, lens) orelse W.DrawnCamera{ .place = game, .lens = lens };
+    put(.{ .place = game, .fov = lensOf(game, std.math.degreesToRadians(@as(f64, at.FOV())), shape).fov, .shape = shape });
+    drawn = seen.?;
+    writing.begin();
+    writing.end();
+    if (CameraLens.draw(viewNow())) |x| {
+        lock.lockUncancelable(io);
+        defer lock.unlock(io);
+        seen.?.near = x.near;
+        seen.?.width = x.width;
+    }
+    const place, const turn = .{ drawn.place.position, rotatorOf(drawn.place.rotation) };
+    ue.setVector(3, at.NewViewLocation(), .{ place.x, place.y, place.z });
+    ue.setVector(3, at.NewViewRotation(), .{ turn.x, turn.y, turn.z });
+    at.NewFOV_set(@floatCast(std.math.radiansToDegrees(horizontal(drawn.fov, shape.aspect))));
+}
+
+fn placed() void {
+    const camera = entity orelse return;
+    drawn = seen orelse return;
+    drawn_from = scene.drawnFrom(camera);
+    // Another's shown in its place
+    if (drawn_from != camera) {
+        if (scene.components(W.Transform).raw(drawn_from)) |x| drawn.place = x;
+        if (scene.components(W.Camera).raw(drawn_from)) |x| drawn.fov = x.fov;
+    }
+    CameraLens.prepare(drawn_from, viewNow());
+    PostProcess.prepare(drawn_from, drawn.place.position);
+}
+
+/// What the game has now, with the near plane and width it was last drawn with.
+fn put(now: Seen) void {
     lock.lockUncancelable(io);
-    seen = .{ .place = drawn.place, .lens = lensOf(drawn.place, horizontal(drawn.lens.fov, shape.aspect), shape) };
-    lock.unlock(io);
-    putVector(at + o.new_view_location, drawn.place.position);
-    putVector(at + o.new_view_rotation, rotatorOf(drawn.place.rotation));
-    @as(*align(1) f32, @ptrFromInt(at + o.new_fov)).* = @floatCast(std.math.radiansToDegrees(horizontal(drawn.lens.fov, shape.aspect)));
+    defer lock.unlock(io);
+    var to = now;
+    if (seen) |was| {
+        to.near = was.near;
+        to.width = was.width;
+    }
+    seen = to;
 }
 
-const Offsets = struct { view_location: usize, view_rotation: usize, fov: usize, new_view_location: usize, new_view_rotation: usize, new_fov: usize };
-
-fn offsets() ?Offsets {
-    return .{
-        .view_location = declared(U.Camera.viewLocation_find) orelse return null,
-        .view_rotation = declared(U.Camera.viewRotation_find) orelse return null,
-        .fov = declared(U.Camera.fov_find) orelse return null,
-        .new_view_location = declared(U.Camera.newViewLocation_find) orelse return null,
-        .new_view_rotation = declared(U.Camera.newViewRotation_find) orelse return null,
-        .new_fov = declared(U.Camera.newFov_find) orelse return null,
-    };
-}
-
-fn declared(find: anytype) ?usize {
-    const o = find() orelse return null;
-    return if (o.* == 0) null else o.*;
+fn canModify() bool {
+    const M = U.Camera.ModifyCamera;
+    return M.ViewLocation_place_find() != null and M.ViewRotation_place_find() != null and M.FOV_place_find() != null and
+        M.NewViewLocation_place_find() != null and M.NewViewRotation_place_find() != null and M.NewFOV_place_find() != null;
 }
 
 /// Width over height, from the viewport, or 16:9 if it can't be read.
@@ -163,21 +242,24 @@ fn aspectNow() f64 {
     return if (size.x > 0 and size.y > 0) size.x / size.y else 16.0 / 9.0;
 }
 
-/// The aspect the view's constrained to. Game thread only.
-fn constrainedView() ?f64 {
-    if (manager == 0) return null;
-    const target = declared(U.Camera.viewTarget_find) orelse return null;
-    const view = declared(U.Camera.targetView_find) orelse return null;
-    return constrainedAt(manager + target + view, U.Camera.viewAspect_find, U.Camera.viewConstrained_find);
+/// The view the camera manager is making. Game thread only.
+pub fn viewNow() ?*U.MinimalViewInfo {
+    if (manager == 0 or !ue.objects.isObjectPlain(manager)) return null;
+    if (U.PlayerCameraManager.ViewTarget_place_find() == null or U.TViewTarget.POV_place_find() == null) return null;
+    const of: *U.PlayerCameraManager = @ptrFromInt(manager);
+    return of.ViewTarget().POV();
 }
 
-/// The aspect at `at`, if its bool says it's constrained to it.
-pub fn constrainedAt(at: usize, aspect_find: anytype, bit_find: anytype) ?f64 {
-    const bit = (bit_find() orelse return null).*;
-    if (bit.mask == 0) return null;
-    const flags = ue.mem.read(u8, at + bit.offset) orelse return null;
-    if (flags & bit.mask == 0) return null;
-    const aspect = ue.mem.read(f32, at + (declared(aspect_find) orelse return null)) orelse return null;
+/// The aspect the view's constrained to. Game thread only.
+fn constrainedView() ?f64 {
+    return constrainedOf(viewNow() orelse return null);
+}
+
+/// The aspect of `of`, a view or a `CameraComponent`, if it's constrained to it.
+pub fn constrainedOf(of: anytype) ?f64 {
+    const T = @typeInfo(@TypeOf(of)).pointer.child;
+    if (T.bConstrainAspectRatio_place_find() == null or T.AspectRatio_place_find() == null or !of.bConstrainAspectRatio()) return null;
+    const aspect = of.AspectRatio();
     return if (aspect > 0) aspect else null;
 }
 
@@ -223,36 +305,38 @@ fn horizontal(fov_y: f64, aspect: f64) f64 {
     return 2 * std.math.atan(@tan(fov_y / 2) * aspect);
 }
 
-/// A vector or rotator in params, in floats before UE5.
-fn vector(at: usize) Vec3d {
-    if (ue.layout.doubles) return @as(*align(1) const Vec3d, @ptrFromInt(at)).*;
-    return @as(*align(1) const math.Vec3f, @ptrFromInt(at)).*.cast(f64);
-}
-
-fn putVector(at: usize, v: Vec3d) void {
-    if (ue.layout.doubles) @as(*align(1) Vec3d, @ptrFromInt(at)).* = v else @as(*align(1) math.Vec3f, @ptrFromInt(at)).* = v.cast(f32);
+fn vector(at: *const U.Vector) Vec3d {
+    const v = ue.vector(3, at);
+    return .init(v[0], v[1], v[2]);
 }
 
 fn readCamera(e: W.EntityId, into: *W.Camera) bool {
-    if (!isCamera(e)) return Scene.readLens(e, into);
+    if (!isCamera(e)) return false;
     lock.lockUncancelable(io);
     defer lock.unlock(io);
     const now = seen orelse return false;
-    into.* = now.lens;
+    into.* = now.lens();
     return true;
 }
 
-/// The game camera's is put on in `called`, as the camera manager has it.
-fn writeCamera(e: W.EntityId, to: W.Camera) !void {
-    if (!isCamera(e)) return Scene.writeLens(e, to);
+fn writeFov(_: W.EntityId, to: W.Camera) W.SceneError.Error!void {
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
+    if (seen) |*x| x.fov = to.fov else return error.NotFound;
 }
 
-/// Scene's `Transform` for the camera.
-pub fn readPlace(into: *W.Transform) bool {
+fn readPlace(e: W.EntityId, into: *W.Transform) bool {
+    if (!isCamera(e)) return false;
     lock.lockUncancelable(io);
     defer lock.unlock(io);
     into.* = (seen orelse return false).place;
     return true;
+}
+
+fn writePlace(_: W.EntityId, to: W.Transform) W.SceneError.Error!void {
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
+    if (seen) |*x| x.place = to else return error.NotFound;
 }
 
 /// `FRotator`'s pitch, yaw and roll in degrees, as `FRotator::Quaternion` turns them.

@@ -9,7 +9,7 @@ const log = @import("log.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
-const U = @import("unity").Unity;
+const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -128,7 +128,7 @@ fn apart(c: Canvas) bool {
 /// Why it isn't part of the UI: it's in the world, or shows the game's picture.
 fn keeps(c: Canvas) ?[]const u8 {
     const root = rootOf(c.handle);
-    if (U.Views.renderMode_find()) |f| if (f(Scene.ptr(U.Object, root)) == .WorldSpace) {
+    if (U.Canvas.get_renderMode_find()) |f| if (f(Scene.ptr(U.Canvas, root)) == .WorldSpace) {
         const layer = layerOf(root) orelse return "it's in the world";
         const mask = Camera.activeMask() orelse return "it's in the world";
         if (mask & (@as(i32, 1) << @intCast(layer & 31)) != 0) return "it's in the world";
@@ -139,8 +139,8 @@ fn keeps(c: Canvas) ?[]const u8 {
 
 /// The canvas it's under, or itself.
 fn rootOf(canvas: Handle) Handle {
-    const f = U.Views.rootCanvas_find() orelse return canvas;
-    const root = Scene.handle(f(Scene.ptr(U.Object, canvas)));
+    const f = U.Canvas.get_rootCanvas_find() orelse return canvas;
+    const root = Scene.handle(f(Scene.ptr(U.Canvas, canvas)));
     return if (root == .none) canvas else root;
 }
 

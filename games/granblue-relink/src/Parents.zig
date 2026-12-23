@@ -77,7 +77,7 @@ pub fn start(p: *Parents, given: W.Api) void {
     p.face = Relink.faceClass_find() orelse return;
     p.weapon = Relink.weaponClass_find() orelse return;
     p.shot = Relink.shotClass_find() orelse return;
-    p.map = p.scene.components(W.Parent).map(.init(p, read), .none, .none);
+    p.map = p.scene.components(W.Parent).map(.init(p, read)).asOwned();
     p.ticking = given.phases().after(W.Update, .init(p, look));
 }
 

@@ -13,11 +13,21 @@ const Vec3f = math.Vec3f;
 const Vec4f = math.Vec4f;
 const Quatd = math.Quatd;
 
+const io = @import("io.zig").io;
+
 const Steering = @This();
 
 places: *const Places = undefined,
 scene: W.Scene = .none,
 hook: W.Hook = .none,
+writing: W.ProvidedPhase = .none,
+spots: W.ComponentMap(W.Transform) = .none,
+lenses: W.ComponentMap(W.Camera) = .none,
+
+/// What the game's placing the camera as, with edits on during `WriteCamera`. Null in between. Under `lock`.
+placing: ?W.DrawnCamera = null,
+
+lock: std.Io.Mutex = .init,
 
 /// The camera whose field of view we changed. Only used by the hook's caller.
 zoomed: ?Zoomed = null,
@@ -46,6 +56,10 @@ pub fn start(s: *Steering, given: W.Api, places: *const Places) void {
     s.places = places;
     s.scene = given.scene();
     steering = s;
+    s.writing = given.phases().provide(Relink.WriteCamera);
+    s.spots = s.scene.components(W.Transform).map(.init(s, readPlace));
+    s.lenses = s.scene.components(W.Camera).map(.init(s, readLens));
+    s.follow() catch |err| given.log().write(.warn, rt.explanation(given.runtime(), err));
     given.hooks().add(LookAt, function, .from(placed), &hooked, .{ .direct = true }) catch |err| {
         given.log().write(.err, "can't hook the game's camera, so it can't be moved");
         given.log().write(.err, rt.explanation(given.runtime(), err));
@@ -54,9 +68,55 @@ pub fn start(s: *Steering, given: W.Api, places: *const Places) void {
     s.hook = hooked.hook;
 }
 
+/// Has edits to it on while it's placed.
+fn follow(s: *Steering) W.SceneError.Error!void {
+    if (s.spots.table == null or s.lenses.table == null) return;
+    try s.spots.apply(Relink.WriteCamera, .before, .init(s, writePlace));
+    try s.spots.rollback(Relink.WriteCamera, .after, .init(s, writePlace));
+    try s.lenses.apply(Relink.WriteCamera, .before, .init(s, writeLens));
+    try s.lenses.rollback(Relink.WriteCamera, .after, .init(s, writeLens));
+    const camera = s.places.camera.?;
+    try s.spots.add(camera, .{ .held = .onTop });
+    try s.lenses.add(camera, .{ .held = .onTop });
+}
+
+fn readPlace(s: *Steering, _: W.EntityId, into: *W.Transform) bool {
+    s.lock.lockUncancelable(io);
+    defer s.lock.unlock(io);
+    if (s.placing) |x| into.* = x.place else into.* = Places.placeOfCamera(s.places.cameraNow() orelse return false) orelse return false;
+    return true;
+}
+
+fn writePlace(s: *Steering, _: W.EntityId, to: W.Transform) W.SceneError.Error!void {
+    s.lock.lockUncancelable(io);
+    defer s.lock.unlock(io);
+    if (s.placing) |*x| x.place = to else return error.NotFound;
+}
+
+fn readLens(s: *Steering, _: W.EntityId, into: *W.Camera) bool {
+    s.lock.lockUncancelable(io);
+    defer s.lock.unlock(io);
+    const x = s.placing orelse {
+        into.* = lensOf(s.places.cameraNow() orelse return false);
+        return true;
+    };
+    into.* = x.lens;
+    into.view = math.Mat4d.transform(x.place.position, x.place.rotation, .one).inverse() orelse return false;
+    return true;
+}
+
+fn writeLens(s: *Steering, _: W.EntityId, to: W.Camera) W.SceneError.Error!void {
+    s.lock.lockUncancelable(io);
+    defer s.lock.unlock(io);
+    if (s.placing) |*x| x.lens.fov = to.fov else return error.NotFound;
+}
+
 /// Once nothing calls it, so its field of view can go back.
 pub fn stop(s: *Steering) void {
+    if (s.spots.table != null) s.spots.drop();
+    if (s.lenses.table != null) s.lenses.drop();
     if (s.hook.table != null) s.hook.drop();
+    if (s.writing.table != null) s.writing.drop();
     if (s.zoomed) |x| if (s.places.hasCamera(x.camera)) x.putBack();
     s.* = .{};
 }
@@ -67,16 +127,40 @@ fn placed(link: *Relink.CameraLink, eye: ?*const Vec4f, target: ?*const Vec4f, u
     const s = steering;
     if (link.camera) |camera| if (camera == s.places.cameraNow()) if (eye) |e| if (target) |t| if (up) |u| {
         const view: View = .{ .eye = e.*, .target = t.*, .up = u.*, .roll = roll };
-        const lens: W.Camera = .{ .view = camera.view.cast(f64), .projection = camera.projection.cast(f64), .fov = s.fovOf(camera), .near = camera.near, .far = camera.far };
-        const drawn = s.scene.drawnAs(s.places.camera.?, placeOf(view), lens) orelse {
-            s.setFov(camera, null);
-            return call(link, eye, target, up, roll, cull, keep);
-        };
-        s.setFov(camera, @floatCast(drawn.lens.fov));
-        const moved = seen(view, drawn.place);
+        var lens = lensOf(camera);
+        lens.fov = s.fovOf(camera);
+        const drawn = s.write(.{ .place = placeOf(view), .lens = lens });
+        s.setFov(camera, if (drawn.lens.fov == lens.fov) null else @floatCast(drawn.lens.fov));
+        if (std.meta.eql(drawn.place, placeOf(view))) return call(link, eye, target, up, roll, cull, keep);
+        const moved = movedTo(view, drawn.place);
         return call(link, &moved.eye, &moved.target, &moved.up, moved.roll, cull, keep);
     };
     call(link, eye, target, up, roll, cull, keep);
+}
+
+/// `now` with the edits on, or the camera that's shown in its place. On the hook's caller.
+fn write(s: *Steering, now: W.DrawnCamera) W.DrawnCamera {
+    s.place(now);
+    // Once its edits are off, it's read from the game
+    defer s.place(null);
+    s.writing.begin();
+    defer s.writing.end();
+    const camera = s.places.camera.?;
+    const from = s.scene.drawnFrom(camera);
+    if (from != camera) return .{ .place = s.scene.components(W.Transform).raw(from) orelse now.place, .lens = s.scene.components(W.Camera).raw(from) orelse now.lens };
+    s.lock.lockUncancelable(io);
+    defer s.lock.unlock(io);
+    return s.placing.?;
+}
+
+fn place(s: *Steering, now: ?W.DrawnCamera) void {
+    s.lock.lockUncancelable(io);
+    defer s.lock.unlock(io);
+    s.placing = now;
+}
+
+fn lensOf(camera: *const Relink.RenderCamera) W.Camera {
+    return .{ .view = camera.view.cast(f64), .projection = camera.projection.cast(f64), .fov = camera.fov, .near = camera.near, .far = camera.far };
 }
 
 /// The game's own, not the one we gave it.
@@ -121,7 +205,7 @@ fn placeOf(view: View) W.Transform {
 }
 
 /// `view` with the camera at `to`, at the game's distance, as it may depend on that.
-fn seen(view: View, to: W.Transform) View {
+fn movedTo(view: View, to: W.Transform) View {
     const ahead = view.target.xyz().sub(view.eye.xyz()).cast(f64);
     const away = to.rotation.rotate(.init(0, 0, -1)).scale(@max(ahead.length(), 0.01));
     return .{
@@ -134,8 +218,8 @@ fn seen(view: View, to: W.Transform) View {
 
 test "where the game puts its camera comes back as it was" {
     const view: View = .{ .eye = .init(1, 2, 3, 1), .target = .init(1, 2, -1, 1), .up = .init(0, 1, 0, 0), .roll = 0 };
-    const same = seen(view, placeOf(view));
+    const same = movedTo(view, placeOf(view));
     try std.testing.expect(same.eye.approxEql(view.eye, 1e-6) and same.target.approxEql(view.target, 1e-5) and same.up.approxEql(view.up, 1e-5));
-    const moved = seen(view, .{ .position = .init(10, 0, 0), .rotation = Quatd.fromAxisAngle(.init(0, 1, 0), std.math.pi) });
+    const moved = movedTo(view, .{ .position = .init(10, 0, 0), .rotation = Quatd.fromAxisAngle(.init(0, 1, 0), std.math.pi) });
     try std.testing.expect(moved.eye.approxEql(.init(10, 0, 0, 1), 1e-6) and moved.target.approxEql(.init(10, 0, 4, 1), 1e-5));
 }

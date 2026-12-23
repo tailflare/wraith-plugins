@@ -6,6 +6,7 @@ const Relink = @import("granbluerelink").GranblueRelink;
 const math = @import("wraith_math").Wraith.Math;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
+const skry = wraith.skry;
 const Mat4d = math.Mat4d;
 const Quatd = math.Quatd;
 const Vec3d = math.Vec3d;
@@ -24,7 +25,7 @@ count: *i32 = undefined,
 /// The entity of the drawn camera, whichever that is.
 camera: ?W.EntityId = null,
 
-maps: [6]Skry.Owned = @splat(.none),
+maps: [4]Skry.Owned = @splat(.none),
 active: Skry.Owned = .none,
 
 /// Where a whole thing is, within what its node's in.
@@ -33,12 +34,10 @@ const Place = struct { position: Vec3d, rotation: Quatd, scale: Vec3d };
 pub fn start(p: *Places, wraith_: W.Api) void {
     p.scene = wraith_.scene();
     p.maps = .{
-        p.scene.components(W.World).map(.from(readWorld), .none, .none),
-        p.scene.components(W.Name).map(.init(p, readName), .none, .none),
-        p.scene.components(W.Transform).map(.init(p, readTransform), .init(p, writeTransform), .none),
-        p.scene.components(W.Character).map(.init(p, readCharacter), .none, .none),
-        p.scene.components(W.Bounds).map(.init(p, readBounds), .none, .none),
-        p.scene.components(W.Camera).map(.init(p, readCamera), .init(p, writeCamera), .none),
+        p.scene.components(W.World).map(.from(readWorld)).asOwned(),
+        p.scene.components(W.Name).map(.init(p, readName)).asOwned(),
+        p.scene.components(W.Character).map(.init(p, readCharacter)).asOwned(),
+        p.scene.objects(Relink.Actor).find(.init(p, actorOf)),
     };
     p.scene.components(W.World).add(W.game_entity, .{}) catch {};
     p.all = Relink.renderCameras_find() orelse return;
@@ -46,9 +45,6 @@ pub fn start(p: *Places, wraith_: W.Api) void {
     p.drawn = Relink.drawnCamera_find() orelse return;
     const camera = p.scene.addEntity(.of(.{ .pointer = p.drawn.? }));
     p.scene.components(W.Name).add(camera, .{}) catch {};
-    // The game works it out again each frame, and `Steering` puts edits on as it does
-    p.scene.components(W.Camera).add(camera, .{ .held = .onTop }) catch {};
-    p.scene.components(W.Transform).add(camera, .{ .held = .onTop }) catch {};
     p.camera = camera;
     p.active = p.scene.pushActiveCamera(camera);
 }
@@ -69,6 +65,7 @@ fn pointerOf(p: *const Places, entity: W.EntityId) ?*anyopaque {
 }
 
 pub fn actorOf(p: *const Places, entity: W.EntityId) ?*Relink.Actor {
+    if (p.isCamera(entity)) return null;
     return @ptrCast(@alignCast(p.pointerOf(entity) orelse return null));
 }
 
@@ -129,13 +126,19 @@ fn readCharacter(p: *Places, entity: W.EntityId, _: *W.Character) bool {
     return isCharacter(p.actorOf(entity) orelse return false);
 }
 
-fn readTransform(p: *Places, entity: W.EntityId, into: *W.Transform) bool {
-    const world = if (p.isCamera(entity))
-        (p.cameraNow() orelse return false).view.cast(f64).inverse() orelse return false
-    else
-        (nodeOf(p.actorOf(entity) orelse return false) orelse return false).world.cast(f64);
-    into.* = transformOf(world);
-    return true;
+comptime {
+    Relink.Actor.place.give(placeOfActor);
+    Relink.Actor.move.give(move);
+    Relink.Actor.box.give(boxOf);
+}
+
+fn placeOfActor(actor: *Relink.Actor) skry.Opt(W.Transform) {
+    return .from(transformOf((nodeOf(actor) orelse return .none).world.cast(f64)));
+}
+
+/// Where it is, from its view.
+pub fn placeOfCamera(camera: *const Relink.RenderCamera) ?W.Transform {
+    return transformOf(camera.view.cast(f64).inverse() orelse return null);
 }
 
 fn transformOf(world: Mat4d) W.Transform {
@@ -143,37 +146,27 @@ fn transformOf(world: Mat4d) W.Transform {
     return .{ .position = at.position, .rotation = at.rotation, .scale = at.scale };
 }
 
-fn writeTransform(p: *Places, entity: W.EntityId, to: W.Transform) !void {
-    if (p.isCamera(entity)) return;
-    const actor = p.actorOf(entity) orelse return error.NotFound;
+fn move(actor: *Relink.Actor, to: W.Transform) W.SceneError {
+    return .from(moveModel(actor, to));
+}
+
+fn moveModel(actor: *Relink.Actor, to: W.Transform) W.SceneError.Error!void {
     // It has no model yet
     const node = nodeOf(actor) orelse return error.NotFound;
     place(node, .transform(to.position, to.rotation.normalize(), to.scale));
     modelOf(actor).?.moved();
 }
 
-fn readBounds(p: *Places, entity: W.EntityId, into: *W.Bounds) bool {
-    const model = modelOf(p.actorOf(entity) orelse return false) orelse return false;
+fn boxOf(actor: *Relink.Actor) skry.Opt(W.Bounds) {
+    const model = modelOf(actor) orelse return .none;
     var middle: math.Vec4f align(16) = .{};
     var half: math.Vec4f align(16) = .{};
     _ = model.boxMiddle(&middle);
     _ = model.boxHalf(&half);
     const h = half.xyz();
     // A box that isn't computed yet is inside out, or as big as possible
-    if (!(h.x >= 0 and h.y >= 0 and h.z >= 0 and h.length() > 0 and h.length() < 1e6)) return false;
-    into.* = .{ .min = middle.xyz().sub(h).cast(f64), .max = middle.xyz().add(h).cast(f64) };
-    return true;
-}
-
-fn readCamera(p: *Places, _: W.EntityId, into: *W.Camera) bool {
-    const c = p.cameraNow() orelse return false;
-    into.* = .{ .view = c.view.cast(f64), .projection = c.projection.cast(f64), .fov = c.fov, .near = c.near, .far = c.far };
-    return true;
-}
-
-/// `Steering` puts its edits on as the game places it.
-fn writeCamera(p: *Places, entity: W.EntityId, _: W.Camera) !void {
-    if (!p.isCamera(entity)) return error.NotFound;
+    if (!(h.x >= 0 and h.y >= 0 and h.z >= 0 and h.length() > 0 and h.length() < 1e6)) return .none;
+    return .from(W.Bounds{ .min = middle.xyz().sub(h).cast(f64), .max = middle.xyz().add(h).cast(f64) });
 }
 
 /// Puts it at `world`, in the world, as the game would be told to.

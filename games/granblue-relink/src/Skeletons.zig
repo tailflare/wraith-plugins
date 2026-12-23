@@ -21,6 +21,8 @@ places: *const Places = undefined,
 posing: *Posing = undefined,
 parents: *Parents = undefined,
 maps: [2]Skry.Owned = @splat(.none),
+poses: W.ComponentMap(W.Pose) = .none,
+phases: W.Phases = .none,
 
 /// For `known`, as they're freed in the game's update but can be read on any thread.
 lock: std.Io.Mutex = .init,
@@ -47,10 +49,16 @@ pub fn start(s: *Skeletons, given: W.Api, places: *const Places, posing: *Posing
     s.places = places;
     s.posing = posing;
     s.parents = parents;
-    s.maps = .{
-        s.scene.components(W.Skeleton).map(.init(s, read), .none, .none),
-        s.scene.components(W.Pose).map(.init(s, readPose), .none, .none),
-    };
+    s.phases = given.phases();
+    s.poses = s.scene.components(W.Pose).map(.init(s, readPose));
+    s.maps = .{ s.scene.components(W.Skeleton).map(.init(s, read)).asOwned(), s.poses.asOwned() };
+}
+
+/// Has edits go on for `WriteBones`. Before any are added.
+pub fn writeInRounds(s: *Skeletons) void {
+    if (s.poses.table == null) return;
+    s.poses.apply(Relink.WriteBones, .on, .init(s, writePose)) catch return;
+    s.poses.rollback(Relink.WriteBones, .after, .init(s, writePose)) catch {};
 }
 
 /// Call once no more are freed.
@@ -104,9 +112,10 @@ fn readPose(s: *Skeletons, entity: W.EntityId, into: *W.Pose) bool {
     const actor = s.places.actorOf(entity) orelse return false;
     const joints = jointsOf(actor);
     if (joints.len == 0) return false;
+    if (Places.nodeOf(actor)) |root| into.model = root.world.cast(f64);
     {
-        // Where they're posed, which the joints aren't
-        const posed = s.posing.holdWorlds(actor, joints);
+        // Where they're posed, which the joints are only in a round
+        const posed: Posing.Held = if (s.phases.context(Relink.Skinning) != null) .{} else s.posing.holdWorlds(actor, joints);
         defer s.posing.letGo(posed);
         s.lock.lockUncancelable(io);
         defer s.lock.unlock(io);
@@ -122,6 +131,18 @@ fn readPose(s: *Skeletons, entity: W.EntityId, into: *W.Pose) bool {
     // It has its model now, or another
     s.scene.components(W.Skeleton).reread(entity);
     return false;
+}
+
+/// Only in a round, so nothing else has its joints.
+fn writePose(s: *Skeletons, entity: W.EntityId, to: W.Pose) W.SceneError.Error!void {
+    const actor = s.places.actorOf(entity) orelse return;
+    const joints: []Node = @constCast(jointsOf(actor));
+    const worlds = to.bones.items();
+    s.lock.lockUncancelable(io);
+    defer s.lock.unlock(io);
+    const k = s.known.get(actor) orelse return;
+    if (!isOf(k, joints) or worlds.len != joints.len) return;
+    for (worlds, 0..) |world, i| joints[if (k.order.len > 0) k.order[i] else i].world = world.cast(f32);
 }
 
 /// Reads its bones again if its model changed.

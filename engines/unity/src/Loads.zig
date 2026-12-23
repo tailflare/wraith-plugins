@@ -6,7 +6,7 @@ const Listing = @import("Listing.zig");
 const log = @import("log.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
-const U = @import("unity").Unity;
+const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
 
 const Handle = Engine.Handle;

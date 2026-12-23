@@ -5,7 +5,7 @@ const log = @import("log.zig");
 const rt = @import("skry_rt_zig");
 const memory = @import("memory.zig");
 const W = @import("wraith").Wraith;
-const Declared = @import("unity").Unity.Engine;
+const Declared = @import("unityplugin").UnityPlugin.Engine;
 
 const word = @sizeOf(usize);
 
@@ -69,26 +69,26 @@ var bindings: ?Bindings = null;
 /// Finds how this Unity's calls take objects, through what `engine.skry` declares. `missing` says what it lacks if it fails.
 pub fn init(runtime: W.ManagedRuntime, mem: W.Memory, missing: *[]const u8) !void {
     const coreclr = runtime.info().kind == .coreclr;
-    var b: Bindings = if (Declared.entityId_find()) |offset| .{
+    var b: Bindings = if (Declared.ManagedObject.m_EntityId_place_find()) |place| .{
         .gen = .entity,
         .runtime = runtime,
         .memory = mem,
         .method_info = false,
         .coreclr = coreclr,
-        .offset = offset.*,
+        .offset = place.offset,
     } else .{
         .gen = if (Declared.mainInjected_find() != null) .native else .classic,
         .runtime = runtime,
         .memory = mem,
         .method_info = runtime.info().kind == .il2cpp,
         .coreclr = coreclr,
-        .offset = (Declared.cachedPtr_find() orelse {
+        .offset = (Declared.ManagedObject.m_CachedPtr_place_find() orelse {
             missing.* = "UnityEngine.Object::m_CachedPtr";
             return error.MissingEngineCall;
-        }).*,
+        }).offset,
     };
     if (b.gen != .entity) {
-        if (Declared.instanceId_find()) |at| b.instance_id = at.*;
+        if (Declared.ManagedObject.m_InstanceID_place_find()) |place| b.instance_id = place.offset;
         if (Declared.nativeInstanceId_find()) |f| b.native_instance_id = @intCast(@max(f(), 0));
         if (b.instance_id == null and b.native_instance_id == null) {
             missing.* = "UnityEngine.Object::m_InstanceID";

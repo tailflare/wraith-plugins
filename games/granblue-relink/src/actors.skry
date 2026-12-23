@@ -13,6 +13,17 @@ struct Actor {
     [Offset(0x30)] flags: u32,
     [Offset(0x50)] resource: ?*Resource,
     [Offset(0x70)] behavior: ?*Behavior,
+
+    /// Where its model is, and nothing without one. The plugin's own, like the next two.
+    [Maps(Transform)]
+    fn place() ?Transform;
+
+    [Maps(Transform)]
+    fn move(to: Transform) SceneError!void;
+
+    /// The box around its model.
+    [Maps(Bounds)]
+    fn box() ?Bounds;
 }
 
 /// Creation data for an actor.

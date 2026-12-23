@@ -1,31 +1,18 @@
 //! Unreal's reflection, for plugins to call and read. Calls are the game thread's only.
 
-namespace Unreal;
+namespace UnrealPlugin;
 use Wraith.Math;
 
-/// A UFunction, the first of `functions` found. Instance functions take the object first.
+/// A UFunction, or an opaque's property, the first of `names` this game has. Instance functions take the object first.
 ///
-///     [Unreal("Actor:K2_GetActorLocation")] fn location() Vec3d;
+///     opaque Pawn: UnrealPlugin.Actor {
+///         [Unreal("Pawn:GetControlRotation")] fn GetControlRotation() UnrealError!Rotator;
+///         [Unreal("Pawn:PlayerState", "Pawn:OldPlayerState")] PlayerState: ?*UnrealPlugin.Object,
+///     }
 ///
-/// Vectors are doubles, converted for UE4. A pointer takes an out or ref param.
-[Locates, On(fn)]
-attribute Unreal { functions: []string }
-
-/// A property's or param's offset, or an `UnrealBit` for a bool. The first found counts.
-///
-///     [UnrealOffset("Actor:RootComponent")] static rootOffset: u32;
-///     [UnrealOffset("CameraModifier:BlueprintModifyCamera:FOV")] static fovOffset: u32;
-///     [UnrealOffset("Actor:bHidden")] static hidden: UnrealBit;
-///     [UnrealOffset("MinimalViewInfo:AspectRatio")] static aspectOffset: u32;
-///     [UnrealOffset("WorldSettings:PauserPlayerState", "WorldSettings:Pauser")] static pauserOffset: u32;
-[Locates, On(static)]
-attribute UnrealOffset { properties: []string }
-
-/// A bool property's byte, and its bit there.
-struct UnrealBit {
-    offset: u32,
-    mask: u8,
-}
+/// A call's vectors are doubles, converted for UE4. A pointer takes an out or ref param.
+[Locates, On(fn, field)]
+attribute Unreal { names: []string }
 
 error UnrealError {
     /// Unreal's reflection isn't found yet.
@@ -37,7 +24,6 @@ error UnrealError {
     /// Called off the game thread.
     NotGameThread,
 }
-
 
 /// In degrees.
 struct Rotator { pitch: f64, yaw: f64, roll: f64 }
@@ -55,6 +41,16 @@ struct TArray<T> { data: ?*T, num: i32, max: i32 }
 opaque Object {}
 
 opaque Actor: Object {
+    [Unreal("Actor:RootComponent")]
+    RootComponent: ?*SceneComponent,
+
+    /// Made at runtime.
+    [Unreal("Actor:InstanceComponents")]
+    InstanceComponents: TArray<?*ActorComponent>,
+
+    [Unreal("Actor:BlueprintCreatedComponents")]
+    BlueprintCreatedComponents: TArray<?*ActorComponent>,
+
     [Unreal("Actor:GetTransform")]
     fn GetTransform() UnrealError!Transform;
 
@@ -62,16 +58,32 @@ opaque Actor: Object {
     [Unreal("Actor:K2_SetActorTransform")]
     fn K2_SetActorTransform(newTransform: Transform, sweep: bool, teleport: bool) UnrealError!bool;
 
+    /// Where it is, as Wraith has it. The plugin's own, like `move`.
+    [Wraith.Maps(Wraith.Transform)]
+    fn place() ?Wraith.Transform;
+
+    [Wraith.Maps(Wraith.Transform)]
+    fn move(to: Wraith.Transform) UnrealError!void;
+
     [Unreal("Actor:K2_DestroyActor")]
     fn K2_DestroyActor() UnrealError!void;
 }
 
 opaque ActorComponent: Object {
+    [Unreal("ActorComponent:PrimaryComponentTick")]
+    PrimaryComponentTick: TickFunction,
+
     [Unreal("ActorComponent:SetTickableWhenPaused")]
     fn SetTickableWhenPaused(tickableWhenPaused: bool) UnrealError!void;
 }
 
 opaque SceneComponent: ActorComponent {
+    [Unreal("SceneComponent:AttachParent")]
+    AttachParent: ?*SceneComponent,
+
+    [Unreal("SceneComponent:bHiddenInGame")]
+    bHiddenInGame: bool,
+
     /// Where it is in the world.
     [Unreal("SceneComponent:K2_GetComponentToWorld")]
     fn K2_GetComponentToWorld() UnrealError!Transform;
@@ -83,7 +95,41 @@ opaque SceneComponent: ActorComponent {
     fn IsVisible() UnrealError!bool;
 }
 
-opaque SkinnedMeshComponent: SceneComponent {
+opaque PrimitiveComponent: SceneComponent {
+    [Unreal("PrimitiveComponent:bVisibleInSceneCaptureOnly")]
+    bVisibleInSceneCaptureOnly: bool,
+
+    [Unreal("PrimitiveComponent:bRenderInMainPass")]
+    bRenderInMainPass: bool,
+
+    [Unreal("PrimitiveComponent:bOwnerNoSee")]
+    bOwnerNoSee: bool,
+
+    [Unreal("PrimitiveComponent:bOnlyOwnerSee")]
+    bOnlyOwnerSee: bool,
+
+    /// How far `point` is from it, 0 inside, or under 0 if it has no simple collision.
+    [Unreal("PrimitiveComponent:GetClosestPointOnCollision")]
+    fn GetClosestPointOnCollision(point: Vec3d, outPointOnBody: *Vec3d, boneName: string) UnrealError!f32;
+}
+
+opaque SkinnedMeshComponent: PrimitiveComponent {
+    /// What it draws, named `SkeletalMesh` before 5.1.
+    [Unreal("SkinnedMeshComponent:SkinnedAsset", "SkinnedMeshComponent:SkeletalMesh")]
+    SkinnedAsset: ?*SkeletalMesh,
+
+    /// The mesh it copies its bones from.
+    [Unreal("SkinnedMeshComponent:LeaderPoseComponent", "SkinnedMeshComponent:MasterPoseComponent")]
+    LeaderPoseComponent: WeakObjectPtr,
+
+    /// Animates it less often when it's far or minor.
+    [Unreal("SkinnedMeshComponent:bEnableUpdateRateOptimizations")]
+    bEnableUpdateRateOptimizations: bool,
+
+    /// 1 for the most detail, 0 for the game's choice.
+    [Unreal("SkinnedMeshComponent:ForcedLodModel")]
+    ForcedLodModel: i32,
+
     [Unreal("SkinnedMeshComponent:GetNumBones")]
     fn GetNumBones() UnrealError!i32;
 
@@ -100,6 +146,13 @@ opaque SkinnedMeshComponent: SceneComponent {
 }
 
 opaque SkeletalMeshComponent: SkinnedMeshComponent {
+    [Unreal("SkeletalMeshComponent:AnimScriptInstance")]
+    AnimScriptInstance: ?*AnimInstance,
+
+    /// How fast its animation plays.
+    [Unreal("SkeletalMeshComponent:GlobalAnimRateScale")]
+    GlobalAnimRateScale: f32,
+
     /// Over the animation's, till it's set again with `removeZeroWeight`.
     [Unreal("SkeletalMeshComponent:SetMorphTarget")]
     fn SetMorphTarget(morphTargetName: string, value: f32, removeZeroWeight: bool) UnrealError!void;
@@ -128,6 +181,14 @@ opaque AnimInstance: Object {
 }
 
 opaque Widget: Object {
+    /// Where it sits in its parent, null for one at the top.
+    [Unreal("Widget:Slot")]
+    Slot: ?*Object,
+
+    /// What `SetVisibility` writes.
+    [Unreal("Widget:Visibility")]
+    Visibility: u8,
+
     /// An `ESlateVisibility`.
     [Unreal("Widget:GetVisibility")]
     fn GetVisibility() UnrealError!u8;
@@ -149,13 +210,33 @@ opaque GameUserSettings: Object {
     fn IsHDREnabled() UnrealError!bool;
 }
 
-opaque AnimSequenceBase: Object {
+opaque AnimationAsset: Object {
+    /// What it plays on.
+    [Unreal("AnimationAsset:Skeleton")]
+    Skeleton: ?*Object,
+}
+
+opaque AnimSequenceBase: AnimationAsset {
+    /// In seconds.
+    [Unreal("AnimSequenceBase:SequenceLength")]
+    SequenceLength: f32,
+
+    /// From UE5.
+    [Unreal("AnimSequenceBase:bLoop")]
+    bLoop: bool,
+
     /// In seconds.
     [Unreal("AnimSequenceBase:GetPlayLength", "AnimationAsset:GetPlayLength")]
     fn GetPlayLength() UnrealError!f32;
 }
 
-opaque Texture2D: Object {
+/// Its own `bLoop` before UE5.
+opaque AnimSequence: AnimSequenceBase {
+    [Unreal("AnimSequence:bLoop")]
+    bLoop: bool,
+}
+
+opaque Texture2D: Texture {
     [Unreal("Texture2D:Blueprint_GetSizeX")]
     fn Blueprint_GetSizeX() UnrealError!i32;
 
@@ -169,8 +250,34 @@ opaque Texture2D: Object {
 
 opaque CameraComponent: SceneComponent {
     /// Horizontal, in degrees.
+    [Unreal("CameraComponent:FieldOfView")]
+    FieldOfView: f32,
+
+    /// Width over height, kept if it's constrained.
+    [Unreal("CameraComponent:AspectRatio")]
+    AspectRatio: f32,
+
+    [Unreal("CameraComponent:bConstrainAspectRatio")]
+    bConstrainAspectRatio: bool,
+
+    /// Horizontal, in degrees.
     [Unreal("CameraComponent:SetFieldOfView")]
     fn SetFieldOfView(fov: f32) UnrealError!void;
+
+    /// Where it is, as Wraith has it. The plugin's own, like the next three.
+    [Wraith.Maps(Wraith.Transform)]
+    fn place() ?Wraith.Transform;
+
+    [Wraith.Maps(Wraith.Transform)]
+    fn move(to: Wraith.Transform) UnrealError!void;
+
+    /// What it sees, as Wraith has it.
+    [Wraith.Maps(Wraith.Camera)]
+    fn lens() ?Wraith.Camera;
+
+    /// Its field of view. The rest is where it is.
+    [Wraith.Maps(Wraith.Camera)]
+    fn setLens(to: Wraith.Camera) UnrealError!void;
 }
 
 opaque GameplayStatics: Object {
@@ -185,7 +292,7 @@ opaque GameplayStatics: Object {
     static fn GetPlayerCameraManager(worldContextObject: ?*Object, playerIndex: i32) UnrealError!?*PlayerCameraManager;
 
     [Unreal("GameplayStatics:GetPlayerController")]
-    static fn GetPlayerController(worldContextObject: ?*Object, playerIndex: i32) UnrealError!?*Actor;
+    static fn GetPlayerController(worldContextObject: ?*Object, playerIndex: i32) UnrealError!?*PlayerController;
 
     /// A new object of `objectClass` in `outer`.
     [Unreal("GameplayStatics:SpawnObject")]
@@ -193,6 +300,10 @@ opaque GameplayStatics: Object {
 }
 
 opaque PlayerCameraManager: Actor {
+    /// What it's drawing this frame, before its modifiers.
+    [Unreal("PlayerCameraManager:ViewTarget")]
+    ViewTarget: TViewTarget,
+
     /// A new modifier of `modifierClass`, run each frame after the game's camera code.
     [Unreal("PlayerCameraManager:AddNewCameraModifier")]
     fn AddNewCameraModifier(modifierClass: ?*Object) UnrealError!?*Object;
@@ -242,3 +353,366 @@ opaque KismetStringLibrary: Object {
     [Unreal("KismetStringLibrary:LeftPad")]
     static fn LeftPad(sourceString: TArray<u16>, chCount: i32) UnrealError!TArray<u16>;
 }
+
+opaque Engine: Object {
+    [Unreal("Engine:GameViewport")]
+    GameViewport: ?*GameViewportClient,
+
+    /// What the engine makes its console of.
+    [Unreal("Engine:ConsoleClass")]
+    ConsoleClass: ?*Object,
+}
+
+opaque GameViewportClient: Object {
+    [Unreal("GameViewportClient:World")]
+    World: ?*UnrealPlugin.World,
+
+    [Unreal("GameViewportClient:ViewportConsole")]
+    ViewportConsole: ?*Object,
+}
+
+opaque World: Object {
+    [Unreal("World:PersistentLevel")]
+    PersistentLevel: ?*Level,
+
+    /// Streaming ones.
+    [Unreal("World:Levels")]
+    Levels: TArray<?*Level>,
+}
+
+opaque Level: Object {
+    [Unreal("Level:WorldSettings")]
+    WorldSettings: ?*UnrealPlugin.WorldSettings,
+}
+
+opaque WorldSettings: Actor {
+    [Unreal("WorldSettings:TimeDilation")]
+    TimeDilation: f32,
+
+    [Unreal("WorldSettings:MinGlobalTimeDilation"), Wraith.Maps(Wraith.SpeedRange.min)]
+    MinGlobalTimeDilation: f32,
+
+    [Unreal("WorldSettings:MaxGlobalTimeDilation"), Wraith.Maps(Wraith.SpeedRange.max)]
+    MaxGlobalTimeDilation: f32,
+
+    /// Who paused the world, named `Pauser` in older UE4.
+    [Unreal("WorldSettings:PauserPlayerState", "WorldSettings:Pauser")]
+    PauserPlayerState: ?*Object,
+}
+
+opaque Controller: Actor {
+    [Unreal("Controller:PlayerState")]
+    PlayerState: ?*Object,
+}
+
+opaque PlayerController: Controller {
+    [Unreal("PlayerController:MyHUD")]
+    MyHUD: ?*HUD,
+
+    /// Keeps it, and its camera, going while the game's paused.
+    [Unreal("PlayerController:bShouldPerformFullTickWhenPaused")]
+    bShouldPerformFullTickWhenPaused: bool,
+}
+
+opaque HUD: Actor {
+    [Unreal("HUD:bShowHUD")]
+    bShowHUD: bool,
+}
+
+opaque SkeletalMesh: Object {
+    [Unreal("SkeletalMesh:Skeleton")]
+    Skeleton: ?*Object,
+
+    [Unreal("SkeletalMesh:MorphTargets")]
+    MorphTargets: TArray<?*Object>,
+}
+
+opaque TickFunction {
+    /// Seconds between ticks, 0 for every frame.
+    [Unreal("TickFunction:TickInterval")]
+    TickInterval: f32,
+
+    [Unreal("TickFunction:bTickEvenWhenPaused")]
+    bTickEvenWhenPaused: bool,
+}
+
+opaque TViewTarget {
+    [Unreal("TViewTarget:POV")]
+    POV: MinimalViewInfo,
+}
+
+/// What a camera's drawn with.
+opaque MinimalViewInfo {
+    [Unreal("MinimalViewInfo:AspectRatio")]
+    AspectRatio: f32,
+
+    [Unreal("MinimalViewInfo:bConstrainAspectRatio")]
+    bConstrainAspectRatio: bool,
+
+    /// 1 for orthographic.
+    [Unreal("MinimalViewInfo:ProjectionMode")]
+    ProjectionMode: u8,
+
+    [Unreal("MinimalViewInfo:OrthoWidth")]
+    OrthoWidth: f32,
+
+    /// From 5.1.
+    [Unreal("MinimalViewInfo:PerspectiveNearClipPlane")]
+    PerspectiveNearClipPlane: f32,
+
+    /// The camera's own, over the volumes'.
+    [Unreal("MinimalViewInfo:PostProcessSettings")]
+    PostProcessSettings: UnrealPlugin.PostProcessSettings,
+
+    /// How much of those counts.
+    [Unreal("MinimalViewInfo:PostProcessBlendWeight")]
+    PostProcessBlendWeight: f32,
+}
+
+/// What a volume or a camera does to the picture. Only what's overridden counts, but in `Api.settings`, where it's all as it's drawn.
+opaque PostProcessSettings {
+    [Unreal("PostProcessSettings:AutoExposureBias"), Wraith.Maps(CameraLook.exposure)]
+    AutoExposureBias: f32,
+
+    [Unreal("PostProcessSettings:WhiteTemp"), Wraith.Maps(CameraLook.temperature)]
+    WhiteTemp: f32,
+
+    [Unreal("PostProcessSettings:WhiteTint"), Wraith.Maps(CameraLook.tint)]
+    WhiteTint: f32,
+
+    [Unreal("PostProcessSettings:VignetteIntensity"), Wraith.Maps(CameraLook.vignette)]
+    VignetteIntensity: f32,
+
+    [Unreal("PostProcessSettings:BloomIntensity"), Wraith.Maps(CameraLook.bloom)]
+    BloomIntensity: f32,
+
+    /// Named `GrainIntensity` in UE4.
+    [Unreal("PostProcessSettings:FilmGrainIntensity", "PostProcessSettings:GrainIntensity"), Wraith.Maps(CameraLook.filmGrain)]
+    FilmGrainIntensity: f32,
+
+    [Unreal("PostProcessSettings:SceneFringeIntensity"), Wraith.Maps(CameraLook.chromaticAberration)]
+    SceneFringeIntensity: f32,
+
+    [Unreal("PostProcessSettings:MotionBlurAmount"), Wraith.Maps(CameraLook.motionBlur)]
+    MotionBlurAmount: f32,
+
+    /// 0 for no depth of field.
+    [Unreal("PostProcessSettings:DepthOfFieldFocalDistance"), Wraith.Maps(CameraLook.focusDistance)]
+    DepthOfFieldFocalDistance: f32,
+
+    [Unreal("PostProcessSettings:DepthOfFieldFstop"), Wraith.Maps(CameraLook.aperture)]
+    DepthOfFieldFstop: f32,
+
+    [Unreal("PostProcessSettings:DepthOfFieldSensorWidth"), Wraith.Maps(CameraLook.sensorWidth)]
+    DepthOfFieldSensorWidth: f32,
+
+    /// The Gaussian kind's.
+    [Unreal("PostProcessSettings:DepthOfFieldNearBlurSize")]
+    DepthOfFieldNearBlurSize: f32,
+
+    [Unreal("PostProcessSettings:DepthOfFieldFarBlurSize")]
+    DepthOfFieldFarBlurSize: f32,
+
+    /// The old Bokeh kind's.
+    [Unreal("PostProcessSettings:DepthOfFieldScale")]
+    DepthOfFieldScale: f32,
+
+    /// Red, green and blue, and all of them by w.
+    [Unreal("PostProcessSettings:ColorSaturation")]
+    ColorSaturation: Vector4,
+
+    [Unreal("PostProcessSettings:ColorContrast")]
+    ColorContrast: Vector4,
+
+    [Unreal("PostProcessSettings:ColorGamma")]
+    ColorGamma: Vector4,
+
+    [Unreal("PostProcessSettings:ColorGain")]
+    ColorGain: Vector4,
+
+    /// The w of `ColorSaturation`, if it has one. The plugin's own, like the rest.
+    [Wraith.Maps(CameraLook.saturation)]
+    fn saturation() ?f32;
+
+    [Wraith.Maps(CameraLook.saturation)]
+    fn setSaturation(to: f32) void;
+
+    [Wraith.Maps(CameraLook.contrast)]
+    fn contrast() ?f32;
+
+    [Wraith.Maps(CameraLook.contrast)]
+    fn setContrast(to: f32) void;
+
+    [Wraith.Maps(CameraLook.gamma)]
+    fn gamma() ?f32;
+
+    [Wraith.Maps(CameraLook.gamma)]
+    fn setGamma(to: f32) void;
+
+    [Wraith.Maps(CameraLook.gain)]
+    fn gain() ?f32;
+
+    [Wraith.Maps(CameraLook.gain)]
+    fn setGain(to: f32) void;
+
+    [Wraith.Maps(CameraLook.depthOfField)]
+    fn depthOfField() ?bool;
+
+    [Wraith.Maps(CameraLook.depthOfField)]
+    fn setDepthOfField(to: bool) void;
+}
+
+opaque PostProcessVolume: Actor {
+    [Unreal("PostProcessVolume:Settings")]
+    Settings: PostProcessSettings,
+
+    /// Higher ones go over the rest.
+    [Unreal("PostProcessVolume:Priority")]
+    Priority: f32,
+
+    /// How far outside it fades.
+    [Unreal("PostProcessVolume:BlendRadius")]
+    BlendRadius: f32,
+
+    [Unreal("PostProcessVolume:BlendWeight")]
+    BlendWeight: f32,
+
+    [Unreal("PostProcessVolume:bEnabled")]
+    bEnabled: bool,
+
+    /// Everywhere, not only inside.
+    [Unreal("PostProcessVolume:bUnbound")]
+    bUnbound: bool,
+}
+
+/// Its shape is what it's attached to.
+opaque PostProcessComponent: SceneComponent {
+    [Unreal("PostProcessComponent:Settings")]
+    Settings: PostProcessSettings,
+
+    /// Higher ones go over the rest.
+    [Unreal("PostProcessComponent:Priority")]
+    Priority: f32,
+
+    /// How far outside it fades.
+    [Unreal("PostProcessComponent:BlendRadius")]
+    BlendRadius: f32,
+
+    [Unreal("PostProcessComponent:BlendWeight")]
+    BlendWeight: f32,
+
+    [Unreal("PostProcessComponent:bEnabled")]
+    bEnabled: bool,
+
+    /// Everywhere, not only inside.
+    [Unreal("PostProcessComponent:bUnbound")]
+    bUnbound: bool,
+}
+
+opaque Texture: Object {}
+
+opaque TextureRenderTarget2D: Texture {
+    [Unreal("TextureRenderTarget2D:SizeX")]
+    SizeX: i32,
+
+    [Unreal("TextureRenderTarget2D:SizeY")]
+    SizeY: i32,
+}
+
+opaque Texture2DDynamic: Texture {
+    [Unreal("Texture2DDynamic:SizeX")]
+    SizeX: i32,
+
+    [Unreal("Texture2DDynamic:SizeY")]
+    SizeY: i32,
+}
+
+opaque MaterialInterface: Object {
+    /// Its textures by name.
+    [Unreal("MaterialInterface:TextureStreamingData")]
+    TextureStreamingData: TArray<MaterialTextureInfo>,
+}
+
+opaque Material: MaterialInterface {
+    /// From 4.26 to 5.1.
+    [Unreal("Material:CachedExpressionData")]
+    CachedExpressionData: MaterialCachedExpressionData,
+}
+
+opaque MaterialInstance: MaterialInterface {
+    [Unreal("MaterialInstance:Parent")]
+    Parent: ?*MaterialInterface,
+
+    [Unreal("MaterialInstance:TextureParameterValues")]
+    TextureParameterValues: TArray<TextureParameterValue>,
+}
+
+opaque MaterialCachedExpressionData {
+    [Unreal("MaterialCachedExpressionData:ReferencedTextures")]
+    ReferencedTextures: TArray<?*Texture>,
+}
+
+opaque MaterialTextureInfo {
+    [Unreal("MaterialTextureInfo:TextureName")]
+    TextureName: Name,
+}
+
+opaque TextureParameterValue {
+    /// Starts with its name, or is only that before 4.19.
+    [Unreal("TextureParameterValue:ParameterInfo", "TextureParameterValue:ParameterName")]
+    ParameterInfo: Name,
+
+    [Unreal("TextureParameterValue:ParameterValue")]
+    ParameterValue: ?*Texture,
+}
+
+opaque PaperSprite: Object {
+    [Unreal("PaperSprite:BakedSourceTexture", "PaperSprite:SourceTexture")]
+    BakedSourceTexture: ?*Texture,
+
+    /// Its corner in the texture.
+    [Unreal("PaperSprite:BakedSourceUV", "PaperSprite:SourceUV")]
+    BakedSourceUV: Vector2D,
+
+    [Unreal("PaperSprite:BakedSourceDimension", "PaperSprite:SourceDimension")]
+    BakedSourceDimension: Vector2D,
+}
+
+opaque SlateBrush {
+    [Unreal("SlateBrush:ResourceObject")]
+    ResourceObject: ?*Object,
+}
+
+opaque SlateBrushAsset: Object {
+    [Unreal("SlateBrushAsset:Brush")]
+    Brush: SlateBrush,
+}
+
+opaque Image: Widget {
+    [Unreal("/Script/UMG.Image:Brush")]
+    Brush: SlateBrush,
+}
+
+opaque Font: Object {
+    /// Its pages.
+    [Unreal("Font:Textures")]
+    Textures: TArray<?*Texture>,
+}
+
+opaque AnimNode_Slot {
+    [Unreal("AnimNode_Slot:SlotName")]
+    SlotName: Name,
+}
+
+/// An `FName`, whose size differs between games.
+opaque Name {}
+
+/// An object that may be gone, by its place in the object array.
+struct WeakObjectPtr { index: i32, serial: i32 }
+
+/// In doubles from UE5, and floats before.
+opaque Vector {}
+
+opaque Vector2D {}
+
+opaque Vector4 {}

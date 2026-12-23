@@ -2,6 +2,7 @@
 
 const Actors = @import("Actors.zig");
 const Assets = @import("Assets.zig");
+const Fade = @import("Fade.zig");
 const Hud = @import("Hud.zig");
 const Packed = @import("Packed.zig");
 const Parents = @import("Parents.zig");
@@ -40,6 +41,7 @@ const Granblue = struct {
     posing: Posing = .{},
     speed: Speed = .{},
     hud: Hud = .{},
+    fade: Fade = .{},
     assets: Assets = .{},
 
     /// Its characters have no blend shapes.
@@ -64,6 +66,7 @@ const Granblue = struct {
         g.actors.start(g.wraith, &g.parents, &g.skeletons, &g.posing);
         g.speed.start(g.wraith);
         g.hud.start(g.wraith);
+        g.fade.attach(g.wraith);
         g.assets.start(g.wraith);
         g.no_shapes = g.wraith.scene().components(W.BlendShapesOverride).unneeded();
     }
@@ -72,6 +75,7 @@ const Granblue = struct {
         if (g.no_shapes.table != null) g.no_shapes.drop();
         g.no_shapes = .none;
         g.assets.stop();
+        g.fade.detach();
         g.hud.stop();
         g.speed.stop();
         g.actors.stop();

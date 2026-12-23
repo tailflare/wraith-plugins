@@ -1,7 +1,8 @@
-//! Games made with Unity: finds what plugins declare with `Unity.Unity`, once the game's C# runtime has Unity's engine.
+//! Games made with Unity: finds what plugins declare with `UnityPlugin.Unity`, once the game's C# runtime has Unity's engine.
 
 const std = @import("std");
 const Added = @import("Added.zig");
+const CameraLook = @import("CameraLook.zig");
 const Engine = @import("Engine.zig");
 const Finding = @import("Finding.zig");
 const Hud = @import("Hud.zig");
@@ -53,6 +54,7 @@ const Unity = struct {
         u.scene.unfollow();
         u.textures.stop();
         u.listing.stop();
+        CameraLook.stop();
         Added.stop();
         Hud.stop();
         Posing.stop();
@@ -90,6 +92,7 @@ const Unity = struct {
         Hud.start(u.api);
         Posing.start(u.api);
         Added.start(u.api);
+        CameraLook.start(u.api);
         u.listing.start(u.api, runtime);
         u.textures.start(u.api, runtime);
     }

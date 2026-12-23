@@ -4,10 +4,11 @@ const std = @import("std");
 const log = @import("log.zig");
 const Reflection = @import("Reflection.zig");
 const Natives = @import("Natives.zig");
+const Loop = @import("Loop.zig");
 const Scene = @import("Scene.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -35,6 +36,9 @@ var getter: W.Detour(Get) = undefined;
 var applied: Skry.Owned = .none;
 var range: Skry.Owned = .none;
 
+/// The world settings' range, over it.
+var on_settings: Skry.Owned = .none;
+
 /// Puts ours on after the next update.
 var queue: Skry.Queue = .none;
 
@@ -58,10 +62,10 @@ var hooked: bool = false;
 var settings: usize = 0;
 
 /// The player state we paused with, if it's ours.
-var paused_with: usize = 0;
+var paused_with: ?*U.Object = null;
 
 /// The controller ticking through our pause, and whether it already was.
-var ticking: usize = 0;
+var ticking: ?*U.PlayerController = null;
 
 var ticking_was: bool = false;
 
@@ -69,13 +73,14 @@ var ticking_was: bool = false;
 pub fn start(given: W.Api, reflection: *const Reflection) void {
     api = given;
     ue = reflection;
-    const o = offsets() orelse return log.write(.err, "Unreal's time dilation isn't there, so the game's speed can't change", .{});
+    const dilation = if (hasAll()) U.WorldSettings.TimeDilation_place_find().?.offset else return log.write(.err, "Unreal's time dilation isn't there, so the game's speed can't change", .{});
     if (U.GameplayStatics.GetPlayerController_find() == null) return log.write(.err, "Unreal's GetPlayerController isn't there, so the game's speed can't change", .{});
-    hookSetter(o.time_dilation);
-    hookGetter(o.time_dilation);
+    hookSetter(dilation);
+    hookGetter(dilation);
     queue = given.phases().queue(W.Update, .after);
     const scene = given.scene();
-    range = scene.components(W.SpeedRange).map(.from(readRange), .none, .none);
+    range = scene.components(W.SpeedRange).map(.from(readRange)).asOwned();
+    on_settings = scene.objects(U.WorldSettings).find(.from(settingsOf));
     scene.components(W.SpeedRange).add(W.game_entity, .{}) catch {};
     applied = scene.components(W.Speed).apply(.from(apply));
 }
@@ -84,8 +89,10 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
 pub fn stop() void {
     if (applied.table != null) applied.drop();
     applied = .none;
-    if (range.table != null) range.drop();
-    range = .none;
+    for ([_]*Skry.Owned{ &range, &on_settings }) |x| {
+        if (x.table != null) x.drop();
+        x.* = .none;
+    }
     @atomicStore(bool, &on, false, .release);
     if (settings != 0 or hooked) {
         var nothing: u8 = 0;
@@ -159,9 +166,8 @@ fn wake() void {
 
 /// Paused the engine's way, by the game's menu or by ours. Game thread only.
 pub fn paused() bool {
-    const at = declared(U.Speed.pauser_find) orelse return false;
     const s = Scene.settingsIn(Scene.worldNow());
-    return s != 0 and plain(s + at) != 0;
+    return s != 0 and worldOf(s).PauserPlayerState() != null;
 }
 
 /// After the scene's look, game thread. A new level has new world settings.
@@ -173,34 +179,35 @@ pub fn step(world: usize) void {
 /// After an update, on the game thread.
 fn putOn(_: *Skry.Queue) void {
     @atomicStore(bool, &posted, false, .release);
-    const o = offsets() orelse return;
+    if (!hasAll()) return;
     const now = Scene.settingsIn(Scene.worldNow());
     const wanted = @atomicLoad(bool, &on, .acquire);
     if (now != settings) {
         // What the game set through the hook is the new world's, else the field
         if (!@atomicRmw(bool, &fresh, .Xchg, false, .acq_rel)) @atomicStore(u32, &game, unknown, .release);
         @atomicStore(usize, &settings, now, .release);
-        paused_with = 0;
+        api.scene().components(W.SpeedRange).reread(W.game_entity);
+        paused_with = null;
     }
-    if (!wanted) return putBack(o);
+    if (!wanted) return putBack();
     if (settings == 0) return;
     if (!hooked) {
         hooked = true;
         if (set_hook.table != null) set_hook.setEnabled(true);
         if (get_hook.table != null) get_hook.setEnabled(true);
     }
-    const at = settings + o.time_dilation;
-    if (@atomicLoad(u32, &game, .acquire) == unknown) @atomicStore(u32, &game, @bitCast(field(at)), .release);
+    const s = worldOf(settings);
+    if (@atomicLoad(u32, &game, .acquire) == unknown) @atomicStore(u32, &game, @bitCast(s.TimeDilation()), .release);
     @atomicStore(bool, &fresh, false, .release);
     const g: f32 = @bitCast(@atomicLoad(u32, &game, .acquire));
-    const lowest = field(settings + o.min_dilation);
-    const highest = field(settings + o.max_dilation);
-    setField(at, std.math.clamp(g * factor(), @min(lowest, highest), @max(lowest, highest)));
-    if (@atomicLoad(f32, &ours, .acquire) == 0) pause(o) else unpause(o);
+    const lowest = s.MinGlobalTimeDilation();
+    const highest = s.MaxGlobalTimeDilation();
+    s.TimeDilation_set(std.math.clamp(g * factor(), @min(lowest, highest), @max(lowest, highest)));
+    if (@atomicLoad(f32, &ours, .acquire) == 0) pause() else unpause();
 }
 
 /// The game's own back, our pause off and the hooks too.
-fn putBack(o: Offsets) void {
+fn putBack() void {
     if (hooked) {
         hooked = false;
         if (set_hook.table != null) set_hook.setEnabled(false);
@@ -208,53 +215,50 @@ fn putBack(o: Offsets) void {
     }
     if (settings == 0) return;
     const g = @atomicRmw(u32, &game, .Xchg, unknown, .acq_rel);
-    if (g != unknown) setField(settings + o.time_dilation, @bitCast(g));
-    unpause(o);
+    if (g != unknown) worldOf(settings).TimeDilation_set(@bitCast(g));
+    unpause();
     @atomicStore(usize, &settings, 0, .release);
 }
 
 /// The engine's pause, as the local player, unless someone's paused it already.
-fn pause(o: Offsets) void {
-    const controller = playerController() orelse return;
-    const pauser_at = settings + o.pauser;
-    if (plain(pauser_at) == 0) {
-        const state = plain(controller + o.player_state);
-        if (state != 0) {
-            setPlain(pauser_at, state);
-            paused_with = state;
-        }
-    }
-    keep(controller, o.full_tick);
+fn pause() void {
+    const controller = playerController() orelse return log.write(.warn, "There's no player controller, so the game isn't paused", .{});
+    const s = worldOf(settings);
+    if (s.PauserPlayerState() == null) if (controller.PlayerState()) |state| {
+        s.PauserPlayerState_set(state);
+        paused_with = state;
+    };
+    keep(controller);
 }
 
-fn unpause(o: Offsets) void {
-    if (paused_with != 0 and plain(settings + o.pauser) == paused_with) setPlain(settings + o.pauser, 0);
-    paused_with = 0;
-    unkeep(o.full_tick);
+fn unpause() void {
+    if (paused_with != null and settings != 0) {
+        const s = worldOf(settings);
+        if (s.PauserPlayerState() == paused_with) s.PauserPlayerState_set(null);
+    }
+    paused_with = null;
+    unkeep();
 }
 
 /// Keeps the controller, and with it the camera, going through the pause.
-fn keep(controller: usize, bit: U.UnrealBit) void {
+fn keep(controller: *U.PlayerController) void {
     if (controller == ticking) return;
-    unkeep(bit);
-    const at: *u8 = @ptrFromInt(controller + bit.offset);
+    unkeep();
     ticking = controller;
-    ticking_was = at.* & bit.mask != 0;
-    at.* |= bit.mask;
+    ticking_was = controller.bShouldPerformFullTickWhenPaused();
+    controller.bShouldPerformFullTickWhenPaused_set(true);
 }
 
-fn unkeep(bit: U.UnrealBit) void {
-    defer ticking = 0;
-    if (ticking == 0 or ticking_was or !ue.objects.isObjectPlain(ticking)) return;
-    const at: *u8 = @ptrFromInt(ticking + bit.offset);
-    at.* &= ~bit.mask;
+fn unkeep() void {
+    defer ticking = null;
+    const controller = ticking orelse return;
+    if (!ticking_was and ue.objects.isObjectPlain(@intFromPtr(controller))) controller.bShouldPerformFullTickWhenPaused_set(false);
 }
 
-fn playerController() ?usize {
+fn playerController() ?*U.PlayerController {
     const world = Scene.worldNow();
     if (world == 0) return null;
-    const got = U.GameplayStatics.GetPlayerController(@ptrFromInt(world), 0).get() catch return null;
-    return @intFromPtr(got orelse return null);
+    return U.GameplayStatics.GetPlayerController(@ptrFromInt(world), 0).get() catch null;
 }
 
 /// What ours multiplies the dilation by, 1 while paused, as the pause stops it.
@@ -286,50 +290,27 @@ fn onGet(context: usize) callconv(.c) f32 {
     return if (g == unknown) getter.original(context) else @bitCast(g);
 }
 
-/// From the world settings ours is on, read safely, as any thread asks.
+/// The engine's own, over which the world settings' go.
 fn readRange(_: W.EntityId, into: *W.SpeedRange) bool {
-    const o = offsets() orelse return false;
-    const s = @atomicLoad(usize, &settings, .acquire);
-    const lowest = if (s != 0) ue.mem.read(f32, s + o.min_dilation) orelse 0.0001 else 0.0001;
-    const highest = if (s != 0) ue.mem.read(f32, s + o.max_dilation) orelse 20 else 20;
-    into.* = .{ .min = lowest, .max = highest, .pauses = true };
+    into.* = .{ .min = 0.0001, .max = 20, .pauses = true };
     return true;
 }
 
-const Offsets = struct { time_dilation: usize, min_dilation: usize, max_dilation: usize, pauser: usize, player_state: usize, full_tick: U.UnrealBit };
-
-fn offsets() ?Offsets {
-    const bit = (U.Speed.fullTick_find() orelse return null).*;
-    if (bit.mask == 0) return null;
-    return .{
-        .time_dilation = declared(U.Speed.timeDilation_find) orelse return null,
-        .min_dilation = declared(U.Speed.minDilation_find) orelse return null,
-        .max_dilation = declared(U.Speed.maxDilation_find) orelse return null,
-        .pauser = declared(U.Speed.pauser_find) orelse return null,
-        .player_state = declared(U.Speed.playerState_find) orelse return null,
-        .full_tick = bit,
-    };
+fn settingsOf(entity: W.EntityId) ?*U.WorldSettings {
+    if (entity != W.game_entity or !Loop.onGameThread()) return null;
+    return @ptrFromInt(Scene.settingsIn(Scene.worldNow()));
 }
 
-fn declared(find: anytype) ?usize {
-    const o = find() orelse return null;
-    return if (o.* == 0) null else o.*;
+/// What the speed and its pause need.
+fn hasAll() bool {
+    const w = U.WorldSettings;
+    return w.TimeDilation_place_find() != null and w.MinGlobalTimeDilation_place_find() != null and w.MaxGlobalTimeDilation_place_find() != null and
+        w.PauserPlayerState_place_find() != null and U.Controller.PlayerState_place_find() != null and
+        U.PlayerController.bShouldPerformFullTickWhenPaused_place_find() != null;
 }
 
-fn field(at: usize) f32 {
-    return @as(*align(1) const f32, @ptrFromInt(at)).*;
-}
-
-fn setField(at: usize, value: f32) void {
-    @as(*align(1) f32, @ptrFromInt(at)).* = value;
-}
-
-fn plain(at: usize) usize {
-    return @as(*align(1) const usize, @ptrFromInt(at)).*;
-}
-
-fn setPlain(at: usize, value: usize) void {
-    @as(*align(1) usize, @ptrFromInt(at)).* = value;
+fn worldOf(at: usize) *U.WorldSettings {
+    return @ptrFromInt(at);
 }
 
 /// `AWorldSettings`, whose setter's virtual.

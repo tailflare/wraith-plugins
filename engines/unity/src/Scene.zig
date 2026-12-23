@@ -1,8 +1,8 @@
 //! Every GameObject as an entity, with a component for each class of its Unity components.
 
 const std = @import("std");
-const rt = @import("skry_rt_zig");
 const Camera = @import("Camera.zig");
+const CameraLook = @import("CameraLook.zig");
 const Engine = @import("Engine.zig");
 const Hud = @import("Hud.zig");
 const Listing = @import("Listing.zig");
@@ -10,7 +10,7 @@ const Posing = @import("Posing.zig");
 const log = @import("log.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
-const U = @import("unity").Unity;
+const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -198,11 +198,11 @@ pub fn start(s: *Scene, given: W.Api, runtime: W.ManagedRuntime) void {
     }
     if (Declared.sceneOf_find() == null) log.write(.debug, "This Unity can't say a GameObject's scene, so an unloaded one is crawled", .{});
     s.maps = .{
-        scene.components(W.World).map(.from(readWorld), .none, .none),
-        scene.components(W.Name).map(.from(readName), .none, .none),
-        scene.components(W.Parent).map(.from(readParent), .none, .none),
-        scene.components(W.Transform).map(.from(readTransform), .from(writeTransform), .none),
-        if (U.Renderer.get_bounds_find() != null) scene.components(W.Bounds).map(.from(readBounds), .none, .none) else .none,
+        scene.components(W.World).map(.from(readWorld)).asOwned(),
+        scene.components(W.Name).map(.from(readName)).asOwned(),
+        scene.components(W.Parent).map(.from(readParent)).asOwned(),
+        if (U.Renderer.get_bounds_find() != null) scene.components(W.Bounds).map(.from(readBounds)).asOwned() else .none,
+        scene.objects(U.Transform).find(.from(transformFor)),
     };
     scene.components(W.World).add(W.game_entity, .{}) catch {};
     Camera.start(given);
@@ -703,13 +703,21 @@ const News = struct {
         for (n.orphaned.items) |e| parents.remove(e) catch {};
         for (n.renamed.items) |e| names.reread(e);
         for (n.removed.items) |id| scene.removeEntity(.of(.{ .number = id }));
-        const views = scene.components(W.Camera);
-        for (n.cameras_on.items) |e| views.add(e, .{}) catch {};
-        for (n.cameras_off.items) |e| views.remove(e) catch {};
+        for (n.cameras_on.items) |e| {
+            Camera.add(e);
+            CameraLook.add(e);
+        }
+        for (n.cameras_off.items) |e| {
+            Camera.remove(e);
+            CameraLook.remove(e);
+        }
         const boxes = scene.components(W.Bounds);
         for (n.bounds_on.items) |e| boxes.add(e, .{}) catch {};
         for (n.bounds_off.items) |e| boxes.remove(e) catch {};
-        if (n.views) Camera.picks();
+        if (n.views) {
+            Camera.picks();
+            CameraLook.prune();
+        }
         Hud.gone(n.canvases_gone.items);
         Hud.found(n.canvases_new.items);
         if (n.skins) Posing.regroup();
@@ -762,7 +770,7 @@ fn has(node: *const Node, role: Role) usize {
 }
 
 /// A Unity camera, its GameObject's entity, and what it draws to.
-pub const Viewer = struct { id: u64, camera: Handle, entity: W.EntityId };
+pub const Viewer = struct { id: u64, camera: Handle, entity: W.EntityId, transform: Handle, transform_id: u64 };
 
 /// Every Unity camera there is, in `a`.
 pub fn allCameras(a: std.mem.Allocator) error{OutOfMemory}![]Viewer {
@@ -772,7 +780,7 @@ pub fn allCameras(a: std.mem.Allocator) error{OutOfMemory}![]Viewer {
     for (cameras.keys()) |id| {
         const x = attached.get(id) orelse continue;
         const node = nodes.get(x.object) orelse continue;
-        try out.append(a, .{ .id = id, .camera = x.component, .entity = node.entity });
+        try out.append(a, .{ .id = id, .camera = x.component, .entity = node.entity, .transform = node.transform, .transform_id = node.transform_id });
     }
     return out.items;
 }
@@ -827,6 +835,13 @@ pub fn cameraById(id: u64) ?Handle {
     defer lock.unlock(io);
     if (!cameras.contains(id)) return null;
     return (attached.get(id) orelse return null).component;
+}
+
+pub fn entityOfCamera(id: u64) ?W.EntityId {
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
+    if (!cameras.contains(id)) return null;
+    return (nodes.get((attached.get(id) orelse return null).object) orelse return null).entity;
 }
 
 /// Every Unity canvas there is, in `a`.
@@ -998,16 +1013,9 @@ fn derives(class: []const u8, base: []const u8) bool {
 
 const sites = Declared.hooked;
 
-/// The value `Behaviour.set_enabled` gets instead, for what Hud hides and Camera turns.
+/// The value `Behaviour.set_enabled` gets instead, for what Hud hides.
 fn enabling(i: usize, object: usize, value: usize) usize {
-    const hud = Hud.hiding();
-    const turned = Camera.switching();
-    if (!hud and !turned) return value;
-    const id = seenOf(i, object).id;
-    var v = value;
-    if (hud) v = Hud.enabling(id, v);
-    if (turned) v = Camera.enabling(id, v);
-    return v;
+    return if (Hud.hiding()) Hud.enabling(seenOf(i, object).id, value) else value;
 }
 
 /// Each site's hook, then its `_Injected` one's.
@@ -1098,6 +1106,7 @@ fn destroyedOne(i: usize, first: usize) Seen {
 fn seen(i: usize, first: usize, got: usize, gone: Seen) void {
     const site = sites.slice()[i / 2];
     const saw = site.saw;
+    if (saw == .enable and Camera.isTurning()) return;
     if ((saw == .view or saw == .enable) and !showsView(i, site.name.slice(), first)) return;
     defer wake();
     events();
@@ -1191,7 +1200,7 @@ fn resolve(x: Seen) Handle {
 }
 
 /// Every object of `class` in Unity's scenes, inactive ones too, added to `out`.
-fn every(a: std.mem.Allocator, class: []const u8, out: *std.ArrayList(Handle)) error{OutOfMemory}!void {
+pub fn every(a: std.mem.Allocator, class: []const u8, out: *std.ArrayList(Handle)) error{OutOfMemory}!void {
     const found = if (U.Object.FindObjectsByType_find()) |f| f(.from(class), .Include, .None) else if (U.Object.FindObjectsOfType_find()) |f| f(.from(class), true) else return;
     try out.ensureUnusedCapacity(a, found.slice().len);
     for (found.slice()) |o| out.appendAssumeCapacity(handle(o));
@@ -1282,16 +1291,15 @@ fn readParent(entity: W.EntityId, into: *W.Parent) bool {
     return true;
 }
 
-/// Where it is in the world, with its own scale. Only on the main thread.
-fn readTransform(entity: W.EntityId, into: *W.Transform) bool {
-    if (std.Thread.getCurrentId() != main_id) return false;
-    const node = nodeOf(entity) orelse return false;
-    if (!Engine.stillIs(node.transform, node.transform_id)) return false;
-    const at = ptr(U.Transform, node.transform);
-    into.position = (U.Transform.get_position_find() orelse return false)(at).cast(f64);
-    into.rotation = (U.Transform.get_rotation_find() orelse return false)(at).cast(f64);
-    if (U.Transform.get_localScale_find()) |f| into.scale = f(at).cast(f64);
-    return true;
+/// Only on the main thread.
+fn transformFor(entity: W.EntityId) ?*U.Transform {
+    if (std.Thread.getCurrentId() != main_id) return null;
+    return ptr(U.Transform, liveTransform(entity) orelse return null);
+}
+
+fn liveTransform(entity: W.EntityId) ?Handle {
+    const node = nodeOf(entity) orelse return null;
+    return if (Engine.stillIs(node.transform, node.transform_id)) node.transform else null;
 }
 
 /// The box around its meshes, in the world, as trails and particles can reach anywhere. Only on the main thread.
@@ -1313,15 +1321,4 @@ fn readBounds(entity: W.EntityId, into: *W.Bounds) bool {
         any = true;
     }
     return any;
-}
-
-fn writeTransform(entity: W.EntityId, to: W.Transform) !void {
-    const r = api.runtime();
-    if (std.Thread.getCurrentId() != main_id) return rt.explain(r, error.Failed, "Unity's transforms are only written on its main thread", .{});
-    const node = nodeOf(entity) orelse return error.NotFound;
-    if (!Engine.stillIs(node.transform, node.transform_id)) return error.NotFound;
-    const at = ptr(U.Transform, node.transform);
-    if (U.Transform.set_position_find()) |f| f(at, to.position.cast(f32));
-    if (U.Transform.set_rotation_find()) |f| f(at, to.rotation.cast(f32));
-    if (U.Transform.set_localScale_find()) |f| f(at, to.scale.cast(f32));
 }

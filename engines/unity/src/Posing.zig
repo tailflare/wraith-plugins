@@ -8,7 +8,7 @@ const log = @import("log.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
-const U = @import("unity").Unity;
+const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -28,22 +28,20 @@ const unity_weight = 100;
 var api: W.Api = .none;
 var scene: W.Scene = .none;
 var maps: [7]Skry.Owned = @splat(.none);
-var applied: [3]Skry.Owned = @splat(.none);
+var applied: Skry.Owned = .none;
 
-/// Poses and blends each update, while any entity has an override. Under `holding`, which `update` never takes.
+/// Plays clips each update, while any entity has an override. Under `holding`, which `update` never takes.
 var each_update: Skry.Owned = .none;
 
 var holding: std.Io.Mutex = .init;
 
-/// Puts back what was written, before the next update.
-var restoring: Skry.Queue = .none;
+/// Finds the characters again, between edits.
+var finding: Skry.Queue = .none;
 
-/// Characters by entity, and entities with overrides, under `lock`. Only Unity's main thread changes `characters`.
+/// Characters by entity, and those playing clips, under `lock`. Only Unity's main thread changes `characters`.
 var lock: std.Io.Mutex = .init;
 
 var characters: std.array_hash_map.Auto(W.EntityId, *Character) = .empty;
-var posed: std.array_hash_map.Auto(W.EntityId, void) = .empty;
-var blended: std.array_hash_map.Auto(W.EntityId, void) = .empty;
 var animated: std.array_hash_map.Auto(W.EntityId, void) = .empty;
 
 /// GameObjects the characters are made of or under, by id, so only their moves and removals find them again.
@@ -54,20 +52,10 @@ var retired: std.ArrayList(*Character) = .empty;
 
 // Main thread only from here down
 
-/// Edits, with what the game had.
-var written: std.ArrayList(Written) = .empty;
-
-var written_shapes: std.ArrayList(WrittenShape) = .empty;
-
-/// What an update works on, kept for the next.
+/// What an update plays clips on, reused by the next.
 var entities: std.ArrayList(W.EntityId) = .empty;
 
-var input: std.ArrayList(Mat4d) = .empty;
-var worlds: std.ArrayList(Mat4d) = .empty;
-var weights: std.ArrayList(f64) = .empty;
-var weights_in: std.ArrayList(f64) = .empty;
-
-/// A node went, so they're found again after the update.
+/// A node went, so they're found again after the next update.
 var stale: bool = false;
 
 const Character = struct {
@@ -103,9 +91,6 @@ const Node = struct { transform: Handle, id: u64, object: u64, parent: ?u32 };
 
 /// A SkinnedMeshRenderer, and where its shapes are among its character's.
 const Renderer = struct { component: Handle, id: u64, first: u32, count: u32 };
-
-const Written = struct { transform: Handle, id: u64, game: Local };
-const WrittenShape = struct { renderer: Handle, id: u64, index: i32, game: f32 };
 
 /// A transform's own position, rotation and scale, relative to its parent.
 const Local = struct {
@@ -146,34 +131,43 @@ pub fn start(given: W.Api) void {
     if (U.SkinnedMeshRenderer.get_bones_find() == null) return log.write(.info, "This Unity can't list a mesh's bones, so nothing can be posed", .{});
     api = given;
     scene = given.scene();
+    const poses = scene.components(W.Pose).map(.from(readPose));
+    const weights = scene.components(W.BlendWeights).map(.from(readWeights));
     maps = .{
-        scene.components(W.Skeleton).map(.from(readSkeleton), .none, .none),
-        scene.components(W.Pose).map(.from(readPose), .none, .none),
-        scene.components(W.BlendShapes).map(.from(readShapes), .none, .none),
-        scene.components(W.BlendWeights).map(.from(readWeights), .none, .none),
-        scene.components(W.Character).map(.from(readCharacter), .none, .none),
-        scene.components(W.BoundsFromChildren).map(.from(readWhole), .none, .none),
-        scene.components(W.AnimationClips).map(.from(readClips), .none, .none),
+        scene.components(W.Skeleton).map(.from(readSkeleton)).asOwned(),
+        poses.asOwned(),
+        scene.components(W.BlendShapes).map(.from(readShapes)).asOwned(),
+        weights.asOwned(),
+        scene.components(W.Character).map(.from(readCharacter)).asOwned(),
+        scene.components(W.BoundsFromChildren).map(.from(readWhole)).asOwned(),
+        scene.components(W.AnimationClips).map(.from(readClips)).asOwned(),
     };
-    restoring = given.phases().queue(W.Update, .before);
+    finding = given.phases().queue(W.Update, .after);
     const t = U.Transform;
     if (t.get_localPosition_find() != null and t.set_localPosition_find() != null and t.get_localRotation_find() != null and t.set_localRotation_find() != null and
         t.get_localScale_find() != null and t.set_localScale_find() != null and t.get_localToWorldMatrix_find() != null)
     {
-        applied[0] = scene.components(W.SkeletonOverride).apply(.from(pose));
+        writeIn(poses, writePose);
     } else log.write(.info, "This Unity can't set a transform's own position, rotation and scale, so nothing can be posed", .{});
     const r = U.SkinnedMeshRenderer;
     if (r.get_sharedMesh_find() != null and r.GetBlendShapeWeight_find() != null and r.SetBlendShapeWeight_find() != null and
         U.Mesh.get_blendShapeCount_find() != null and U.Mesh.GetBlendShapeName_find() != null)
     {
-        applied[1] = scene.components(W.BlendShapesOverride).apply(.from(blend));
+        writeIn(weights, writeWeights);
     } else log.write(.info, "This Unity can't read blend shapes, so they can't be set", .{});
     if (canAnimate()) {
-        applied[2] = scene.components(W.AnimationOverride).apply(.from(animate));
+        applied = scene.components(W.AnimationOverride).apply(.from(animate));
     } else log.write(.info, "This Unity can't list or sample an Animator's clips, so they can't be played", .{});
     // Scene may have found its skinned meshes already
     var nothing: u8 = 0;
     onMain(&nothing, regroupNow) catch |err| log.write(.info, "Characters weren't found yet, as {s}", .{Listing.whyNot(err)});
+}
+
+/// Over what's animated, and off before the next update.
+fn writeIn(map: anytype, comptime work: anytype) void {
+    if (map.table == null) return;
+    map.apply(U.WriteBones, .on, .from(work)) catch return;
+    map.rollback(W.Update, .before, .from(work)) catch {};
 }
 
 /// Through its own `api`, as Listing's may not have started.
@@ -185,28 +179,22 @@ fn regroupNow(_: *u8) void {
     regroup();
 }
 
-/// Before Scene stops. Unity's main thread puts back what was written, if it still runs.
+/// Before Scene stops.
 pub fn stop() void {
-    for (&applied) |*x| {
-        if (x.table != null) x.drop();
-        x.* = .none;
-    }
+    if (applied.table != null) applied.drop();
+    applied = .none;
     {
         holding.lockUncancelable(io);
         defer holding.unlock(io);
         if (each_update.table != null) each_update.drop();
         each_update = .none;
     }
-    if (written.items.len > 0 or written_shapes.items.len > 0) {
-        var nothing: u8 = 0;
-        onMain(&nothing, putBack) catch |err| log.write(.info, "Poses weren't put back, as {s}", .{Listing.whyNot(err)});
-    }
-    if (restoring.table != null) restoring.drop();
-    restoring = .none;
     for (&maps) |*x| {
         if (x.table != null) x.drop();
         x.* = .none;
     }
+    if (finding.table != null) finding.drop();
+    finding = .none;
     for (characters.values()) |c| c.destroy();
     characters.deinit(gpa);
     characters = .empty;
@@ -215,74 +203,44 @@ pub fn stop() void {
     retired = .empty;
     used.deinit(gpa);
     used = .empty;
-    posed.deinit(gpa);
-    posed = .empty;
-    blended.deinit(gpa);
-    blended = .empty;
     animated.deinit(gpa);
     animated = .empty;
-    written.deinit(gpa);
-    written = .empty;
-    written_shapes.deinit(gpa);
-    written_shapes = .empty;
-    inline for (.{ &entities, &input, &worlds, &weights, &weights_in }) |x| {
-        x.deinit(gpa);
-        x.* = .empty;
-    }
+    entities.deinit(gpa);
+    entities = .empty;
     stale = false;
 }
 
 // Applying
 
-fn pose(entity: W.EntityId, to: ?W.SkeletonOverride) W.SceneError.Error!void {
-    track(&posed, entity, to != null);
-}
-
-fn blend(entity: W.EntityId, to: ?W.BlendShapesOverride) W.SceneError.Error!void {
-    track(&blended, entity, to != null);
-}
-
+/// Runs each update while any has one.
 fn animate(entity: W.EntityId, to: ?W.AnimationOverride) W.SceneError.Error!void {
-    track(&animated, entity, to != null);
-}
-
-/// Runs each update while anything's overridden.
-fn track(set: *std.array_hash_map.Auto(W.EntityId, void), entity: W.EntityId, on: bool) void {
     const any = any: {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
-        if (on) set.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to pose entity {d}", .{@backingInt(entity)}) else _ = set.swapRemove(entity);
-        break :any posed.count() + blended.count() + animated.count() > 0;
+        if (to != null) animated.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to animate entity {d}", .{@backingInt(entity)}) else _ = animated.swapRemove(entity);
+        break :any animated.count() > 0;
     };
     holding.lockUncancelable(io);
     defer holding.unlock(io);
-    if (any and each_update.table == null) each_update = api.phases().on(W.Bones, .from(update)) else if (!any and each_update.table != null) {
+    if (any and each_update.table == null) each_update = api.phases().before(U.WriteBones, .from(animateAll)) else if (!any and each_update.table != null) {
         each_update.drop();
         each_update = .none;
     }
 }
 
-/// Once the game's animated, before it's drawn.
-fn update() void {
-    if (std.Thread.getCurrentId() != Scene.main_id) return;
-    animateAll();
-    for ([_]*std.array_hash_map.Auto(W.EntityId, void){ &posed, &blended }, 0..) |set, i| {
-        entities.clearRetainingCapacity();
-        {
-            lock.lockUncancelable(io);
-            defer lock.unlock(io);
-            entities.appendSlice(gpa, set.keys()) catch return;
-        }
-        for (entities.items) |e| if (characters.get(e)) |c| {
-            if (i == 0) poseOne(c) catch {} else blendOne(c) catch {};
-        };
-    }
-    if (written.items.len > 0 or written_shapes.items.len > 0) _ = restoring.post(.init(&restoring, restore));
+/// It's found again once no edits are on.
+fn lost() void {
+    if (stale or finding.table == null) return;
+    stale = finding.post(.init(&finding, findAgain));
+}
+
+fn findAgain(_: *Skry.Queue) void {
     if (stale) regroup();
 }
 
-/// Their clips go first, so posing goes on top. What the game animates puts it back.
+/// Once the game's animated, so posing goes on top. What the game animates puts it back.
 fn animateAll() void {
+    if (std.Thread.getCurrentId() != Scene.main_id) return;
     entities.clearRetainingCapacity();
     {
         lock.lockUncancelable(io);
@@ -305,13 +263,13 @@ fn animateAll() void {
 fn animateOne(c: *Character, play: W.AnimationPlay) void {
     const object = c.animator orelse return;
     if (!Engine.stillIs(object.handle, object.id)) {
-        stale = true;
+        lost();
         return;
     }
     for (c.clips, c.clip_objects) |clip, x| {
         if (clip.id != play.clip) continue;
         if (!Engine.stillIs(x.handle, x.id)) {
-            stale = true;
+            lost();
             return;
         }
         return U.AnimationClip.SampleAnimation(Scene.ptr(U.GameObject, object.handle), Scene.ptr(U.AnimationClip, x.handle), @floatCast(scene.played(c.entity, play)), 0);
@@ -323,84 +281,40 @@ fn canAnimate() bool {
         U.AnimationClip.get_length_find() != null and U.AnimationClip.SampleAnimation_find() != null and U.Object.get_name_find() != null;
 }
 
-fn poseOne(c: *Character) error{OutOfMemory}!void {
-    const n = c.nodes.len;
-    try input.resize(gpa, n);
-    try worlds.resize(gpa, n);
-    const to_world = U.Transform.get_localToWorldMatrix_find().?;
-    for (c.nodes, input.items) |node, *m| {
-        if (!Engine.stillIs(node.transform, node.id)) {
-            stale = true;
-            return;
-        }
-        m.* = to_world(Scene.ptr(U.Transform, node.transform)).cast(f64);
-    }
-    @memcpy(worlds.items, input.items);
-    if (!scene.pose(c.entity, worlds.items)) return;
-    // The root's parent isn't in the skeleton, so it's worked out from how the root is
-    var root_parent: ?Mat4d = null;
-    for (c.nodes, worlds.items, input.items) |node, world, was| {
-        if (std.meta.eql(world, was)) continue;
-        const parent = if (node.parent) |p| worlds.items[p] else root_parent orelse up: {
-            root_parent = (Local.read(node.transform).matrix().inverse() orelse return).mul(was);
-            break :up root_parent.?;
-        };
+/// What a root is under, which isn't in its skeleton, worked out from how the root is. Null if it's scaled to nothing.
+fn over(root: Node) ?Mat4d {
+    const world = U.Transform.get_localToWorldMatrix(Scene.ptr(U.Transform, root.transform)).cast(f64);
+    return (Local.read(root.transform).matrix().inverse() orelse return null).mul(world);
+}
+
+/// Puts each bone that isn't there where `to` has it.
+fn writePose(entity: W.EntityId, to: W.Pose) W.SceneError.Error!void {
+    if (std.Thread.getCurrentId() != Scene.main_id) return error.Failed;
+    const c = characters.get(entity) orelse return;
+    const worlds = to.bones.items();
+    if (worlds.len != c.nodes.len) return;
+    for (c.nodes, worlds) |node, world| {
+        if (!Engine.stillIs(node.transform, node.id)) return lost();
+        const parent = if (node.parent) |p| worlds[p] else over(node) orelse continue;
         const want: Local = .of(world.mul(parent.inverse() orelse continue));
-        const game: Local = .read(node.transform);
         // Under a posed bone, but not posed itself
-        if (want.near(game)) continue;
-        try written.append(gpa, .{ .transform = node.transform, .id = node.id, .game = game });
-        want.write(node.transform);
+        if (!want.near(.read(node.transform))) want.write(node.transform);
     }
 }
 
-fn blendOne(c: *Character) error{OutOfMemory}!void {
-    const n = c.shapes.len;
-    if (n == 0) return;
-    try weights.resize(gpa, n);
-    try weights_in.resize(gpa, n);
+fn writeWeights(entity: W.EntityId, to: W.BlendWeights) W.SceneError.Error!void {
+    if (std.Thread.getCurrentId() != Scene.main_id) return error.Failed;
+    const c = characters.get(entity) orelse return;
+    const weights = to.weights.items();
+    if (weights.len != c.shapes.len) return;
     for (c.renderers) |r| {
-        if (!Engine.stillIs(r.component, r.id)) {
-            stale = true;
-            return;
-        }
-        const at = Scene.ptr(U.SkinnedMeshRenderer, r.component);
-        for (0..r.count) |j| weights.items[r.first + j] = U.SkinnedMeshRenderer.GetBlendShapeWeight(at, @intCast(j)) / unity_weight;
-    }
-    @memcpy(weights_in.items, weights.items);
-    if (!scene.blend(c.entity, weights.items)) return;
-    for (c.renderers) |r| {
+        if (!Engine.stillIs(r.component, r.id)) return lost();
         const at = Scene.ptr(U.SkinnedMeshRenderer, r.component);
         for (0..r.count) |j| {
-            const i = r.first + j;
-            if (weights.items[i] == weights_in.items[i]) continue;
-            try written_shapes.append(gpa, .{ .renderer = r.component, .id = r.id, .index = @intCast(j), .game = @floatCast(weights_in.items[i] * unity_weight) });
-            U.SkinnedMeshRenderer.SetBlendShapeWeight(at, @intCast(j), @floatCast(weights.items[i] * unity_weight));
+            const want: f32 = @floatCast(weights[r.first + j] * unity_weight);
+            if (@abs(want - U.SkinnedMeshRenderer.GetBlendShapeWeight(at, @intCast(j))) > 1e-4) U.SkinnedMeshRenderer.SetBlendShapeWeight(at, @intCast(j), want);
         }
     }
-}
-
-/// Before the game's next update.
-fn restore(_: *Skry.Queue) void {
-    putBack(undefined);
-}
-
-fn putBack(_: *u8) void {
-    // Backwards, so a transform written twice ends as the game had it
-    var i = written.items.len;
-    while (i > 0) {
-        i -= 1;
-        const w = written.items[i];
-        if (Engine.stillIs(w.transform, w.id)) w.game.write(w.transform);
-    }
-    written.clearRetainingCapacity();
-    i = written_shapes.items.len;
-    while (i > 0) {
-        i -= 1;
-        const w = written_shapes.items[i];
-        if (Engine.stillIs(w.renderer, w.id)) U.SkinnedMeshRenderer.SetBlendShapeWeight(Scene.ptr(U.SkinnedMeshRenderer, w.renderer), w.index, w.game);
-    }
-    written_shapes.clearRetainingCapacity();
 }
 
 // Reading
@@ -453,10 +367,13 @@ fn readPose(entity: W.EntityId, into: *W.Pose) bool {
     if (!into.bones.resize(c.nodes.len)) return false;
     for (c.nodes, into.bones.items()) |node, *m| {
         if (!Engine.stillIs(node.transform, node.id)) {
-            stale = true;
+            lost();
             return false;
         }
         m.* = to_world(Scene.ptr(U.Transform, node.transform)).cast(f64);
+    }
+    if (c.nodes.len > 0 and U.Transform.get_localPosition_find() != null and U.Transform.get_localRotation_find() != null and U.Transform.get_localScale_find() != null) {
+        if (over(c.nodes[0])) |m| into.model = m;
     }
     return true;
 }

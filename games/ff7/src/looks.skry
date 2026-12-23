@@ -1,0 +1,139 @@
+namespace FF7;
+use Wraith;
+use UnrealPlugin;
+
+/// What's done to a camera's picture in Remake, by Square's own settings.
+[Component(live), Needs(Wraith.Camera), Label("Post-processing"), Icon("sliders-horizontal")]
+struct RemakeLook {
+    /// Stops brighter than the game has it, or darker.
+    [Range(-6, 6), Step(0.05), Unit("EV")]
+    exposure: f32,
+
+    [Range(0, 2), Step(0.01)]
+    saturation: f32,
+
+    [Range(0, 1), Step(0.01)]
+    vignette: f32,
+
+    [Range(0, 8), Step(0.01)]
+    bloom: f32,
+
+    [Range(0, 1), Step(0.01)]
+    grain: f32,
+
+    [Range(0, 5), Step(0.01)]
+    chromaticAberration: f32,
+
+    [Range(0, 1), Step(0.01)]
+    motionBlur: f32,
+
+    /// 0 for none.
+    [Range(0, 1), Step(0.01)]
+    depthOfField: f32,
+
+    [Range(min: 1), Step(1), Unit("cm")]
+    focusDistance: f32,
+
+    /// The f-stop. Lower blurs more.
+    [Range(0.7, 32), Step(0.1)]
+    aperture: f32,
+}
+
+/// As `RemakeLook`, with what Rebirth has.
+[Component(live), Needs(Wraith.Camera), Label("Post-processing"), Icon("sliders-horizontal")]
+struct RebirthLook {
+    /// Stops brighter than the game has it, or darker.
+    [Range(-6, 6), Step(0.05), Unit("EV")]
+    exposure: f32,
+
+    [Range(0, 1), Step(0.01)]
+    vignette: f32,
+
+    [Range(0, 1), Step(0.01)]
+    sensorNoise: f32,
+
+    [Range(0, 1), Step(0.01)]
+    motionBlur: f32,
+
+    /// 0 for none.
+    [Range(0, 1), Step(0.01)]
+    depthOfField: f32,
+
+    [Range(min: 1), Step(1), Unit("cm")]
+    focusDistance: f32,
+
+    /// The f-stop. Lower blurs more.
+    [Range(0.7, 32), Step(0.1)]
+    aperture: f32,
+}
+
+/// Unreal's, with what Remake's renderer goes by.
+opaque RemakeSettings {
+    /// In stops, higher for darker. Its middle differs by scene.
+    [Unreal("PostProcessSettings:CameraExposureBias")]
+    CameraExposureBias: f32,
+
+    [Maps(RemakeLook.exposure)]
+    fn exposure() ?f32;
+
+    [Maps(RemakeLook.exposure)]
+    fn setExposure(to: f32) void;
+
+    [Unreal("PostProcessSettings:CompositeCorrectSaturation"), Maps(RemakeLook.saturation)]
+    CompositeCorrectSaturation: f32,
+
+    [Unreal("PostProcessSettings:VignetteIntensity"), Maps(RemakeLook.vignette)]
+    VignetteIntensity: f32,
+
+    [Unreal("PostProcessSettings:BloomIntensity"), Maps(RemakeLook.bloom)]
+    BloomIntensity: f32,
+
+    [Unreal("PostProcessSettings:GrainIntensity"), Maps(RemakeLook.grain)]
+    GrainIntensity: f32,
+
+    [Unreal("PostProcessSettings:ChromaticAberrationIntensity"), Maps(RemakeLook.chromaticAberration)]
+    ChromaticAberrationIntensity: f32,
+
+    [Unreal("PostProcessSettings:MotionBlurIntensity"), Maps(RemakeLook.motionBlur)]
+    MotionBlurIntensity: f32,
+
+    [Unreal("PostProcessSettings:DepthOfFieldIntensity"), Maps(RemakeLook.depthOfField)]
+    DepthOfFieldIntensity: f32,
+
+    [Unreal("PostProcessSettings:DepthOfFieldFocalDistance"), Maps(RemakeLook.focusDistance)]
+    DepthOfFieldFocalDistance: f32,
+
+    [Unreal("PostProcessSettings:DepthOfFieldFstop"), Maps(RemakeLook.aperture)]
+    DepthOfFieldFstop: f32,
+}
+
+/// Unreal's, with what Rebirth's renderer goes by.
+opaque RebirthSettings {
+    /// In stops, higher for brighter. Its middle differs by scene.
+    [Unreal("PostProcessSettings:ExposureBias")]
+    ExposureBias: f32,
+
+    [Maps(RebirthLook.exposure)]
+    fn exposure() ?f32;
+
+    [Maps(RebirthLook.exposure)]
+    fn setExposure(to: f32) void;
+
+    [Unreal("PostProcessSettings:LensVignetteIntensity"), Maps(RebirthLook.vignette)]
+    LensVignetteIntensity: f32,
+
+    [Unreal("PostProcessSettings:SensorNoiseIntensity"), Maps(RebirthLook.sensorNoise)]
+    SensorNoiseIntensity: f32,
+
+    [Unreal("PostProcessSettings:MotionBlurIntensity"), Maps(RebirthLook.motionBlur)]
+    MotionBlurIntensity: f32,
+
+    [Unreal("PostProcessSettings:DepthOfFieldIntensity"), Maps(RebirthLook.depthOfField)]
+    DepthOfFieldIntensity: f32,
+
+    [Unreal("PostProcessSettings:DepthOfFieldFocalDistance"), Maps(RebirthLook.focusDistance)]
+    DepthOfFieldFocalDistance: f32,
+
+    [Unreal("PostProcessSettings:DepthOfFieldFstop"), Maps(RebirthLook.aperture)]
+    DepthOfFieldFstop: f32,
+}

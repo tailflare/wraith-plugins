@@ -8,6 +8,8 @@ const Hud = @import("Hud.zig");
 const Posing = @import("Posing.zig");
 const Scene = @import("Scene.zig");
 const W = @import("wraith").Wraith;
+const Skry = @import("wraith").Skry;
+const U = @import("unrealplugin").UnrealPlugin;
 
 const ProcessEventFn = @import("process_event.zig").ProcessEventFn;
 
@@ -15,6 +17,9 @@ const Loop = @This();
 
 hook: W.Hook = .none,
 phase: W.ProvidedPhase = .none,
+
+/// Has the scene read in `ReadScene`.
+reads: Skry.Owned = .none,
 
 /// There before the detour's first call.
 var provided: W.ProvidedPhase = .none;
@@ -57,6 +62,7 @@ pub fn start(l: *Loop, api: W.Api, process_event: usize) void {
     phases = api.phases();
     l.phase = phases.provide(W.Update);
     provided = l.phase;
+    l.reads = api.scene().readIn(U.ReadScene, .on);
     api.hooks().add(ProcessEventFn, @ptrFromInt(process_event), .from(detour), &process_event_hook, .{ .direct = true }) catch |err| {
         log.write(.err, "Can't hook ProcessEvent, so Unreal's functions can't be called: {s}", .{log.explain(err)});
         l.stop();
@@ -70,6 +76,7 @@ pub fn start(l: *Loop, api: W.Api, process_event: usize) void {
 /// Waits for the current calls.
 pub fn stop(l: *Loop) void {
     if (l.hook.table != null) l.hook.drop();
+    if (l.reads.table != null) l.reads.drop();
     if (l.phase.table != null) l.phase.drop();
     provided = .none;
     began = false;

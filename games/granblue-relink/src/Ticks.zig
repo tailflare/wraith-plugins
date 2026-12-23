@@ -2,12 +2,16 @@
 
 const rt = @import("skry_rt_zig");
 const W = @import("wraith").Wraith;
+const Skry = @import("wraith").Skry;
 const Relink = @import("granbluerelink").GranblueRelink;
 
 const Ticks = @This();
 
 phase: W.ProvidedPhase = .none,
 hook: W.Hook = .none,
+
+/// Has the scene read in `ReadScene`.
+reads: Skry.Owned = .none,
 
 /// There before the detour's first call.
 var provided: W.ProvidedPhase = .none;
@@ -20,6 +24,7 @@ pub fn start(t: *Ticks, wraith: W.Api) void {
     t.phase = wraith.phases().provide(W.Update);
     if (t.phase.table == null) return;
     provided = t.phase;
+    t.reads = wraith.scene().readIn(Relink.ReadScene, .on);
     // Direct, as the whole game runs inside it, so it stays on the game's stack
     wraith.hooks().add(Update, update, .from(updated), &hooked, .{ .direct = true }) catch |err| {
         wraith.log().write(.err, "can't hook the game's update");
@@ -32,6 +37,7 @@ pub fn start(t: *Ticks, wraith: W.Api) void {
 /// Waits for the current update.
 pub fn stop(t: *Ticks) void {
     if (t.hook.table != null) t.hook.drop();
+    if (t.reads.table != null) t.reads.drop();
     if (t.phase.table != null) t.phase.drop();
     t.* = .{};
 }

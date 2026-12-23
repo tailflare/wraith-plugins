@@ -1,0 +1,13 @@
+//! Where Unity is in a frame, beyond Wraith's `Update`.
+
+namespace UnityPlugin;
+use Wraith;
+
+/// Everything's animated, so poses are written over it.
+[Phase(Game, after: Update)] struct WriteBones;
+
+/// The scene is read, with edits to cameras on.
+[Phase(Game, after: WriteBones)] struct ReadScene;
+
+/// Every camera's drawn, and edits to them are on till it's done.
+[Phase(Game, after: ReadScene)] struct WriteCamera;

@@ -7,7 +7,7 @@ const Posing = @import("Posing.zig");
 const Reflection = @import("Reflection.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -40,15 +40,12 @@ var active: bool = false;
 var ids: std.ArrayList(W.EntityId) = .empty;
 
 const Found = struct {
-    anim_instance: usize = 0,
     asset: usize = 0,
     sequence: usize = 0,
     montage: usize = 0,
 
-    /// `bLoop`, which some games don't reflect, on `AnimSequenceBase` or before UE5 `AnimSequence`.
-    loops: ?Reflection.Bit = null,
-
-    loops_in: usize = 0,
+    /// `AnimSequence`, `sequence` being any that plays.
+    sequence_own: usize = 0,
 
     /// `AnimNode_Slot`.
     slot_node: usize = 0,
@@ -95,7 +92,7 @@ const Entry = struct {
 const Playing = struct { anim: usize, clip: usize, slot: usize, montage: ?Live };
 
 /// From Posing's start, with where a mesh's anim instance is.
-pub fn start(given: W.Api, reflection: *const Reflection, anim_instance: usize) void {
+pub fn start(given: W.Api, reflection: *const Reflection) void {
     api = given;
     scene = given.scene();
     ue = reflection;
@@ -103,27 +100,23 @@ pub fn start(given: W.Api, reflection: *const Reflection, anim_instance: usize) 
     ue.findIn("/Script/Engine", &.{ "AnimSequenceBase", "AnimMontage", "AnimationAsset", "AnimSequence" }, &classes);
     var node: [1]usize = undefined;
     ue.findIn("/Script/AnimGraphRuntime", &.{"AnimNode_Slot"}, &node);
-    found = .{ .anim_instance = anim_instance, .sequence = classes[0], .montage = classes[1], .asset = classes[2], .slot_node = node[0] };
-    if (classes[0] != 0) found.loops = ue.bitOf(classes[0], "bLoop");
-    if (found.loops == null and classes[3] != 0) if (ue.bitOf(classes[3], "bLoop")) |b| {
-        found.loops = b;
-        found.loops_in = classes[3];
-    };
-    if (found.loops == null) log.write(.info, "Unreal's clips have no bLoop, so none shows as looping", .{});
+    found = .{ .sequence = classes[0], .montage = classes[1], .asset = classes[2], .slot_node = node[0] };
+    found.sequence_own = classes[3];
+    if (U.AnimSequenceBase.bLoop_place_find() == null and U.AnimSequence.bLoop_place_find() == null) log.write(.info, "Unreal's clips have no bLoop, so none shows as looping", .{});
     if (!canList()) return log.write(.info, "Unreal's clips can't be listed, so none can be played", .{});
     maps = .{
-        scene.components(W.AnimationClips).map(.from(readClips), .none, .none),
-        scene.components(W.AnimationSlots).map(.from(readSlots), .none, .none),
+        scene.components(W.AnimationClips).map(.from(readClips)).asOwned(),
+        scene.components(W.AnimationSlots).map(.from(readSlots)).asOwned(),
     };
     if (canPlay()) {
         applied = scene.components(W.AnimationOverride).apply(.from(animate));
     } else log.write(.info, "Unreal's montages can't be played, so clips can't be", .{});
-    if (found.slot_node == 0 or declared(U.Animation.slotName_find) == null) log.write(.info, "Unreal's slot nodes aren't there, so clips play in {s}", .{default_slot});
+    if (found.slot_node == 0 or U.AnimNode_Slot.SlotName_place_find() == null) log.write(.info, "Unreal's slot nodes aren't there, so clips play in {s}", .{default_slot});
 }
 
 fn canList() bool {
-    return found.sequence != 0 and found.montage != 0 and declared(U.Posing.asset_find) != null and declared(U.Animation.meshSkeleton_find) != null and
-        declared(U.Animation.assetSkeleton_find) != null and (declared(U.Animation.sequenceLength_find) != null or U.AnimSequenceBase.GetPlayLength_find() != null);
+    return found.sequence != 0 and found.montage != 0 and U.SkinnedMeshComponent.SkinnedAsset_place_find() != null and U.SkeletalMesh.Skeleton_place_find() != null and
+        U.AnimationAsset.Skeleton_place_find() != null and (U.AnimSequenceBase.SequenceLength_place_find() != null or U.AnimSequenceBase.GetPlayLength_find() != null);
 }
 
 fn canPlay() bool {
@@ -252,10 +245,8 @@ fn isA(obj: usize, class: usize) bool {
 
 /// Characters on the skeletons of clips loaded since are listed again.
 fn loadedSince() void {
-    const clip_skeleton = declared(U.Animation.assetSkeleton_find) orelse return;
-    const asset_at = declared(U.Posing.asset_find) orelse return;
-    const mesh_skeleton = declared(U.Animation.meshSkeleton_find) orelse return;
-    var skeletons: std.ArrayList(usize) = .empty;
+    if (!canList()) return;
+    var skeletons: std.ArrayList(*U.Object) = .empty;
     defer skeletons.deinit(gpa);
     lock.lockUncancelable(io);
     defer lock.unlock(io);
@@ -263,8 +254,7 @@ fn loadedSince() void {
     var left: usize = 0;
     for (made_since.items) |m| {
         if (!ue.objects.isAt(m.clip, m.slot)) continue;
-        const skeleton = ue.mem.live(usize, m.clip + clip_skeleton);
-        if (skeleton != 0) {
+        if (clipAt(m.clip).Skeleton()) |skeleton| {
             skeletons.append(gpa, skeleton) catch {};
             continue;
         }
@@ -278,11 +268,21 @@ fn loadedSince() void {
     if (skeletons.items.len == 0) return;
     var each = entries.valueIterator();
     while (each.next()) |e| {
-        if (!e.*.listed or !ue.objects.isAt(e.*.mesh.component, e.*.mesh.slot)) continue;
-        const asset = ue.mem.live(usize, e.*.mesh.component + asset_at);
-        const skeleton = if (asset != 0) ue.mem.live(usize, asset + mesh_skeleton) else 0;
-        if (skeleton != 0 and std.mem.findScalar(usize, skeletons.items, skeleton) != null) e.*.stale = true;
+        if (!e.*.listed) continue;
+        const skeleton = skeletonOf(e.*.mesh) orelse continue;
+        if (std.mem.findScalar(*U.Object, skeletons.items, skeleton) != null) e.*.stale = true;
     }
+}
+
+fn clipAt(clip: usize) *U.AnimationAsset {
+    return @ptrFromInt(clip);
+}
+
+/// Its mesh's, or null if it's gone. Game thread only.
+fn skeletonOf(mesh: Live) ?*U.Object {
+    if (!ue.objects.isAt(mesh.component, mesh.slot)) return null;
+    const asset = U.SkinnedMeshComponent.SkinnedAsset(@ptrFromInt(mesh.component)) orelse return null;
+    return asset.Skeleton();
 }
 
 fn listAsked() void {
@@ -304,25 +304,17 @@ fn listAsked() void {
 
 /// Clips for each of `asked`, in one look through every object.
 fn list(asked: []const *Entry) error{OutOfMemory}!void {
-    const mem = ue.mem;
-    const asset_at = declared(U.Posing.asset_find).?;
-    const mesh_skeleton = declared(U.Animation.meshSkeleton_find).?;
-    const clip_skeleton = declared(U.Animation.assetSkeleton_find).?;
-    const skeletons = try gpa.alloc(usize, asked.len);
+    const skeletons = try gpa.alloc(?*U.Object, asked.len);
     defer gpa.free(skeletons);
     const clips = try gpa.alloc(std.ArrayList(Clip), asked.len);
     defer gpa.free(clips);
     @memset(clips, .empty);
     defer for (clips) |*l| l.deinit(gpa);
-    for (asked, skeletons) |e, *s| {
-        const asset = if (ue.objects.isAt(e.mesh.component, e.mesh.slot)) mem.live(usize, e.mesh.component + asset_at) else 0;
-        s.* = if (asset != 0) mem.live(usize, asset + mesh_skeleton) else 0;
-    }
+    for (asked, skeletons) |e, *s| s.* = skeletonOf(e.mesh);
     for (0..ue.objects.countPlain()) |i| {
         const obj = ue.objects.getPlain(i);
         if (!ue.isLive(obj, found.sequence) or ue.isLive(obj, found.montage)) continue;
-        const skeleton = mem.live(usize, obj + clip_skeleton);
-        if (skeleton == 0) continue;
+        const skeleton = clipAt(obj).Skeleton() orelse continue;
         for (skeletons, clips) |s, *l| if (s == skeleton) try l.append(gpa, .{ .object = obj, .slot = @intCast(i) });
     }
     var buf: [Reflection.Names.text_most]u8 = undefined;
@@ -360,14 +352,13 @@ fn list(asked: []const *Entry) error{OutOfMemory}!void {
 const Clip = struct { object: usize, slot: u32 };
 
 fn lengthOf(clip: usize) f64 {
-    if (declared(U.Animation.sequenceLength_find)) |at| return ue.mem.live(f32, clip + at);
-    return U.AnimSequenceBase.GetPlayLength(@ptrFromInt(clip)).get() catch 0;
+    const of: *U.AnimSequenceBase = @ptrFromInt(clip);
+    return if (U.AnimSequenceBase.SequenceLength_place_find() != null) of.SequenceLength() else of.GetPlayLength().get() catch 0;
 }
 
 fn loops(clip: usize) bool {
-    const bit = found.loops orelse return false;
-    if (found.loops_in != 0 and !ue.isLive(clip, found.loops_in)) return false;
-    return ue.mem.live(u8, clip + bit.offset) & bit.mask != 0;
+    if (U.AnimSequenceBase.bLoop_place_find() != null) return U.AnimSequenceBase.bLoop(@ptrFromInt(clip));
+    return U.AnimSequence.bLoop_place_find() != null and ue.isLive(clip, found.sequence_own) and U.AnimSequence.bLoop(@ptrFromInt(clip));
 }
 
 /// Insertion, keeping each clip's asset beside it. Lists are short.
@@ -385,9 +376,8 @@ fn sortByName(clips: []W.AnimationClip, assets: []Live) void {
 /// Its anim blueprint's slots, and which is the whole body's.
 fn slotsOf(e: *Entry, a: std.mem.Allocator) error{OutOfMemory}!struct { []const W.AnimationSlot, usize } {
     var names: std.ArrayList([]const u8) = .empty;
-    const name_at = declared(U.Animation.slotName_find);
-    const anim = if (ue.objects.isAt(e.mesh.component, e.mesh.slot)) ue.mem.live(usize, e.mesh.component + found.anim_instance) else 0;
-    if (anim != 0 and found.slot_node != 0 and name_at != null) {
+    const anim = Posing.animOf(e.mesh);
+    if (anim != 0 and found.slot_node != 0 and U.AnimNode_Slot.SlotName_place_find() != null) {
         var buf: [Reflection.Names.text_most]u8 = undefined;
         var class = ue.classOf(anim);
         var depth: usize = 0;
@@ -398,7 +388,8 @@ fn slotsOf(e: *Entry, a: std.mem.Allocator) error{OutOfMemory}!struct { []const 
             while (field) |f| : (field = ue.nextField(f)) {
                 const p = ue.property(f) orelse continue;
                 if (p.type != found.slot_node or p.offset < 0) continue;
-                const name = ue.readName(anim + @as(usize, @intCast(p.offset)) + name_at.?) orelse continue;
+                const node: *U.AnimNode_Slot = @ptrFromInt(anim + @as(usize, @intCast(p.offset)));
+                const name = ue.readName(@intFromPtr(node.SlotName())) orelse continue;
                 const text = ue.nameText(name, &buf) orelse continue;
                 const seen = for (names.items) |x| {
                     if (std.mem.eql(u8, x, text)) break true;
@@ -477,7 +468,7 @@ fn entry(id: W.EntityId) ?*Entry {
 
 fn drivePlays(e: *Entry, plays: []const W.AnimationPlay) void {
     if (!ue.objects.isAt(e.mesh.component, e.mesh.slot)) return;
-    const anim = ue.mem.live(usize, e.mesh.component + found.anim_instance);
+    const anim = Posing.animOf(e.mesh);
     for (plays, 0..) |play, k| {
         const clip = clipIndex(e, play.clip);
         const slot = slotIndex(e, play);
@@ -535,7 +526,7 @@ fn stopOne(e: *const Entry, p: *Playing) void {
     const m = p.montage orelse return;
     p.montage = null;
     if (!ue.objects.isAt(e.mesh.component, e.mesh.slot) or !ue.objects.isAt(m.component, m.slot)) return;
-    if (ue.mem.live(usize, e.mesh.component + found.anim_instance) != p.anim) return;
+    if (Posing.animOf(e.mesh) != p.anim) return;
     U.AnimInstance.Montage_Stop(@ptrFromInt(p.anim), 0, @ptrFromInt(m.component)).check() catch {};
 }
 
@@ -570,9 +561,4 @@ fn readSlots(entity: W.EntityId, into: *W.AnimationSlots) bool {
     }
     Posing.wake();
     return false;
-}
-
-fn declared(find: anytype) ?usize {
-    const o = find() orelse return null;
-    return if (o.* == 0) null else o.*;
 }

@@ -1,4 +1,4 @@
-//! Finds what plugins declare with `Unreal.Unreal` and `Unreal.UnrealOffset`, from the reflection.
+//! Finds what plugins declare with `UnrealPlugin.Unreal`, from the reflection.
 
 const std = @import("std");
 const log = @import("log.zig");
@@ -8,7 +8,7 @@ const Reflection = @import("Reflection.zig");
 const Strings = @import("Strings.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -18,17 +18,10 @@ const P = @import("Mem.zig").ptr_size;
 
 const Finding = @This();
 
-api: W.Api = .none,
-calls: Calls = .{},
-offsets: Offsets = .{},
+held: Skry.Owned = .none,
 
 /// Set once, when the reflection's found.
 found: ?*const Reflection = null,
-
-/// What was made for each plugin, under `lock`.
-made: std.ArrayList(*Made) = .empty,
-
-offsets_made: std.ArrayList(*Offset) = .empty,
 
 /// Every class by name and path, under `lock`.
 classes: Classes = .{},
@@ -40,11 +33,8 @@ lock: std.Io.Mutex = .init,
 
 /// Before the reflection's found, so declarations wait for it.
 pub fn start(f: *Finding, given: W.Api) void {
-    f.api = given;
-    const plugins = given.plugins();
-    f.calls.held = plugins.locate("Unreal.Unreal", .from(&f.calls));
-    f.offsets.held = plugins.locate("Unreal.UnrealOffset", .from(&f.offsets));
-    if (f.calls.held.table == null or f.offsets.held.table == null) log.write(.err, "Can't find what plugins declare with Unreal's attributes", .{});
+    f.held = given.plugins().locate("UnrealPlugin.Unreal", .from(f));
+    if (f.held.table == null) log.write(.err, "Can't find what plugins declare with UnrealPlugin.Unreal", .{});
 }
 
 /// Declarations are looked for from now on.
@@ -53,71 +43,28 @@ pub fn ready(f: *Finding, ue: *const Reflection) void {
 }
 
 pub fn stop(f: *Finding) void {
-    for ([_]*Skry.Owned{ &f.calls.held, &f.offsets.held }) |h| {
-        if (h.table != null) h.drop();
-        h.* = .none;
-    }
+    if (f.held.table != null) f.held.drop();
+    f.held = .none;
     @atomicStore(?*const Reflection, &f.found, null, .release);
-    for (f.made.items) |m| m.destroy();
-    f.made.clearAndFree(gpa);
-    for (f.offsets_made.items) |o| o.destroy();
-    f.offsets_made.clearAndFree(gpa);
     f.classes.deinit();
     _ = f.answers.reset(.free_all);
 }
 
-/// `Unreal.Unreal`'s finder.
-const Calls = struct {
-    held: Skry.Owned = .none,
-
-    pub fn locate(c: *Calls, found: W.Located, where: *const anyopaque) skry.Opt(usize) {
-        const f: *Finding = @fieldParentPtr("calls", c);
-        const ue = @atomicLoad(?*const Reflection, &f.found, .acquire) orelse return .none;
-        const scheme: *const U.Unreal = @ptrCast(@alignCast(where));
-        return f.function(ue, found, scheme.functions.slice());
+pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) skry.Opt(W.Found) {
+    const ue = @atomicLoad(?*const Reflection, &f.found, .acquire) orelse return .none;
+    const scheme: *const U.Unreal = @ptrCast(@alignCast(where));
+    const names = scheme.names.slice();
+    const decl = found.decl.slice();
+    if (std.mem.eql(u8, found.result.type.slice(), "Skry.FieldPlace")) {
+        const place = firstOf(Skry.FieldPlace, f, ue, decl, names, {}, placeIn) orelse return .none;
+        return .from(W.Found.of(if (place) |p| .{ .place = p } else .nowhere));
     }
-
-    pub fn forget(c: *Calls, plugin: []const u8) void {
-        const f: *Finding = @fieldParentPtr("calls", c);
-        f.forgetIn(Made, &f.made, plugin);
-    }
-};
-
-/// `Unreal.UnrealOffset`'s finder.
-const Offsets = struct {
-    held: Skry.Owned = .none,
-
-    pub fn locate(o: *Offsets, found: W.Located, where: *const anyopaque) skry.Opt(usize) {
-        const f: *Finding = @fieldParentPtr("offsets", o);
-        const ue = @atomicLoad(?*const Reflection, &f.found, .acquire) orelse return .none;
-        const scheme: *const U.UnrealOffset = @ptrCast(@alignCast(where));
-        return f.offset(ue, found, scheme.properties.slice());
-    }
-
-    pub fn forget(o: *Offsets, plugin: []const u8) void {
-        const f: *Finding = @fieldParentPtr("offsets", o);
-        f.forgetIn(Offset, &f.offsets_made, plugin);
-    }
-};
-
-fn forgetIn(f: *Finding, comptime T: type, list: *std.ArrayList(*T), plugin: []const u8) void {
-    var going: std.ArrayList(*T) = .empty;
-    defer going.deinit(gpa);
-    {
-        f.lock.lockUncancelable(io);
-        defer f.lock.unlock(io);
-        var i: usize = 0;
-        while (i < list.items.len) {
-            const m = list.items[i];
-            if (!std.mem.eql(u8, m.user, plugin)) {
-                i += 1;
-                continue;
-            }
-            _ = list.swapRemove(i);
-            going.append(gpa, m) catch m.destroy();
-        }
-    }
-    for (going.items) |m| m.destroy();
+    const got = (firstOf(Function, f, ue, decl, names, {}, functionIn) orelse return .none) orelse return .from(W.Found.of(.nowhere));
+    const m = f.make(ue, found, got.func, got.class) catch |err| {
+        log.write(.err, "{s}: can't call {s}: {t}", .{ decl, got.name, err });
+        return .from(W.Found.of(.nowhere));
+    };
+    return .from(W.Found.of(.{ .call = .{ .run = .owned(m, call, Made.destroy) } }));
 }
 
 /// `Class:Name`, split.
@@ -186,42 +133,6 @@ const Classes = struct {
     }
 };
 
-/// A property's offset, or a bool's byte and mask, for its static.
-const Offset = struct {
-    user: []const u8,
-
-    /// A `u32` static reads only its offset.
-    value: U.UnrealBit,
-
-    fn destroy(o: *Offset) void {
-        gpa.free(o.user);
-        gpa.destroy(o);
-    }
-};
-
-fn offset(f: *Finding, ue: *const Reflection, found: W.Located, names: []const skry.String) skry.Opt(usize) {
-    const decl = found.decl.slice();
-    const r = found.result;
-    const bit = r.holds == .structure and r.size == @sizeOf(U.UnrealBit) and std.mem.endsWith(u8, r.type.slice(), "UnrealBit");
-    if (!bit and (r.size != 4 or (r.holds != .unsigned and r.holds != .signed))) {
-        log.write(.err, "{s}: an UnrealOffset is a u32 or an UnrealBit, not a {s}", .{ decl, r.type.slice() });
-        return .from(@as(usize, 0));
-    }
-    const value = (firstOf(U.UnrealBit, f, ue, decl, names, bit, offsetIn) orelse return .none) orelse return .from(@as(usize, 0));
-    const o = gpa.create(Offset) catch return .from(@as(usize, 0));
-    o.* = .{ .user = gpa.dupe(u8, found.plugin.slice()) catch {
-        gpa.destroy(o);
-        return .from(@as(usize, 0));
-    }, .value = value };
-    f.lock.lockUncancelable(io);
-    defer f.lock.unlock(io);
-    f.offsets_made.append(gpa, o) catch {
-        o.destroy();
-        return .from(@as(usize, 0));
-    };
-    return .from(@intFromPtr(&o.value));
-}
-
 /// What one name finds: the thing, nothing yet, or nothing.
 fn Lookup(comptime T: type) type {
     return union(enum) { found: T, later, missing };
@@ -241,7 +152,7 @@ fn firstOf(comptime T: type, f: *Finding, ue: *const Reflection, decl: []const u
     return @as(?T, null);
 }
 
-fn offsetIn(f: *Finding, ue: *const Reflection, decl: []const u8, full: []const u8, bit: bool, say: bool) Lookup(U.UnrealBit) {
+fn placeIn(f: *Finding, ue: *const Reflection, decl: []const u8, full: []const u8, _: void, say: bool) Lookup(Skry.FieldPlace) {
     const named = split(decl, full) orelse return .missing;
     const class = f.classOf(ue, named.class) orelse return .later;
     // A function's param is `Class:Function:Param`
@@ -251,13 +162,8 @@ fn offsetIn(f: *Finding, ue: *const Reflection, decl: []const u8, full: []const 
         return .missing;
     } else class;
     const member = if (param) |i| named.member[i + 1 ..] else named.member;
-    if (bit) {
-        const b = ue.bitOf(holder, member) orelse {
-            if (say) log.write(.debug, "{s}: {s} has no bool property {s}", .{ decl, named.class, named.member });
-            return .missing;
-        };
-        return .{ .found = .{ .offset = @intCast(b.offset), .mask = b.mask } };
-    }
+    // A bool can be a bit of a byte
+    if (ue.bitOf(holder, member)) |b| return .{ .found = .{ .offset = @intCast(b.offset), .mask = b.mask } };
     const at = ue.offsetOf(holder, member) orelse {
         if (say) log.write(.debug, "{s}: {s} has no property {s}", .{ decl, named.class, named.member });
         return .missing;
@@ -332,12 +238,10 @@ const Result = struct {
     convert: ?Strings.Convert = null,
 };
 
-/// One declaration's call, made for a plugin.
+/// One declaration's call. Wraith drops it.
 const Made = struct {
     finding: *Finding,
-    user: []const u8,
     decl: []const u8,
-    stub: W.CallStub = .none,
     function: usize,
 
     /// The class default object for a static one, or 0.
@@ -360,27 +264,15 @@ const Made = struct {
     said: bool = false,
 
     fn destroy(m: *Made) void {
-        if (m.stub.table != null) m.stub.drop();
         gpa.free(m.params);
         for (m.args) |*a| a.deinit();
         gpa.free(m.args);
         gpa.free(m.engine_spans);
         if (m.result.convert) |*c| c.deinit();
         gpa.free(m.decl);
-        gpa.free(m.user);
         gpa.destroy(m);
     }
 };
-
-fn function(f: *Finding, ue: *const Reflection, found: W.Located, names: []const skry.String) skry.Opt(usize) {
-    const decl = found.decl.slice();
-    const got = (firstOf(Function, f, ue, decl, names, {}, functionIn) orelse return .none) orelse return .from(@as(usize, 0));
-    const at = f.make(ue, found, got.func, got.class) catch |err| {
-        log.write(.err, "{s}: can't call {s}: {t}", .{ decl, got.name, err });
-        return .from(@as(usize, 0));
-    };
-    return .from(at);
-}
 
 const Function = struct { func: usize, class: usize, name: []const u8 };
 
@@ -394,9 +286,9 @@ fn functionIn(f: *Finding, ue: *const Reflection, decl: []const u8, full: []cons
     return .{ .found = .{ .func = func, .class = class, .name = full } };
 }
 
-const MakeError = error{ OutOfMemory, Mismatch, Unreadable, NoDefault } || W.CodeError.Error;
+const MakeError = error{ OutOfMemory, Mismatch, Unreadable, NoDefault };
 
-fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class: usize) MakeError!usize {
+fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class: usize) MakeError!*Made {
     const decl = found.decl.slice();
     var declared = found.params.slice();
     const instance = declared.len > 0 and std.mem.eql(u8, declared[0].name.slice(), "this");
@@ -498,20 +390,15 @@ fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class
 
     const default = if (instance) 0 else ue.defaultOf(class) orelse return error.NoDefault;
     const m = try gpa.create(Made);
-    m.* = .{ .finding = f, .user = "", .decl = "", .function = func, .default = default, .ue = ue, .args = &.{}, .result = result, .engine_spans = &.{}, .params = &.{} };
+    m.* = .{ .finding = f, .decl = "", .function = func, .default = default, .ue = ue, .args = &.{}, .result = result, .engine_spans = &.{}, .params = &.{} };
     result.convert = null;
     errdefer m.destroy();
-    m.user = try gpa.dupe(u8, found.plugin.slice());
     m.decl = try gpa.dupe(u8, decl);
     m.args = try args.toOwnedSlice(gpa);
     m.engine_spans = try engine_spans.toOwnedSlice(gpa);
     m.params = try gpa.alignedAlloc(u8, .@"16", @max(size, 1));
     @memset(m.params, 0);
-    m.stub = try f.api.code().stub(found.plugin.slice(), found.decl.slice(), .init(m, call));
-    f.lock.lockUncancelable(io);
-    defer f.lock.unlock(io);
-    try f.made.append(gpa, m);
-    return m.stub.address();
+    return m;
 }
 
 /// `class`'s function `name` from one value to another, like `Conv_StringToName`.
@@ -583,26 +470,26 @@ fn narrows(ue: *const Reflection, d: W.TypeParam, total: u32) bool {
 
 /// Unreal's maths, which UE5 has in doubles and UE4 in floats.
 fn isDoubles(t: []const u8) bool {
-    for ([_][]const u8{ "Math.Vec2d", "Math.Vec3d", "Math.Vec4d", "Math.Quatd", "Unreal.Rotator", "Unreal.Transform" }) |name| {
+    for ([_][]const u8{ "Math.Vec2d", "Math.Vec3d", "Math.Vec4d", "Math.Quatd", "UnrealPlugin.Rotator", "UnrealPlugin.Transform" }) |name| {
         if (std.mem.endsWith(u8, t, name)) return true;
     }
     return false;
 }
 
 test isDoubles {
-    try std.testing.expect(isDoubles("Wraith.Math.Vec3d") and isDoubles("Unreal.Transform"));
+    try std.testing.expect(isDoubles("Wraith.Math.Vec3d") and isDoubles("UnrealPlugin.Transform"));
     try std.testing.expect(!isDoubles("Wraith.Math.Vec3f") and !isDoubles("u64"));
 }
 
-/// What `Unreal.UnrealError!T` holds, or null if it's no such union.
+/// What `UnrealPlugin.UnrealError!T` holds, or null if it's no such union.
 fn unionPayload(t: []const u8) ?[]const u8 {
     const bang = std.mem.indexOfScalar(u8, t, '!') orelse return null;
-    if (!std.mem.eql(u8, t[0..bang], "Unreal.UnrealError")) return null;
+    if (!std.mem.eql(u8, t[0..bang], "UnrealPlugin.UnrealError")) return null;
     return t[bang + 1 ..];
 }
 
 test "an UnrealError union's payload" {
-    try std.testing.expectEqualStrings("i64", unionPayload("Unreal.UnrealError!i64").?);
+    try std.testing.expectEqualStrings("i64", unionPayload("UnrealPlugin.UnrealError!i64").?);
     try std.testing.expectEqual(null, unionPayload("i64"));
 }
 

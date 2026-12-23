@@ -11,7 +11,7 @@ const Scene = @import("Scene.zig");
 const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
-const U = @import("unity").Unity;
+const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
 
 const Declared = U.Assets;

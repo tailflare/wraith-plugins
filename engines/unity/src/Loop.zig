@@ -1,11 +1,13 @@
-//! Provides `Update` from Unity's player loop, then `ReadScene` right before it renders.
+//! Provides `Update` from Unity's player loop, then `ReadScene` and `WriteCamera` around where it renders.
 
 const std = @import("std");
 const Engine = @import("Engine.zig");
 const log = @import("log.zig");
 const skry = @import("skry").skry;
-const W = @import("wraith").Wraith;
-const U = @import("unity").Unity;
+const wraith = @import("wraith");
+const W = wraith.Wraith;
+const Skry = wraith.Skry;
+const U = @import("unityplugin").UnityPlugin;
 const Declared = U.Loop;
 
 const Loop = @This();
@@ -13,6 +15,11 @@ const Loop = @This();
 api: W.Api = .none,
 phase: W.ProvidedPhase = .none,
 reading: W.ProvidedPhase = .none,
+writing: W.ProvidedPhase = .none,
+
+/// Has the scene read in `ReadScene`.
+reads: Skry.Owned = .none,
+
 hooks: [3]W.Hook = @splat(.none),
 
 /// A player loop step's native function.
@@ -23,7 +30,10 @@ const BeginCamera = @typeInfo(Declared.beginCameraRendering_fn).pointer.child;
 /// There before the detours' first calls.
 var provided: W.ProvidedPhase = .none;
 
+/// None if there's nothing to hook, so they follow `Update`.
 var provided_reading: W.ProvidedPhase = .none;
+
+var provided_writing: W.ProvidedPhase = .none;
 
 /// Each step's hook, then the cameras', there before their detours' first calls.
 var steps: [3]W.Detour(Step) = undefined;
@@ -33,7 +43,7 @@ var begin_camera: W.Detour(BeginCamera) = undefined;
 /// `Update` begins where it ends, as there's no step to begin it.
 var together = false;
 
-/// `Update` ends where Unity renders, so `ReadScene`'s provided there too.
+/// `Update` ends where Unity renders, so `WriteCamera`'s provided there too.
 var renders_at_end = false;
 
 /// For cameras: the last frame it ran for. Only Unity's main thread uses it.
@@ -48,9 +58,13 @@ pub fn start(l: *Loop, given: W.Api) void {
     l.phase = phases.provide(W.Update);
     if (l.phase.table == null) return;
     provided = l.phase;
-    l.reading = phases.provide(W.ReadScene);
+    l.reads = given.scene().readIn(U.ReadScene, .on);
+    l.reading = phases.provide(U.ReadScene);
     provided_reading = l.reading;
+    l.writing = phases.provide(U.WriteCamera);
+    provided_writing = l.writing;
     if (l.hookSteps()) return else |err| log.write(.info, "No player loop to hook ({s}), so plugins' updates go with the first camera's render", .{log.explain(err)});
+    l.unprovide();
     l.hookCameras() catch |err| {
         log.write(.err, "Nowhere to hook Unity's updates, so plugins' updates go between frames: {s}", .{log.explain(err)});
         l.stop();
@@ -60,10 +74,35 @@ pub fn start(l: *Loop, given: W.Api) void {
 /// Waits for the current frame's calls.
 pub fn stop(l: *Loop) void {
     for (l.hooks) |h| if (h.table != null) h.drop();
-    for ([_]W.ProvidedPhase{ l.phase, l.reading }) |x| if (x.table != null) x.drop();
+    if (l.reads.table != null) l.reads.drop();
+    for ([_]W.ProvidedPhase{ l.phase, l.reading, l.writing }) |x| if (x.table != null) x.drop();
     provided = .none;
     provided_reading = .none;
+    provided_writing = .none;
     l.* = .{};
+}
+
+/// Has a camera's edits on while it's drawn, by `write` or its `Maps`. Without a `WriteCamera`, till the next update.
+pub fn applyDrawn(map: anytype, comptime write: anytype) W.SceneError.Error!void {
+    const Work = @typeInfo(@TypeOf(@TypeOf(map).apply)).@"fn".param_types[3].?;
+    const work: Work = if (@TypeOf(write) == @TypeOf(null)) .none else .from(write);
+    if (draws()) {
+        try map.apply(U.WriteCamera, .before, work);
+        return map.rollback(U.WriteCamera, .after, work);
+    }
+    try map.apply(W.Update, .after, work);
+    return map.rollback(W.Update, .before, work);
+}
+
+/// Whether `WriteCamera` runs.
+pub fn draws() bool {
+    return provided_writing.table != null;
+}
+
+/// Runs `on` as cameras are about to be drawn, and `off` once they are.
+pub fn aroundDrawn(phases: W.Phases, comptime on: fn () void, comptime off: fn () void) [2]Skry.Owned {
+    if (draws()) return .{ phases.before(U.WriteCamera, .from(on)), phases.after(U.WriteCamera, .from(off)) };
+    return .{ phases.after(W.Update, .from(on)), phases.before(W.Update, .from(off)) };
 }
 
 fn hookSteps(l: *Loop) !void {
@@ -130,11 +169,14 @@ fn hookStep(l: *Loop, update_function: usize, comptime detour: Step, into: *W.De
     return into.hook;
 }
 
-/// Without a step to provide them at, they go where they're placed.
+/// Without a step to provide them at.
 fn unprovide(l: *Loop) void {
     if (l.reading.table != null) l.reading.drop();
     l.reading = .none;
     provided_reading = .none;
+    if (l.writing.table != null) l.writing.drop();
+    l.writing = .none;
+    provided_writing = .none;
 }
 
 fn executable(mem: W.Memory, at: usize) bool {
@@ -150,20 +192,24 @@ fn began() callconv(.c) void {
 fn ended() callconv(.c) void {
     if (together) provided.begin();
     provided.end();
-    if (renders_at_end) finishFrame();
+    if (renders_at_end) return draw(steps[1].original);
     steps[1].original();
 }
 
 fn rendered() callconv(.c) void {
-    finishFrame();
-    steps[2].original();
+    draw(steps[2].original);
 }
 
-/// The scene's read, and edits held on it written.
-fn finishFrame() void {
-    if (provided_reading.table == null) return;
-    provided_reading.begin();
-    provided_reading.end();
+/// Every camera's drawn in `step`, so the game's code never sees them moved.
+fn draw(step: *const Step) void {
+    if (provided_writing.table != null) provided_writing.begin();
+    defer if (provided_writing.table != null) provided_writing.end();
+    // Once their edits are on
+    if (provided_reading.table != null) {
+        provided_reading.begin();
+        provided_reading.end();
+    }
+    step();
 }
 
 /// The built-in pipeline's, then URP's and HDRP's. Some games never call the second.
@@ -196,5 +242,4 @@ fn newFrame() void {
     last_frame = frame;
     provided.begin();
     provided.end();
-    finishFrame();
 }

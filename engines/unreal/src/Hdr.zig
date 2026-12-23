@@ -2,7 +2,7 @@
 
 const log = @import("log.zig");
 const wraith = @import("wraith");
-const U = @import("unreal").Unreal;
+const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 

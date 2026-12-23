@@ -76,7 +76,7 @@ pub fn start(s: *Speed, given: W.Api) void {
         return;
     };
     s.applied = s.scene.components(W.Speed).apply(.init(s, apply));
-    s.ranges = s.scene.components(W.SpeedRange).map(.from(readRange), .none, .none);
+    s.ranges = s.scene.components(W.SpeedRange).map(.from(readRange)).asOwned();
     s.scene.components(W.SpeedRange).add(W.game_entity, .{}) catch {};
 }
 

@@ -59,7 +59,7 @@ pub fn start(given: W.Api, runtime: W.ManagedRuntime) void {
     get_hook = getter.hook;
     queue = given.phases().queue(W.Update, .after);
     const scene = given.scene();
-    range = scene.components(W.SpeedRange).map(.from(readRange), .none, .none);
+    range = scene.components(W.SpeedRange).map(.from(readRange)).asOwned();
     scene.components(W.SpeedRange).add(W.game_entity, .{}) catch {};
     applied = scene.components(W.Speed).apply(.from(apply));
 }

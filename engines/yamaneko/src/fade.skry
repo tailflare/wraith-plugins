@@ -1,0 +1,6 @@
+namespace YamanekoPlugin;
+use Wraith;
+
+/// Characters stay solid when they're in the camera's way.
+[Only(Ys8 | Ys9), Tweak("Don't fade characters")]
+struct NoFade {}

@@ -1,8 +1,7 @@
 //! Finds what plugins declare with `UnrealPlugin.Unreal`, from the reflection.
 
 const std = @import("std");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
+const sdk = @import("wraith_sdk");
 const Loop = @import("Loop.zig");
 const Reflection = @import("Reflection.zig");
 const Strings = @import("Strings.zig");
@@ -12,8 +11,8 @@ const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
-const gpa = memory.allocator;
-const io = @import("io.zig").io;
+const gpa = sdk.allocator;
+const io = sdk.io;
 const P = @import("Mem.zig").ptr_size;
 
 const Finding = @This();
@@ -34,7 +33,7 @@ lock: std.Io.Mutex = .init,
 /// Before the reflection's found, so declarations wait for it.
 pub fn start(f: *Finding, given: W.Api) void {
     f.held = given.plugins().locate("UnrealPlugin.Unreal", .from(f));
-    if (f.held.table == null) log.write(.err, "Can't find what plugins declare with UnrealPlugin.Unreal", .{});
+    if (f.held.table == null) sdk.log.write(.err, "Can't find what plugins declare with UnrealPlugin.Unreal", .{});
 }
 
 /// Declarations are looked for from now on.
@@ -43,8 +42,7 @@ pub fn ready(f: *Finding, ue: *const Reflection) void {
 }
 
 pub fn stop(f: *Finding) void {
-    if (f.held.table != null) f.held.drop();
-    f.held = .none;
+    sdk.drop(&f.held);
     @atomicStore(?*const Reflection, &f.found, null, .release);
     f.classes.deinit();
     _ = f.answers.reset(.free_all);
@@ -61,7 +59,7 @@ pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) skry.Opt(W
     }
     const got = (firstOf(Function, f, ue, decl, names, {}, functionIn) orelse return .none) orelse return .from(W.Found.of(.nowhere));
     const m = f.make(ue, found, got.func, got.class) catch |err| {
-        log.write(.err, "{s}: can't call {s}: {t}", .{ decl, got.name, err });
+        sdk.log.write(.err, "{s}: can't call {s}: {t}", .{ decl, got.name, err });
         return .from(W.Found.of(.nowhere));
     };
     return .from(W.Found.of(.{ .call = .{ .run = .owned(m, call, Made.destroy) } }));
@@ -72,7 +70,7 @@ const Named = struct { class: []const u8, member: []const u8 };
 
 fn split(decl: []const u8, full: []const u8) ?Named {
     const at = std.mem.indexOfScalar(u8, full, ':') orelse {
-        log.write(.err, "{s}: {s} isn't named like Actor:RootComponent", .{ decl, full });
+        sdk.log.write(.err, "{s}: {s} isn't named like Actor:RootComponent", .{ decl, full });
         return null;
     };
     return .{ .class = full[0..at], .member = full[at + 1 ..] };
@@ -91,7 +89,7 @@ fn classOf(f: *Finding, ue: *const Reflection, name: []const u8) ?usize {
     const count = ue.objects.count();
     if (f.classes.at == count) return null;
     f.classes.index(ue, count) catch {
-        log.write(.err, "Out of memory to list Unreal's classes", .{});
+        sdk.log.write(.err, "Out of memory to list Unreal's classes", .{});
         return null;
     };
     return f.classes.all.get(lower);
@@ -147,7 +145,7 @@ fn firstOf(comptime T: type, f: *Finding, ue: *const Reflection, decl: []const u
         .missing => {},
     };
     if (later) return null;
-    if (names.len == 0) log.write(.err, "{s}: no names given", .{decl});
+    if (names.len == 0) sdk.log.write(.err, "{s}: no names given", .{decl});
     for (names) |n| _ = look(f, ue, decl, n.slice(), context, true);
     return @as(?T, null);
 }
@@ -158,14 +156,14 @@ fn placeIn(f: *Finding, ue: *const Reflection, decl: []const u8, full: []const u
     // A function's param is `Class:Function:Param`
     const param = std.mem.indexOfScalar(u8, named.member, ':');
     const holder = if (param) |i| ue.functionNamed(class, named.member[0..i]) orelse {
-        if (say) log.write(.debug, "{s}: {s} has no function {s}", .{ decl, named.class, named.member[0..i] });
+        if (say) sdk.log.write(.debug, "{s}: {s} has no function {s}", .{ decl, named.class, named.member[0..i] });
         return .missing;
     } else class;
     const member = if (param) |i| named.member[i + 1 ..] else named.member;
     // A bool can be a bit of a byte
     if (ue.bitOf(holder, member)) |b| return .{ .found = .{ .offset = @intCast(b.offset), .mask = b.mask } };
     const at = ue.offsetOf(holder, member) orelse {
-        if (say) log.write(.debug, "{s}: {s} has no property {s}", .{ decl, named.class, named.member });
+        if (say) sdk.log.write(.debug, "{s}: {s} has no property {s}", .{ decl, named.class, named.member });
         return .missing;
     };
     return .{ .found = .{ .offset = @intCast(at), .mask = 0 } };
@@ -280,7 +278,7 @@ fn functionIn(f: *Finding, ue: *const Reflection, decl: []const u8, full: []cons
     const named = split(decl, full) orelse return .missing;
     const class = f.classOf(ue, named.class) orelse return .later;
     const func = ue.functionNamed(class, named.member) orelse {
-        if (say) log.write(.debug, "{s}: {s} has no function {s}", .{ decl, named.class, named.member });
+        if (say) sdk.log.write(.debug, "{s}: {s} has no function {s}", .{ decl, named.class, named.member });
         return .missing;
     };
     return .{ .found = .{ .func = func, .class = class, .name = full } };
@@ -333,7 +331,7 @@ fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class
         const out_only = by_ref and p.flags & Reflection.Property.const_parm == 0;
         if (by_ref and i < declared.len and isPointer(declared[i])) {
             if (engines) {
-                log.write(.err, "{s}: {s} can't go through a pointer, as its memory's the engine's", .{ decl, ue.fieldName(fld, &buf) orelse "?" });
+                sdk.log.write(.err, "{s}: {s} can't go through a pointer, as its memory's the engine's", .{ decl, ue.fieldName(fld, &buf) orelse "?" });
                 return error.Mismatch;
             }
             try args.append(gpa, .{ .at = @intCast(p.offset), .size = total, .object = false, .through = true, .narrow = !ue.layout.doubles and isDoubles(declared[i].type.slice()) });
@@ -341,7 +339,7 @@ fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class
         }
         if (!out_only and i < declared.len and isString(declared[i])) {
             const text = Strings.kindOf(kind) orelse {
-                log.write(.err, "{s}: {s} is a {s} in Unreal, not a string", .{ decl, ue.fieldName(fld, &buf) orelse "?", kind });
+                sdk.log.write(.err, "{s}: {s} is a {s} in Unreal, not a string", .{ decl, ue.fieldName(fld, &buf) orelse "?", kind });
                 return error.Mismatch;
             };
             var a: Arg = .{ .at = @intCast(p.offset), .size = total, .object = false, .text = text };
@@ -353,7 +351,7 @@ fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class
             const stride = if (std.mem.eql(u8, kind, "ArrayProperty")) innerSize(ue, fld) else null;
             const want = if (declared[i].items.get()) |x| x.stride else 0;
             if (stride == null or stride.? != want) {
-                log.write(.err, "{s}: {s} is a {s} in Unreal, not an array of {d}-byte items", .{ decl, ue.fieldName(fld, &buf) orelse "?", kind, want });
+                sdk.log.write(.err, "{s}: {s} is a {s} in Unreal, not an array of {d}-byte items", .{ decl, ue.fieldName(fld, &buf) orelse "?", kind, want });
                 return error.Mismatch;
             }
             try args.append(gpa, .{ .at = @intCast(p.offset), .size = total, .object = false, .list = true });
@@ -368,13 +366,13 @@ fn make(f: *Finding, ue: *const Reflection, found: W.Located, func: usize, class
         if (i == declared.len) continue;
         const d = declared[i];
         if (!fits) {
-            log.write(.err, "{s}: {s} is {d} bytes in Unreal, not {d} as declared", .{ decl, ue.fieldName(fld, &buf) orelse "?", total, d.size });
+            sdk.log.write(.err, "{s}: {s} is {d} bytes in Unreal, not {d} as declared", .{ decl, ue.fieldName(fld, &buf) orelse "?", total, d.size });
             return error.Mismatch;
         }
         try args.append(gpa, .{ .at = @intCast(p.offset), .size = total, .object = isObject(d), .narrow = d.size != total });
     }
     if (args.items.len != declared.len) {
-        log.write(.err, "{s} takes {d}, not {d} as declared", .{ decl, args.items.len, declared.len });
+        sdk.log.write(.err, "{s} takes {d}, not {d} as declared", .{ decl, args.items.len, declared.len });
         return error.Mismatch;
     }
     try checkResult(ue, decl, found.result, &result);
@@ -495,7 +493,7 @@ test "an UnrealError union's payload" {
 
 fn mismatch(decl: []const u8, declared: W.TypeParam, r: *const Result) MakeError {
     const t = declared.type.slice();
-    if (r.from == null) log.write(.err, "{s} gives nothing in Unreal, not {s}", .{ decl, t }) else log.write(.err, "{s} gives {d} bytes in Unreal, not {s} ({d} bytes)", .{ decl, r.size, t, declared.size });
+    if (r.from == null) sdk.log.write(.err, "{s} gives nothing in Unreal, not {s}", .{ decl, t }) else sdk.log.write(.err, "{s} gives {d} bytes in Unreal, not {s} ({d} bytes)", .{ decl, r.size, t, declared.size });
     return error.Mismatch;
 }
 
@@ -621,5 +619,5 @@ fn fail(m: *Made, out: [*]u8, err: U.UnrealError.Error) void {
     }
     if (m.said) return;
     m.said = true;
-    log.write(.err, "{s} wasn't called: {t}", .{ m.decl, err });
+    sdk.log.write(.err, "{s} wasn't called: {t}", .{ m.decl, err });
 }

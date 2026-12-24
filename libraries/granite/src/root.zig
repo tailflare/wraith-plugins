@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const rt = @import("skry_rt_zig");
+const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const Api = @import("granite").Granite;
 const Set = @import("Set.zig");
@@ -9,17 +10,10 @@ const W = wraith.Wraith;
 const Gpu = @import("wraith_gpu").Wraith.Gpu;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
+const allocator = sdk.allocator;
+const io = sdk.io;
 
-/// Wraith, for panics, once it starts the plugin.
-var panics_to: W.Api = .none;
-
-pub const panic = std.debug.FullPanic(panicked);
-
-/// A crash whose report says it.
-fn panicked(message: []const u8, _: ?usize) noreturn {
-    if (panics_to.table != null) panics_to.panic(message);
-    @trap();
-}
+pub const panic = sdk.panic;
 
 const Plugin = struct {
     wraith: W.Api = .none,
@@ -27,26 +21,24 @@ const Plugin = struct {
 
     pub fn start(p: *Plugin, given: W.Api) Skry.Promise(W.StartError) {
         p.wraith = given;
-        panics_to = given;
-        heap = .{ .heap = given.heap() };
-        tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
+        sdk.start(given);
         p.provided = given.plugins().provide(Api.TileSets, .from(p));
         return .ready(given.runtime(), {});
     }
 
     pub fn stop(p: *Plugin) Skry.Done {
-        if (p.provided.table != null) p.provided.drop();
+        p.provided.drop();
         return .ready(p.wraith.runtime());
     }
 
     /// For `Granite`.
-    pub fn open(p: *Plugin, read: Read) Api.TileError.Error!Api.TileSet {
-        return Tiles.create(p.wraith, read) catch |err| p.fail(err);
+    pub fn open(p: *Plugin, opens: Opens) Api.TileError.Error!Api.TileSet {
+        return Tiles.create(p.wraith, opens) catch |err| p.fail(err);
     }
 
     /// For `Granite`.
-    pub fn show(p: *Plugin, layout: Api.TileLayout, read: ShowRead) Skry.Owned {
-        return Shown.create(p.wraith, layout, read) catch .none;
+    pub fn show(p: *Plugin, layout: Api.TileLayout, opens: ShowOpens) Skry.Owned {
+        return Shown.create(p.wraith, layout, opens) catch .none;
     }
 
     fn fail(p: *const Plugin, err: Set.Error) Api.TileError.Error {
@@ -54,9 +46,9 @@ const Plugin = struct {
     }
 };
 
-const Read = @typeInfo(@TypeOf(Api.TileSets.open)).@"fn".param_types[1].?;
+const Opens = @typeInfo(@TypeOf(Api.TileSets.open)).@"fn".param_types[1].?;
 
-const ShowRead = @typeInfo(@TypeOf(Api.TileSets.show)).@"fn".param_types[2].?;
+const ShowOpens = @typeInfo(@TypeOf(Api.TileSets.show)).@"fn".param_types[2].?;
 
 const AssetError = W.AssetError.Error;
 
@@ -64,7 +56,7 @@ const AssetError = W.AssetError.Error;
 const Shown = struct {
     wraith: W.Api,
     layout: Api.TileLayout,
-    read: ShowRead,
+    opens: ShowOpens,
     handler: Skry.Owned = .none,
 
     /// Guards the fields below.
@@ -75,29 +67,29 @@ const Shown = struct {
 
     is_over: bool = false,
 
-    /// Takes over `read`, even if it fails.
-    fn create(given: W.Api, layout: Api.TileLayout, read: ShowRead) error{OutOfMemory}!Skry.Owned {
+    /// Takes over `opens`, even if it fails.
+    fn create(given: W.Api, layout: Api.TileLayout, opens: ShowOpens) error{OutOfMemory}!Skry.Owned {
         const s = allocator.create(Shown) catch |err| {
-            read.drop();
+            opens.drop();
             return err;
         };
-        s.* = .{ .wraith = given, .layout = layout, .read = read };
+        s.* = .{ .wraith = given, .layout = layout, .opens = opens };
         s.handler = given.assets().handle(&[_]W.AssetType{
             .{ .name = .from("gts"), .label = .from("Texture sets"), .icon = .from("images") },
             // The same textures again, by the file that has their tiles
             .{ .name = .from("gtp"), .label = .from("Texture set pages"), .icon = .from("layers"), .isShown = false },
-        }, .init(s, open), .init(s, items));
+        }, .init(s, picture), .init(s, items), .none);
         return .from(s);
     }
 
     pub fn drop(s: *Shown) void {
-        if (s.handler.table != null) s.handler.drop();
+        s.handler.drop();
         s.lock.lockUncancelable(io);
         s.is_over = true;
         if (s.last) |o| o.destroy();
         s.last = null;
         s.lock.unlock(io);
-        s.read.drop();
+        s.opens.drop();
         allocator.destroy(s);
     }
 
@@ -123,7 +115,7 @@ const Shown = struct {
     }
 
     /// Everything in a set, or only what has tiles in one of its page files.
-    fn items(s: *Shown, asset: W.Asset, into: W.AssetItems) AssetError!void {
+    fn items(s: *Shown, asset: W.Asset, _: W.ByteReader, into: W.AssetItems) AssetError!void {
         const path = try s.pathOf(asset);
         s.lock.lockUncancelable(io);
         defer s.lock.unlock(io);
@@ -136,7 +128,7 @@ const Shown = struct {
         };
     }
 
-    fn open(s: *Shown, asset: W.Asset, item: u64, layer: u32) AssetError!W.Image {
+    fn picture(s: *Shown, asset: W.Asset, _: W.ByteReader, item: u64, layer: u32) AssetError!W.Image {
         const path = try s.pathOf(asset);
         s.lock.lockUncancelable(io);
         defer s.lock.unlock(io);
@@ -161,7 +153,7 @@ const Opened = struct {
         errdefer allocator.destroy(o);
         o.* = .{ .shown = s, .path = allocator.dupe(u8, path) catch return noMemory(s.wraith) };
         errdefer allocator.free(o.path);
-        o.set = Tiles.create(s.wraith, .init(o, read)) catch |err| return assetError(s.wraith, explained(s.wraith, err));
+        o.set = Tiles.create(s.wraith, .init(o, opens)) catch |err| return assetError(s.wraith, explained(s.wraith, err));
         return o;
     }
 
@@ -171,10 +163,10 @@ const Opened = struct {
         allocator.destroy(o);
     }
 
-    fn read(o: *Opened, file: []const u8, offset: u64, into: []u8) Api.TileError.Error!u64 {
+    fn opens(o: *Opened, file: []const u8) Api.TileError.Error!W.ByteReader {
         const path = if (file.len == 0) o.path else std.mem.concat(allocator, u8, &.{ o.path[0 .. o.path.len - std.fs.path.basenamePosix(o.path).len], file }) catch return explained(o.shown.wraith, error.OutOfMemory);
         defer if (file.len != 0) allocator.free(path);
-        return o.shown.read.call(.{ path, offset, into }) catch |err| switch (err) {
+        return o.shown.opens.call(.{path}) catch |err| switch (err) {
             error.Unexpected => error.Failed,
             else => |e| e,
         };
@@ -245,25 +237,37 @@ fn assetError(given: W.Api, err: anyerror) AssetError {
 /// A `TileSet`.
 const Tiles = struct {
     wraith: W.Api,
-    read: Read,
+    opens: Opens,
     set: Set,
     arena: std.heap.ArenaAllocator,
+
+    /// Guards the fields below.
+    lock: std.Io.Mutex = .init,
+
+    gts: ?W.ByteReader = null,
+
+    /// The last page file, as the next tile's often in the same.
+    page: ?W.ByteReader = null,
+
+    /// Of the set's names.
+    page_file: []const u8 = "",
 
     // What its lists give
     its_textures: []const Api.TileTexture = &.{},
     its_layers: []const Gpu.Format = &.{},
     its_files: []const skry.String = &.{},
 
-    /// Takes over `read`, even if it fails.
-    fn create(given: W.Api, read: Read) Set.Error!Api.TileSet {
+    /// Takes over `opens`, even if it fails.
+    fn create(given: W.Api, opens: Opens) Set.Error!Api.TileSet {
         const t = allocator.create(Tiles) catch |err| {
-            read.drop();
+            opens.drop();
             return err;
         };
-        t.* = .{ .wraith = given, .read = read, .set = undefined, .arena = .init(allocator) };
+        t.* = .{ .wraith = given, .opens = opens, .set = undefined, .arena = .init(allocator) };
         errdefer {
+            t.close();
             t.arena.deinit();
-            t.read.drop();
+            t.opens.drop();
             allocator.destroy(t);
         }
         t.set = try .open(allocator, .{ .context = t, .run = readSome });
@@ -282,18 +286,52 @@ const Tiles = struct {
     }
 
     pub fn drop(t: *Tiles) void {
+        t.close();
         t.set.deinit();
         t.arena.deinit();
-        t.read.drop();
+        t.opens.drop();
         allocator.destroy(t);
+    }
+
+    fn close(t: *Tiles) void {
+        for ([_]?W.ByteReader{ t.gts, t.page }) |r| if (r) |one| one.drop();
     }
 
     fn readSome(context: *anyopaque, file: []const u8, offset: u64, into: []u8) Set.Error!usize {
         const t: *Tiles = @ptrCast(@alignCast(context));
-        return @intCast(@min(into.len, t.read.call(.{ file, offset, into }) catch |err| return switch (err) {
+        t.lock.lockUncancelable(io);
+        defer t.lock.unlock(io);
+        const reader = try t.readerOf(file);
+        const runtime = t.wraith.runtime();
+        const blob = reader.read(offset, into.len) catch |err| {
+            const as: Set.Error = switch (err) {
+                error.Corrupt => error.Unreadable,
+                error.Unsupported => error.Unsupported,
+                else => error.Failed,
+            };
+            return rt.explain(runtime, as, "{s}", .{rt.explanation(runtime, err)});
+        };
+        defer blob.owner.drop();
+        const some = blob.bytes.slice();
+        const n = @min(some.len, into.len);
+        @memcpy(into[0..n], some[0..n]);
+        return n;
+    }
+
+    /// Under `lock`.
+    fn readerOf(t: *Tiles, file: []const u8) Set.Error!W.ByteReader {
+        const is_page = file.len > 0;
+        if (if (is_page) t.page else t.gts) |r| if (!is_page or std.mem.eql(u8, t.page_file, file)) return r;
+        const r = t.opens.call(.{file}) catch |err| return switch (err) {
             error.Unexpected => error.Failed,
             else => |e| e,
-        }));
+        };
+        if (is_page) {
+            if (t.page) |old| old.drop();
+            t.page = r;
+            t.page_file = file;
+        } else t.gts = r;
+        return r;
     }
 
     pub fn textures(t: *Tiles) []const Api.TileTexture {
@@ -361,14 +399,6 @@ fn explained(given: W.Api, err: Set.Error) Api.TileError.Error {
     };
     return rt.explain(runtime, as, "{s}", .{if (said.len > 0) said else usual});
 }
-
-/// The plugin's heap, as Zig has one.
-var heap: @import("wraith_sdk").Heap = .{ .heap = .none };
-const allocator = heap.allocator();
-
-/// The plugin's tasks, as Zig's `std.Io`, so its locks suspend tasks. Only on threads that may block.
-var tasks: @import("wraith_sdk").Io = .{ .tasks = .none, .heap = .none };
-const io = tasks.io();
 
 var plugin: Plugin = .{};
 

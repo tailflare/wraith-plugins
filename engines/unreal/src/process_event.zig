@@ -3,6 +3,7 @@
 const std = @import("std");
 const skry = @import("skry").skry;
 
+const Natives = @import("Natives.zig");
 const Reflection = @import("Reflection.zig");
 const P = @import("Mem.zig").ptr_size;
 
@@ -22,22 +23,8 @@ pub fn find(ue: *const Reflection) ?usize {
     const vtable = ue.mem.ptr(package) orelse return null;
     var code: [0x800]u8 = undefined;
     for (0..max_slots) |i| {
-        var f = ue.mem.read(usize, vtable + i * P) orelse return null;
-        // Some builds go through a jump first
-        if (ue.mem.read(u8, f) == 0xE9) {
-            const rel = ue.mem.read(i32, f + 1) orelse continue;
-            f = @intCast(@as(isize, @intCast(f + 5)) + rel);
-        }
-        const len = readCode(ue, f, &code) orelse continue;
-        if (isProcessEvent(code[0..len], flags_at)) return f;
-    }
-    return null;
-}
-
-fn readCode(ue: *const Reflection, at: usize, buf: []u8) ?usize {
-    var len = buf.len;
-    while (len >= 0x100) : (len /= 2) {
-        if (ue.mem.bytes(at, buf[0..len])) return len;
+        const f = Natives.past(ue, ue.mem.read(usize, vtable + i * P) orelse return null) orelse continue;
+        if (isProcessEvent(Natives.read(ue, f, &code, 0x100) orelse continue, flags_at)) return f;
     }
     return null;
 }
@@ -114,7 +101,7 @@ pub fn testsFlag(code: []const u8, flags_at: usize, flag: u32) bool {
 
 test "flags loaded into a register first" {
     const testing = std.testing;
-    // mov ecx, [rbx+0xB0]; bt ecx, 10; ... mov eax, [rbx+0xB0]; bt eax, 22
+    // mov ecx, [rbx+0xB0], then bt ecx, 10, then mov eax, [rbx+0xB0], then bt eax, 22
     const code = [_]u8{ 0x8B, 0x8B, 0xB0, 0, 0, 0, 0x0F, 0xBA, 0xE1, 0x0A, 0x90, 0x8B, 0x83, 0xB0, 0, 0, 0, 0x0F, 0xBA, 0xE0, 0x16 };
     try testing.expect(isProcessEvent(&code, 0xB0));
     // sub rsp, 0xB0 isn't a read of the flags
@@ -136,7 +123,7 @@ test "flag tests, as dword and byte" {
 
 test "flags near enough for an 8-bit displacement, like in 32-bit games" {
     const testing = std.testing;
-    // mov eax, [esi+0x58]; test dword [esi+0x58], 0x400; mov ecx, [esi+0x58]; test byte [esi+0x5A], 0x40
+    // mov eax, [esi+0x58], then test dword [esi+0x58], 0x400, then mov ecx, [esi+0x58], then test byte [esi+0x5A], 0x40
     const code = [_]u8{ 0x8B, 0x46, 0x58, 0xF7, 0x46, 0x58, 0x00, 0x04, 0, 0, 0x8B, 0x4E, 0x58, 0xF6, 0x46, 0x5A, 0x40 };
     try testing.expect(isProcessEvent(&code, 0x58));
     // [esi-0x50] isn't 0xB0 in

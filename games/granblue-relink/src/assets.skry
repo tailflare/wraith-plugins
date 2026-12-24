@@ -1,7 +1,7 @@
 namespace GranblueRelink;
 use Wraith;
 
-// The game's archives and every way it asks for a file. Paths are hashed with XXH64, in lower case with `/`, from after the first `data/`
+// Every way the game asks its archives for a file. Paths are hashed with XXH64, in lower case with `/`, from after the first `data/`
 
 struct Archives {
     [Offset(0x00)] first: ?*?*Archive,
@@ -20,7 +20,7 @@ struct Archive {
 [At(Sig("48 8B 15 ?? ?? ?? ?? 48 8B 0C CA 48 85 C9 74", Rip))]
 static archives: Archives;
 
-/// Finds a file beside the archives: its archive's index, then its own in the upper half. The top bit is set if there's none. The game looks here first.
+/// Finds a file beside the archives, where the game looks first: its archive's index, then its own in the upper half. The top bit is set if there's none.
 [At(Sig("4C 89 DF 48 29 F7 66 83 3F 11", Function))]
 fn findLoose(hash: u64) u64;
 

@@ -1,0 +1,38 @@
+namespace Ed8Plugin;
+use Wraith;
+
+// Each is where the field asks a character near the camera to fade out, or back in
+
+/// The flag's in dl.
+[Only(Reverie), At(Sig("F3 41 0F 10 90 ?? ?? ?? ?? 49 8B C8"))]
+static fadesNear: u8;
+
+/// The flag's in r12b, which the rest of its party is asked by too.
+[Only(Cs3 | Cs4), At(
+    Cs3: Sig("41 0F 28 D0 41 0F B6 D4"),
+    Cs4: Sig("41 0F 28 D1 41 0F B6 D4 44 88 44 24"),
+)]
+static hidesNear: u8;
+
+[Only(Cs3 | Cs4), At(
+    Cs3: Sig("41 0F 28 D1 41 0F B6 D4 40 88 7C 24"),
+    Cs4: Sig("41 0F 28 D1 41 0F B6 D4 40 88 74 24"),
+)]
+static hidesNearToo: u8;
+
+/// The flag's on the stack, where the first `push [ebp+x]` or `mov reg, [ebp+x]` from here takes it.
+[Only(Cs1 | Cs2), At(
+    Cs1: Sig("8B 4D ?? D9 1C 24 51 8B CF"),
+    Cs2: Sig("51 8B CB F3 0F 11 04 24 FF 75"),
+)]
+static stackHidesNear: u8;
+
+[Only(Cs1 | Cs2), At(
+    Cs1: Sig("8B 55 ?? 50 51 51"),
+    Cs2: Sig("51 8B CF C7 04 24 ?? ?? ?? ?? FF 75 ?? E8 ?? ?? ?? ?? 80 7D"),
+)]
+static stackHidesNearToo: u8;
+
+/// Characters stay solid when the camera's close.
+[Tweak("Don't fade characters")]
+struct NoFade {}

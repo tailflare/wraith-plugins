@@ -1,5 +1,6 @@
 //! `UnrealPlugin.Api`, what plugins made for one game use of this one.
 
+const sdk = @import("wraith_sdk");
 const PostProcess = @import("PostProcess.zig");
 const wraith = @import("wraith");
 const U = @import("unrealplugin").UnrealPlugin;
@@ -20,8 +21,7 @@ pub fn start(x: *Api, given: W.Api) void {
 
 /// Plugins using it have stopped by now.
 pub fn stop(x: *Api) void {
-    if (x.provided.table != null) x.provided.drop();
-    x.* = .{};
+    sdk.drop(&x.provided);
 }
 
 pub fn settings(_: *Api, camera: W.EntityId) ?*U.PostProcessSettings {

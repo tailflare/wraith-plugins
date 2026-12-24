@@ -1,0 +1,64 @@
+namespace YamanekoPlugin;
+use Wraith;
+
+/// Looks at a point. Z is up, and it's right-handed. Clip is [x y z 1] * view * projection.
+struct Camera {
+    [Offset(0x00)] projection: Math.Mat4f,
+
+    /// Its columns are right, up and ahead.
+    [Offset(Ys8 | Ys9: 0x80, Nayuta: 0x40)] view: Math.Mat4f,
+
+    /// Added to where it looks, and eased out.
+    [Offset(Ys8 | Ys9: 0x5C0)] shake: Math.Vec4f,
+
+    /// In radians. Above 0 tips its top to the right.
+    [Offset(Ys8: 0x740, Ys9: 0x850, Nayuta: 0x3B4)] roll: f32,
+
+    [Offset(Ys8: 0x744, Ys9: 0x854, Nayuta: 0x1B0)] near: f32,
+    [Offset(Ys8: 0x748, Ys9: 0x858, Nayuta: 0x1B4)] far: f32,
+
+    [Offset(Ys8: 0x8D8, Ys9: 0xA18)] scene: ?*Scene,
+
+    /// How long a script has it look elsewhere, 0 for not at all.
+    [Offset(Ys8: 0x90C, Ys9: 0xA4C)] glanceTime: f32,
+
+    /// The same in Nayuta, in steps.
+    [Offset(Nayuta: 0x2DC)] glanceSteps: i32,
+
+    /// Not 0 while a cutscene's keyframes move it.
+    [Offset(Ys8: 0x938, Ys9: 0xA78)] keyframes: i32,
+
+    /// The target `settle` eases from.
+    [Offset(Nayuta: 0x190)] settled: Math.Vec4f,
+
+    /// Moves it on. `event` isn't 0 while one runs.
+    [Only(Ys8 | Ys9), At(
+        Ys8: Sig("48 8B C4 55 53 56 57 41 54 41 57"),
+        Ys9: Sig("48 8B C4 89 50 ?? 55 57"),
+    )]
+    fn update(event: i32, mode: i32) void;
+
+    /// Builds its matrices. `snap` skips easing.
+    [At(
+        Ys8: Sig("48 8B C4 55 53 56 48 8D 6C 24"),
+        Ys9: Sig("48 8B C4 F3 0F 11 58 ?? 55 53"),
+        Nayuta: Sig("48 8B C4 55 53 48 8D 6C 24"),
+    )]
+    fn lookAt(eye: *Math.Vec4f, target: *Math.Vec4f, fov: f32, snap: i32) void;
+
+    /// In `lookAt`: eases the target across the ground and keeps it out of walls.
+    [Only(Nayuta), At(Sig("E8 ?? ?? ?? ?? 4C 8D 44 24 ?? 48 8D 54 24 ?? E8", Rip))]
+    fn settle(eye: *Math.Vec4f, target: *Math.Vec4f) void;
+}
+
+/// In `Camera.lookAt`: moves both by the map's fixed cameras.
+[Only(Nayuta), At(Sig("E8 ?? ?? ?? ?? 0F 10 74 24 ?? 44 0F 10 5C 24", Rip))]
+fn fitToMap(unused: u64, eye: *Math.Vec4f, target: *Math.Vec4f) void;
+
+/// How the camera sees, as the game has it or as it's changed.
+[Component(live), Needs(Wraith.Camera), Label("Yamaneko camera"), Icon("aperture")]
+struct CameraLens {
+    /// How close things can be before they're cut away.
+    [Range(min: 0.001), Step(0.01), Unit(" m")]
+    nearClip: f32,
+}

@@ -1,7 +1,7 @@
 //! The game's camera, through a camera modifier of ours, which runs last.
 
 const std = @import("std");
-const log = @import("log.zig");
+const sdk = @import("wraith_sdk");
 const Reflection = @import("Reflection.zig");
 const Scene = @import("Scene.zig");
 const CameraLens = @import("CameraLens.zig");
@@ -12,7 +12,7 @@ const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
-const io = @import("io.zig").io;
+const io = sdk.io;
 const Vec3d = math.Vec3d;
 const Quatd = math.Quatd;
 const Mat4d = math.Mat4d;
@@ -43,9 +43,9 @@ var modifier_class: usize = 0;
 var modify: usize = 0;
 
 /// The camera manager ours is in, and ours. Game thread only.
-var manager: usize = 0;
+var manager: ?*U.PlayerCameraManager = null;
 
-var modifier: usize = 0;
+var modifier: ?*U.Object = null;
 
 /// What the game had the camera as last, with edits on during `WriteCamera`. Under `lock`.
 var seen: ?Seen = null;
@@ -86,22 +86,20 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
     api = given;
     scene = given.scene();
     ue = reflection;
-    var found: [1]usize = undefined;
-    ue.findIn("/Script/Engine", &.{"CameraModifier"}, &found);
-    modifier_class = found[0];
+    modifier_class = ue.objectIn("/Script/Engine", "CameraModifier");
     modify = if (modifier_class != 0) ue.functionNamed(modifier_class, "BlueprintModifyCamera") orelse 0 else 0;
-    if (modify == 0) return log.write(.err, "Unreal's CameraModifier isn't there, so its camera can't be seen or moved", .{});
+    if (modify == 0) return sdk.log.write(.err, "Unreal's CameraModifier isn't there, so its camera can't be seen or moved", .{});
     if (!canModify() or U.GameplayStatics.GetPlayerCameraManager_find() == null or U.PlayerCameraManager.AddNewCameraModifier_find() == null)
-        return log.write(.err, "Unreal's camera can't be seen or moved, as what it needs isn't there", .{});
+        return sdk.log.write(.err, "Unreal's camera can't be seen or moved, as what it needs isn't there", .{});
     map = scene.components(W.Camera).map(.from(readCamera));
     places = scene.components(W.Transform).map(.from(readPlace));
     if (map.table == null or places.table == null) return;
     writing = given.phases().provide(U.WriteCamera);
     follows = given.phases().before(U.WriteCamera, .from(placed));
-    onWhileWritten(map, writeFov) catch |err| log.write(.warn, "The camera can't be zoomed: {s}", .{log.explain(err)});
-    onWhileWritten(places, writePlace) catch |err| log.write(.warn, "The camera can't be moved: {s}", .{log.explain(err)});
+    onWhileWritten(map, writeFov) catch |err| sdk.log.write(.warn, "The camera can't be zoomed: {s}", .{sdk.log.explain(err)});
+    onWhileWritten(places, writePlace) catch |err| sdk.log.write(.warn, "The camera can't be moved: {s}", .{sdk.log.explain(err)});
     const e = scene.addEntity(handle());
-    scene.components(W.Name).add(e, .{}) catch {};
+    scene.components(W.Name).give(e, .{ .text = .from("Camera") }) catch {};
     map.add(e, .{ .held = .onTop }) catch {};
     places.add(e, .{ .held = .onTop }) catch {};
     active = scene.pushActiveCamera(e);
@@ -126,36 +124,29 @@ fn onWhileWritten(of: anytype, comptime write: anytype) W.SceneError.Error!void 
 pub fn stop() void {
     CameraLens.stop();
     PostProcess.stop(api);
-    if (modifier != 0) {
-        var nothing: u8 = 0;
-        api.tasks().within(W.Update, .after, .init(&nothing, leave)) catch |err|
-            log.write(.debug, "Our camera modifier's left in the game, doing nothing, as {t}", .{err});
-    }
-    if (active.table != null) active.drop();
-    active = .none;
-    if (follows.table != null) follows.drop();
-    follows = .none;
-    if (map.table != null) map.drop();
-    map = .none;
-    if (places.table != null) places.drop();
-    places = .none;
-    if (writing.table != null) writing.drop();
-    writing = .none;
+    if (modifier != null) api.tasks().within(W.Update, .after, .from(leave)) catch |err|
+        sdk.log.write(.debug, "Our camera modifier's left in the game, doing nothing, as {t}", .{err});
+    sdk.drop(&active);
+    sdk.drop(&follows);
+    sdk.drop(&map);
+    sdk.drop(&places);
+    sdk.drop(&writing);
     if (entity != null) scene.removeEntity(handle());
     entity = null;
     modifier_class = 0;
     modify = 0;
-    manager = 0;
-    modifier = 0;
+    manager = null;
+    modifier = null;
     lock.lockUncancelable(io);
     seen = null;
     lock.unlock(io);
 }
 
-fn leave(_: *u8) void {
-    if (ue.objects.isObjectPlain(manager) and ue.objects.isObjectPlain(modifier))
-        _ = U.PlayerCameraManager.RemoveCameraModifier(@ptrFromInt(manager), @ptrFromInt(modifier)).get() catch {};
-    modifier = 0;
+fn leave() void {
+    if (manager) |x| if (isThere(x) and isThere(modifier)) {
+        _ = x.RemoveCameraModifier(modifier).get() catch {};
+    };
+    modifier = null;
 }
 
 pub fn isCamera(e: W.EntityId) bool {
@@ -163,27 +154,31 @@ pub fn isCamera(e: W.EntityId) bool {
 }
 
 /// Puts ours in a new camera manager. Game thread, after a look.
-pub fn step(world: usize) void {
-    if (entity == null or world == 0) return;
-    const got = U.GameplayStatics.GetPlayerCameraManager(@ptrFromInt(world), 0).get() catch return;
+pub fn step(in: ?*U.World) void {
+    const world = in orelse return;
+    if (entity == null) return;
+    const got = U.GameplayStatics.GetPlayerCameraManager(@ptrCast(world), 0).get() catch return;
     PostProcess.step(world);
     const now = got orelse return;
     // One that wouldn't take ours isn't asked again
-    if (@intFromPtr(now) == manager and (modifier == 0 or ue.objects.isObjectPlain(modifier))) return;
-    const added = U.PlayerCameraManager.AddNewCameraModifier(now, @ptrFromInt(modifier_class)).get() catch null;
-    manager = @intFromPtr(now);
-    modifier = if (added) |x| @intFromPtr(x) else 0;
-    if (modifier == 0) log.write(.warn, "The camera manager wouldn't take a camera modifier, so its camera can't be seen or moved", .{});
+    if (now == manager and (modifier == null or isThere(modifier))) return;
+    manager = now;
+    modifier = now.AddNewCameraModifier(@ptrFromInt(modifier_class)).get() catch null;
+    if (modifier == null) sdk.log.write(.warn, "The camera manager wouldn't take a camera modifier, so its camera can't be seen or moved", .{});
+}
+
+fn isThere(object: ?*const anyopaque) bool {
+    return ue.objects.isObjectPlain(@intFromPtr(object));
 }
 
 /// Whether it's our modifier's `BlueprintModifyCamera`.
 pub fn isModifier(object: usize, function: usize) bool {
-    return function == modify and object == modifier and object != 0;
+    return function == modify and object == @intFromPtr(modifier) and object != 0;
 }
 
 /// From `ProcessEvent`'s hook, after the call. Game thread only.
 pub fn called(object: usize, function: usize, params: ?*anyopaque) void {
-    if (object != modifier or object == 0) return;
+    if (object != @intFromPtr(modifier) or object == 0) return;
     if (function != modify) return PostProcess.called(function, params);
     const at: *U.Camera.ModifyCamera = @ptrCast(params orelse return);
     const rotator = vector(at.ViewRotation());
@@ -238,15 +233,15 @@ fn canModify() bool {
 
 /// Width over height, from the viewport, or 16:9 if it can't be read.
 fn aspectNow() f64 {
-    const size = U.WidgetLayoutLibrary.GetViewportSize(@ptrFromInt(modifier)).get() catch return 16.0 / 9.0;
+    const size = U.WidgetLayoutLibrary.GetViewportSize(modifier).get() catch return 16.0 / 9.0;
     return if (size.x > 0 and size.y > 0) size.x / size.y else 16.0 / 9.0;
 }
 
 /// The view the camera manager is making. Game thread only.
 pub fn viewNow() ?*U.MinimalViewInfo {
-    if (manager == 0 or !ue.objects.isObjectPlain(manager)) return null;
+    const of = manager orelse return null;
+    if (!isThere(of)) return null;
     if (U.PlayerCameraManager.ViewTarget_place_find() == null or U.TViewTarget.POV_place_find() == null) return null;
-    const of: *U.PlayerCameraManager = @ptrFromInt(manager);
     return of.ViewTarget().POV();
 }
 

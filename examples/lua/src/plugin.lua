@@ -11,7 +11,7 @@ function Example:addFreeShopping()
     -- Off till the tweak's on
     self.spend = self.wraith:hooks():hook(Game.GameStateManager.spendMira, function(hook, manager)
         return hook.original(manager, 0)
-    end, { disabled = true })
+    end, { enabled = false })
     return self.wraith:tweaks():of(Game.FreeShopping):attach({
         start = function() self.spend:enable() end,
         stop = function() self.spend:disable() end,
@@ -52,14 +52,13 @@ end
 
 function Example:addSlowTailingGauge()
     local speed = 0.25
-    -- xmm7 has the new gauge and rdi what it goes in, so only part of the change is kept
+    -- Stores only part of the change: xmm7 is the new gauge, and rdi the state it goes in
     self.gauge = self.wraith:hooks():mid(Game.addresses.tailingGaugeStore(), function(cpu)
         local before = Game.TailingState.at(cpu.rdi).gauge
         local lanes = cpu.xmm7.f32x4
         lanes[1] = before + (lanes[1] - before) * speed
         cpu.xmm7.f32x4 = lanes
-    end, {})
-    self.gauge:setEnabled(false)
+    end, { enabled = false })
     return self.wraith:tweaks():of(Game.SlowTailingGauge):attach({
         start = function(_, values)
             speed = values.speed

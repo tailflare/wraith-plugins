@@ -1,0 +1,93 @@
+namespace FdkPlugin;
+use Wraith;
+
+/// A file the game opens, loose or in an archive.
+struct FileStream {
+    [Offset(8)] mode: i32,
+
+    [Offset(0x10)] size: u64,
+
+    [Offset(0x18)] file: *FileStreamImpl,
+
+    /// So it's as big as any game's.
+    [Offset(0x58)] last: u64,
+
+    /// Opens nothing yet.
+    [Only(Kai | Kuro | Kuro2 | YsX), At(
+        Kai: Sig("E8 ?? ?? ?? ?? 90 4C 8D 8F", Rip),
+        Kuro: Sig("E8 ?? ?? ?? ?? 48 8B C8 EB ?? 49 8B CD", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? 48 8B C8 45 33 FF", Rip),
+        YsX: Sig("E8 ?? ?? ?? ?? 48 8B C8 EB ?? 48 8B CF 48 89 4D", Rip),
+    )]
+    fn create() void;
+
+    /// 0 if it's open. Not in every game's table, as some call it directly.
+    [At(
+        Kai: Sig("E8 ?? ?? ?? ?? 85 C0 74 ?? B3", Rip),
+        Kuro | Kuro2 | YsX: Sig("E8 ?? ?? ?? ?? 90 85 C0 0F 85", Rip),
+        Sora1: Sig("E8 ?? ?? ?? ?? 85 C0 74 ?? BB", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 90 85 C0 74", Rip),
+    )]
+    fn open(path: *u8, mode: i32, flags: u32) i32;
+}
+
+/// What a `FileStream` is too.
+[Virtual, Only(Kai | Kuro | Kuro2 | YsX)]
+trait FileStreamCalls {
+    /// Closes it. Frees its memory too with `free`.
+    [Slot(0)] fn destroy(free: bool) void;
+
+    [Slot(3)] fn size() u64;
+
+    [Slot(7)] fn read(into: *u8, size: u64) u64;
+
+    /// From the start.
+    [Slot(9)] fn seek(offset: i32, from: i32) bool;
+}
+
+/// What a `FileStream` reads its file through.
+[Virtual]
+trait FileStreamImpl {
+    /// Closes it. Frees its memory too with `free`.
+    [Slot(0)] fn destroy(free: bool) void;
+
+    [Slot(1)] fn isOpen() bool;
+
+    /// 0 if it's open.
+    [Slot(2)] fn open(path: *u8, mode: i32, share: u32) i32;
+
+    /// 0 if it was open.
+    [Slot(3)] fn close() i32;
+
+    [Slot(Kai | Kuro2 | YsX | Sora1 | Sora2: 4)] fn readAt(into: *u8, size: u64, from: u64) u64;
+
+    [Slot(Kuro: 4, Kai | Kuro2 | YsX | Sora1 | Sora2: 5)] fn read(into: *u8, size: u64) u64;
+
+    [Slot(Kuro: 5, Kai | Kuro2 | YsX | Sora1 | Sora2: 6)] fn write(from: *u8, size: u64) u64;
+
+    /// `from` is 0 for the start, 1 for where it is, or 2 for the end.
+    [Slot(Kuro: 6, Kai | Kuro2 | YsX | Sora1 | Sora2: 7)] fn seek(offset: i32, from: u32) bool;
+
+    [Slot(Kuro: 7, Kai | Kuro2 | YsX | Sora1 | Sora2: 8)] fn position() i64;
+
+    [Slot(Kai | Kuro2 | YsX | Sora2: 9)] fn descriptor() u64;
+}
+
+/// One for a loose file.
+struct LooseFile {
+    [Offset(8)] stream: *FileStream,
+}
+
+/// `LooseFile`'s table.
+[Virtual, Only(Sora1 | Sora2), At(Class("fdk::FileStreamImplWin32"))]
+trait LooseFileCalls {
+    [Slot(2)] fn open(path: *u8, mode: i32, share: u32) i32;
+}
+
+/// The archives the game has open.
+[Only(Sora1 | Sora2)]
+opaque PackFileManager {
+    /// Null if none has it.
+    [At(Sora1 | Sora2: Sig("E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 89 45", Rip))]
+    fn find(path: *u8, size: *u64, start: *u64) ?*u8;
+}

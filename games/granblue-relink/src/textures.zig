@@ -3,16 +3,13 @@
 const std = @import("std");
 const rt = @import("skry_rt_zig");
 const Assets = @import("Assets.zig");
-const memory = @import("memory.zig");
 const W = @import("wraith").Wraith;
 
 /// For `Assets.handle`. A `wtb` has tables of DDS textures. Every one seen so far has a single texture.
-pub fn open(asset: W.Asset, _: u64, _: u32) Assets.ReadError!W.Image {
-    const len = std.math.cast(usize, asset.size.get() orelse return rt.explain(Assets.runtime, error.Unsupported, "unknown size", .{})) orelse return Assets.noMemory();
-    const bytes = memory.allocator.alloc(u8, len) catch return Assets.noMemory();
-    defer memory.allocator.free(bytes);
-    const there = bytes[0..@intCast(try Assets.readOne(asset.ids.slice(), 0, bytes))];
-    const dds = textureIn(there) orelse return rt.explain(Assets.runtime, error.Failed, "not a valid wtb", .{});
+pub fn picture(_: W.Asset, data: W.ByteReader, _: u64, _: u32) Assets.ReadError!W.Image {
+    const there = Assets.readers.readAll(data) catch |err| return rt.explain(Assets.runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{rt.explanation(Assets.runtime, err)});
+    defer there.owner.drop();
+    const dds = textureIn(there.bytes.slice()) orelse return rt.explain(Assets.runtime, error.Failed, "not a valid wtb", .{});
     return Assets.images.decode(dds, null) catch |err| rt.explain(Assets.runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{rt.explanation(Assets.runtime, err)});
 }
 

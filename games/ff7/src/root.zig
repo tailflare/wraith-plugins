@@ -1,24 +1,15 @@
 //! Final Fantasy VII Remake Intergrade and Rebirth's camera settings. The Unreal plugin does the rest.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const looks = @import("Look.zig");
 const Exposure = @import("Exposure.zig");
-const memory = @import("memory.zig");
 const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
-/// Wraith, for panics, once it starts the plugin.
-var panics_to: W.Api = .none;
-
-pub const panic = std.debug.FullPanic(panicked);
-
-/// A crash whose report says it.
-fn panicked(message: []const u8, _: ?usize) noreturn {
-    if (panics_to.table != null) panics_to.panic(message);
-    @trap();
-}
+pub const panic = sdk.panic;
 
 const Plugin = struct {
     wraith: W.Api = .none,
@@ -27,8 +18,7 @@ const Plugin = struct {
 
     pub fn start(p: *Plugin, given: W.Api) Skry.Promise(W.StartError) {
         p.wraith = given;
-        panics_to = given;
-        memory.heap = .{ .heap = given.heap() };
+        sdk.start(given);
         const unreal = given.plugins().get(U.Api);
         if (unreal.table == null) {
             given.log().write(.err, "the Unreal plugin isn't one this can use, so there's nothing to do");

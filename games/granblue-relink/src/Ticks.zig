@@ -15,6 +15,7 @@ reads: Skry.Owned = .none,
 
 /// There before the detour's first call.
 var provided: W.ProvidedPhase = .none;
+
 const Update = @typeInfo(Relink.update_fn).pointer.child;
 var hooked: W.Detour(Update) = undefined;
 
@@ -36,9 +37,9 @@ pub fn start(t: *Ticks, wraith: W.Api) void {
 
 /// Waits for the current update.
 pub fn stop(t: *Ticks) void {
-    if (t.hook.table != null) t.hook.drop();
-    if (t.reads.table != null) t.reads.drop();
-    if (t.phase.table != null) t.phase.drop();
+    t.hook.drop();
+    t.reads.drop();
+    t.phase.drop();
     t.* = .{};
 }
 

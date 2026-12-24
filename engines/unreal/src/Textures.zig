@@ -1,12 +1,10 @@
-//! Opens textures, and those materials, sprites and fonts show. From wraith1's.
+//! Opens textures, and those materials, sprites and fonts show.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const rt = @import("skry_rt_zig");
 const Assets = @import("Assets.zig");
 const Gpu = @import("Gpu.zig");
-const log = @import("log.zig");
-const Mem = @import("Mem.zig");
-const memory = @import("memory.zig");
 const Reflection = @import("Reflection.zig");
 const wraith = @import("wraith");
 const U = @import("unrealplugin").UnrealPlugin;
@@ -14,9 +12,8 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
 const math = @import("wraith_math").Wraith.Math;
-const gpa = memory.allocator;
-const io = @import("io.zig").io;
-const P = Mem.ptr_size;
+const gpa = sdk.allocator;
+const io = sdk.io;
 
 /// How long it waits for streamed mips before taking what's there.
 const stream_wait_s = 3;
@@ -53,10 +50,6 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
     ue = reflection;
     var engine: [9]usize = undefined;
     ue.findIn("/Script/Engine", &.{ "Texture2D", "TextureRenderTarget2D", "Texture2DDynamic", "MaterialInstance", "TextureParameterValue", "Material", "MaterialTextureInfo", "SlateBrushAsset", "Font" }, &engine);
-    var sprite: [1]usize = undefined;
-    ue.findIn("/Script/Paper2D", &.{"PaperSprite"}, &sprite);
-    var image: [1]usize = undefined;
-    ue.findIn("/Script/UMG", &.{"Image"}, &image);
     classes = .{
         .texture2d = engine[0],
         .render_target = engine[1],
@@ -67,10 +60,10 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
         .info = engine[6],
         .brush_asset = engine[7],
         .font = engine[8],
-        .sprite = sprite[0],
-        .image = image[0],
+        .sprite = ue.objectIn("/Script/Paper2D", "PaperSprite"),
+        .image = ue.objectIn("/Script/UMG", "Image"),
     };
-    if (classes.texture2d == 0) return log.write(.info, "Unreal's Texture2D class isn't there, so textures can't be opened", .{});
+    if (classes.texture2d == 0) return sdk.log.write(.info, "Unreal's Texture2D class isn't there, so textures can't be opened", .{});
     modules = .find(given.memory());
     const types = [_]W.AssetType{
         .{ .name = .from("Texture2D"), .label = .from("Textures"), .icon = .from("image") },
@@ -85,20 +78,19 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
         .{ .name = .from("SlateBrushAsset"), .label = .from("Brushes"), .icon = .from("image") },
         .{ .name = .from("Font"), .label = .from("Fonts"), .icon = .from("image") },
     };
-    handler = given.assets().handle(&types, .from(open), .from(items));
+    handler = given.assets().handle(&types, .from(picture), .from(items), .none);
 }
 
 /// Before the loop stops, waiting out opens.
 pub fn stop() void {
-    if (handler.table != null) handler.drop();
-    handler = .none;
+    sdk.drop(&handler);
     classes = .{};
 }
 
 const AssetError = W.AssetError.Error;
 
 /// For `Assets.handle`, in a task.
-fn open(asset: W.Asset, item: u64, _: u32) AssetError!W.Image {
+fn picture(asset: W.Asset, _: W.ByteReader, item: u64, _: u32) AssetError!W.Image {
     const r = api.runtime();
     if (modules.d3d11 == null and modules.d3d12[0] == null) return rt.explain(r, error.Unsupported, "only D3D11 and D3D12 games' textures can be opened", .{});
     var step: Step = .{ .key = asset.key, .item = item };
@@ -116,7 +108,7 @@ fn open(asset: W.Asset, item: u64, _: u32) AssetError!W.Image {
         }
     };
     defer Gpu.release(@intCast(got.handle));
-    return rt.await(io, api.graphics().read(got)) catch |err| if (rt.isFailure(err)) rt.explain(r, error.Failed, "the read was cancelled", .{}) else rt.explain(r, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{log.explain(err)});
+    return rt.await(io, api.graphics().read(got)) catch |err| if (rt.isFailure(err)) rt.explain(r, error.Failed, "the read was cancelled", .{}) else rt.explain(r, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{sdk.log.explain(err)});
 }
 
 /// One try at a texture, on the game thread.
@@ -128,11 +120,9 @@ const Step = struct {
     as_is: bool = false,
 
     /// A base material's texture known only by name, once found.
-    named: ?At = null,
+    named: ?Reflection.Live = null,
 
     outcome: Outcome = .{ .missing = "" },
-
-    const At = struct { object: usize, slot: u32 };
 
     const Outcome = union(enum) {
         /// With a reference taken, which the caller releases.
@@ -154,9 +144,9 @@ const Step = struct {
         const obj = Assets.loaded(s.key) orelse return .{ .missing = "it isn't loaded, and the asset registry can't load it" };
         const source = resolve(obj, s.item, 0) orelse return .{ .missing = "it shows no texture" };
         const tex = if (source.named) |name| named: {
-            if (s.named) |n| if (ue.objects.isAt(n.object, n.slot)) break :named n.object;
+            if (s.named) |n| if (ue.objects.has(n)) break :named n.object;
             const found = textureNamed(name) orelse return .{ .missing = "its texture isn't loaded" };
-            s.named = .{ .object = found, .slot = ue.objects.slotOf(found) };
+            s.named = ue.objects.liveOf(found);
             break :named found;
         } else source.texture;
         const kind = kindOf(tex) orelse return .{ .unsupported = "only 2D textures, render targets and dynamic textures can be opened" };
@@ -394,7 +384,7 @@ fn structSize(strct: usize) ?usize {
 // Items
 
 /// For `Assets.handle`, in a task: a material's textures, or a font's pages.
-fn items(asset: W.Asset, into: W.AssetItems) AssetError!void {
+fn items(asset: W.Asset, _: W.ByteReader, into: W.AssetItems) AssetError!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var listing: Listing = .{ .a = arena.allocator(), .key = asset.key };

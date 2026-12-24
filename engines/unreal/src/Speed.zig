@@ -1,7 +1,7 @@
 //! The game's `Speed`, as time dilation over the game's, and pausing the engine's way.
 
 const std = @import("std");
-const log = @import("log.zig");
+const sdk = @import("wraith_sdk");
 const Reflection = @import("Reflection.zig");
 const Natives = @import("Natives.zig");
 const Loop = @import("Loop.zig");
@@ -24,14 +24,14 @@ const Get = fn (context: usize) callconv(.c) f32;
 /// For `game`, before what the game has is read.
 const unknown = std.math.maxInt(u32);
 
-var api: W.Api = .none;
 var ue: *const Reflection = undefined;
 
+/// Only one of these is hooked, as `set_hook`.
+var set_static: W.Detour(SetStatic) = .{ .hook = .none, .original = undefined };
+
+var set_member: W.Detour(SetMember) = .{ .hook = .none, .original = undefined };
 var set_hook: W.Hook = .none;
-var get_hook: W.Hook = .none;
-var set_static: W.Detour(SetStatic) = undefined;
-var set_member: W.Detour(SetMember) = undefined;
-var getter: W.Detour(Get) = undefined;
+var getter: W.Detour(Get) = .{ .hook = .none, .original = undefined };
 
 var applied: Skry.Owned = .none;
 var range: Skry.Owned = .none;
@@ -40,9 +40,7 @@ var range: Skry.Owned = .none;
 var on_settings: Skry.Owned = .none;
 
 /// Puts ours on after the next update.
-var queue: Skry.Queue = .none;
-
-var posted: bool = false;
+var putting: W.AskedWork = .none;
 
 /// Ours, 0 while paused, and whether there's one, from `apply` on any thread.
 var ours: f32 = 1;
@@ -58,8 +56,8 @@ var fresh: bool = false;
 /// The hooks are on. Game thread only, like everything below.
 var hooked: bool = false;
 
-/// The world settings ours is on, read by `readRange` on any thread.
-var settings: usize = 0;
+/// The world settings ours is on.
+var settings: ?*U.WorldSettings = null;
 
 /// The player state we paused with, if it's ours.
 var paused_with: ?*U.Object = null;
@@ -71,13 +69,12 @@ var ticking_was: bool = false;
 
 /// After the scene's started, in a task, as it waits for the search.
 pub fn start(given: W.Api, reflection: *const Reflection) void {
-    api = given;
     ue = reflection;
-    const dilation = if (hasAll()) U.WorldSettings.TimeDilation_place_find().?.offset else return log.write(.err, "Unreal's time dilation isn't there, so the game's speed can't change", .{});
-    if (U.GameplayStatics.GetPlayerController_find() == null) return log.write(.err, "Unreal's GetPlayerController isn't there, so the game's speed can't change", .{});
+    const dilation = if (hasAll()) U.WorldSettings.TimeDilation_place_find().?.offset else return sdk.log.write(.err, "Unreal's time dilation isn't there, so the game's speed can't change", .{});
+    if (U.GameplayStatics.GetPlayerController_find() == null) return sdk.log.write(.err, "Unreal's GetPlayerController isn't there, so the game's speed can't change", .{});
     hookSetter(dilation);
     hookGetter(dilation);
-    queue = given.phases().queue(W.Update, .after);
+    putting = given.phases().whenAsked(W.Update, .after, .from(putOn));
     const scene = given.scene();
     range = scene.components(W.SpeedRange).map(.from(readRange)).asOwned();
     on_settings = scene.objects(U.WorldSettings).find(.from(settingsOf));
@@ -87,63 +84,45 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
 
 /// Before the loop stops, as the game's own goes back on the game thread.
 pub fn stop() void {
-    if (applied.table != null) applied.drop();
-    applied = .none;
-    for ([_]*Skry.Owned{ &range, &on_settings }) |x| {
-        if (x.table != null) x.drop();
-        x.* = .none;
-    }
+    sdk.drop(&applied);
+    sdk.drop(&range);
+    sdk.drop(&on_settings);
     @atomicStore(bool, &on, false, .release);
-    if (settings != 0 or hooked) {
-        var nothing: u8 = 0;
-        api.tasks().within(W.Update, .after, .init(&nothing, leave)) catch |err|
-            log.write(.warn, "The game's speed is left as it was, as {t}", .{err});
-    }
-    if (queue.table != null) queue.drop();
-    queue = .none;
-    @atomicStore(bool, &posted, false, .release);
-    if (set_hook.table != null) set_hook.drop();
-    if (get_hook.table != null) get_hook.drop();
-    set_hook = .none;
-    get_hook = .none;
+    if (settings != null or hooked) sdk.api.tasks().within(W.Update, .after, .from(putOn)) catch |err|
+        sdk.log.write(.warn, "The game's speed is left as it was, as {t}", .{err});
+    sdk.drop(&putting);
+    sdk.drop(&set_hook);
+    sdk.drop(&getter.hook);
     @atomicStore(u32, &game, unknown, .release);
     hooked = false;
-    @atomicStore(usize, &settings, 0, .release);
-}
-
-fn leave(_: *u8) void {
-    putOn(&queue);
+    settings = null;
 }
 
 /// What writes `TimeDilation`, from `SetGlobalTimeDilation`'s thunk.
 fn hookSetter(offset: usize) void {
-    const thunk = nativeOf("SetGlobalTimeDilation") orelse return log.write(.warn, "SetGlobalTimeDilation has no native function, so slow motion the game sets is lost under ours", .{});
-    const found = Natives.accessPast(api, thunk, .{ .offset = @intCast(offset), .size = 4, .vtable = Natives.vtableOf(ue, settingsClass()) }) orelse
-        return log.write(.warn, "Nothing from SetGlobalTimeDilation writes the time dilation, so slow motion the game sets is lost under ours", .{});
-    if (found.depth == 0) return log.write(.warn, "SetGlobalTimeDilation's thunk writes the time dilation itself, so slow motion the game sets is lost under ours", .{});
+    const thunk = nativeOf("SetGlobalTimeDilation") orelse return sdk.log.write(.warn, "SetGlobalTimeDilation has no native function, so slow motion the game sets is lost under ours", .{});
+    const found = Natives.accessPast(thunk, .{ .offset = @intCast(offset), .size = 4, .vtable = settingsVtable() }) orelse
+        return sdk.log.write(.warn, "Nothing from SetGlobalTimeDilation writes the time dilation, so slow motion the game sets is lost under ours", .{});
+    if (found.depth == 0) return sdk.log.write(.warn, "SetGlobalTimeDilation's thunk writes the time dilation itself, so slow motion the game sets is lost under ours", .{});
+    const without = "slow motion the game sets is lost under ours";
     // Inlined into the static function, or in the world settings' own
-    const hooks = api.hooks();
-    const off: W.HookOptions = .{ .direct = true, .enabled = false };
-    const static = found.depth == 1;
-    const added = if (static)
-        hooks.add(SetStatic, @ptrFromInt(found.function), .from(onSetStatic), &set_static, off)
-    else
-        hooks.add(SetMember, @ptrFromInt(found.function), .from(onSetMember), &set_member, off);
-    added catch |err|
-        return log.write(.warn, "Can't hook the time dilation's setter, so slow motion the game sets is lost under ours: {s}", .{log.explain(err)});
-    set_hook = if (static) set_static.hook else set_member.hook;
-    log.write(.info, "The time dilation's set at 0x{x}, in 0x{x}, {d} calls from SetGlobalTimeDilation", .{ found.address, found.function, found.depth });
+    if (found.depth == 1) {
+        if (!sdk.hooks.add(SetStatic, @ptrFromInt(found.function), onSetStatic, &set_static, without, .{ .enabled = false })) return;
+        set_hook = set_static.hook;
+    } else {
+        if (!sdk.hooks.add(SetMember, @ptrFromInt(found.function), onSetMember, &set_member, without, .{ .enabled = false })) return;
+        set_hook = set_member.hook;
+    }
+    sdk.log.write(.info, "The time dilation's set at 0x{x}, in 0x{x}, {d} calls from SetGlobalTimeDilation", .{ found.address, found.function, found.depth });
 }
 
 /// What reads `TimeDilation` for `GetGlobalTimeDilation`, so it gives the game's own.
 fn hookGetter(offset: usize) void {
     const thunk = nativeOf("GetGlobalTimeDilation") orelse return;
-    const found = Natives.accessPast(api, thunk, .{ .offset = @intCast(offset), .size = 4, .reads = true, .writes = false, .vtable = Natives.vtableOf(ue, settingsClass()) }) orelse
-        return log.write(.info, "Nothing from GetGlobalTimeDilation reads the time dilation, so the game reads ours on top of its own", .{});
-    if (found.depth != 1) return log.write(.info, "GetGlobalTimeDilation reads the time dilation {d} calls in, so the game reads ours on top of its own", .{found.depth});
-    api.hooks().add(Get, @ptrFromInt(found.function), .from(onGet), &getter, .{ .direct = true, .enabled = false }) catch |err|
-        return log.write(.info, "Can't hook GetGlobalTimeDilation, so the game reads ours on top of its own: {s}", .{log.explain(err)});
-    get_hook = getter.hook;
+    const found = Natives.accessPast(thunk, .{ .offset = @intCast(offset), .size = 4, .reads = true, .writes = false, .vtable = settingsVtable() }) orelse
+        return sdk.log.write(.info, "Nothing from GetGlobalTimeDilation reads the time dilation, so the game reads ours on top of its own", .{});
+    if (found.depth != 1) return sdk.log.write(.info, "GetGlobalTimeDilation reads the time dilation {d} calls in, so the game reads ours on top of its own", .{found.depth});
+    _ = sdk.hooks.add(Get, @ptrFromInt(found.function), onGet, &getter, "the game reads our speed on top of its own", .{ .enabled = false });
 }
 
 /// From Wraith on any thread, null once it's gone or another plugin applies speed.
@@ -156,74 +135,64 @@ fn apply(entity: W.EntityId, value: ?W.Speed) W.SceneError.Error!void {
         @atomicStore(f32, &ours, 1, .release);
         @atomicStore(bool, &on, false, .release);
     }
-    wake();
-}
-
-fn wake() void {
-    if (@atomicRmw(bool, &posted, .Xchg, true, .acq_rel)) return;
-    if (queue.table == null or !queue.post(.init(&queue, putOn))) @atomicStore(bool, &posted, false, .release);
+    if (putting.table != null) putting.ask();
 }
 
 /// Paused the engine's way, by the game's menu or by ours. Game thread only.
 pub fn paused() bool {
-    const s = Scene.settingsIn(Scene.worldNow());
-    return s != 0 and worldOf(s).PauserPlayerState() != null;
+    const s = Scene.settingsIn(Scene.worldNow()) orelse return false;
+    return s.PauserPlayerState() != null;
 }
 
 /// After the scene's look, game thread. A new level has new world settings.
-pub fn step(world: usize) void {
-    if (queue.table == null or !@atomicLoad(bool, &on, .acquire)) return;
-    if (Scene.settingsIn(world) != settings) putOn(&queue);
+pub fn step(world: ?*U.World) void {
+    if (putting.table == null or !@atomicLoad(bool, &on, .acquire)) return;
+    if (Scene.settingsIn(world) != settings) putOn();
 }
 
 /// After an update, on the game thread.
-fn putOn(_: *Skry.Queue) void {
-    @atomicStore(bool, &posted, false, .release);
+fn putOn() void {
     if (!hasAll()) return;
     const now = Scene.settingsIn(Scene.worldNow());
     const wanted = @atomicLoad(bool, &on, .acquire);
     if (now != settings) {
         // What the game set through the hook is the new world's, else the field
         if (!@atomicRmw(bool, &fresh, .Xchg, false, .acq_rel)) @atomicStore(u32, &game, unknown, .release);
-        @atomicStore(usize, &settings, now, .release);
-        api.scene().components(W.SpeedRange).reread(W.game_entity);
+        settings = now;
+        sdk.api.scene().components(W.SpeedRange).reread(W.game_entity);
         paused_with = null;
     }
     if (!wanted) return putBack();
-    if (settings == 0) return;
-    if (!hooked) {
-        hooked = true;
-        if (set_hook.table != null) set_hook.setEnabled(true);
-        if (get_hook.table != null) get_hook.setEnabled(true);
-    }
-    const s = worldOf(settings);
+    const s = settings orelse return;
+    if (!hooked) enableHooks(true);
     if (@atomicLoad(u32, &game, .acquire) == unknown) @atomicStore(u32, &game, @bitCast(s.TimeDilation()), .release);
     @atomicStore(bool, &fresh, false, .release);
     const g: f32 = @bitCast(@atomicLoad(u32, &game, .acquire));
     const lowest = s.MinGlobalTimeDilation();
     const highest = s.MaxGlobalTimeDilation();
     s.TimeDilation_set(std.math.clamp(g * factor(), @min(lowest, highest), @max(lowest, highest)));
-    if (@atomicLoad(f32, &ours, .acquire) == 0) pause() else unpause();
+    if (@atomicLoad(f32, &ours, .acquire) == 0) pause(s) else unpause();
 }
 
 /// The game's own back, our pause off and the hooks too.
 fn putBack() void {
-    if (hooked) {
-        hooked = false;
-        if (set_hook.table != null) set_hook.setEnabled(false);
-        if (get_hook.table != null) get_hook.setEnabled(false);
-    }
-    if (settings == 0) return;
+    if (hooked) enableHooks(false);
+    const s = settings orelse return;
     const g = @atomicRmw(u32, &game, .Xchg, unknown, .acq_rel);
-    if (g != unknown) worldOf(settings).TimeDilation_set(@bitCast(g));
+    if (g != unknown) s.TimeDilation_set(@bitCast(g));
     unpause();
-    @atomicStore(usize, &settings, 0, .release);
+    settings = null;
+}
+
+fn enableHooks(to: bool) void {
+    hooked = to;
+    if (set_hook.table != null) set_hook.setEnabled(to);
+    if (getter.hook.table != null) getter.hook.setEnabled(to);
 }
 
 /// The engine's pause, as the local player, unless someone's paused it already.
-fn pause() void {
-    const controller = playerController() orelse return log.write(.warn, "There's no player controller, so the game isn't paused", .{});
-    const s = worldOf(settings);
+fn pause(s: *U.WorldSettings) void {
+    const controller = playerController() orelse return sdk.log.write(.warn, "There's no player controller, so the game isn't paused", .{});
     if (s.PauserPlayerState() == null) if (controller.PlayerState()) |state| {
         s.PauserPlayerState_set(state);
         paused_with = state;
@@ -232,10 +201,9 @@ fn pause() void {
 }
 
 fn unpause() void {
-    if (paused_with != null and settings != 0) {
-        const s = worldOf(settings);
+    if (paused_with != null) if (settings) |s| {
         if (s.PauserPlayerState() == paused_with) s.PauserPlayerState_set(null);
-    }
+    };
     paused_with = null;
     unkeep();
 }
@@ -256,9 +224,8 @@ fn unkeep() void {
 }
 
 fn playerController() ?*U.PlayerController {
-    const world = Scene.worldNow();
-    if (world == 0) return null;
-    return U.GameplayStatics.GetPlayerController(@ptrFromInt(world), 0).get() catch null;
+    const world = Scene.worldNow() orelse return null;
+    return U.GameplayStatics.GetPlayerController(@ptrCast(world), 0).get() catch null;
 }
 
 /// What ours multiplies the dilation by, 1 while paused, as the pause stops it.
@@ -298,7 +265,7 @@ fn readRange(_: W.EntityId, into: *W.SpeedRange) bool {
 
 fn settingsOf(entity: W.EntityId) ?*U.WorldSettings {
     if (entity != W.game_entity or !Loop.onGameThread()) return null;
-    return @ptrFromInt(Scene.settingsIn(Scene.worldNow()));
+    return Scene.settingsIn(Scene.worldNow());
 }
 
 /// What the speed and its pause need.
@@ -309,21 +276,14 @@ fn hasAll() bool {
         U.PlayerController.bShouldPerformFullTickWhenPaused_place_find() != null;
 }
 
-fn worldOf(at: usize) *U.WorldSettings {
-    return @ptrFromInt(at);
-}
-
-/// `AWorldSettings`, whose setter's virtual.
-fn settingsClass() usize {
-    var class: [1]usize = undefined;
-    ue.findIn("/Script/Engine", &.{"WorldSettings"}, &class);
-    return class[0];
+/// `AWorldSettings`', as its setter's virtual.
+fn settingsVtable() usize {
+    return Natives.vtableOf(ue, ue.objectIn("/Script/Engine", "WorldSettings"));
 }
 
 /// A `GameplayStatics` function's native function.
 fn nativeOf(name: []const u8) ?usize {
-    var class: [1]usize = undefined;
-    ue.findIn("/Script/Engine", &.{"GameplayStatics"}, &class);
-    if (class[0] == 0) return null;
-    return Natives.of(api, ue, ue.functionNamed(class[0], name) orelse return null);
+    const class = ue.objectIn("/Script/Engine", "GameplayStatics");
+    if (class == 0) return null;
+    return Natives.of(ue, ue.functionNamed(class, name) orelse return null);
 }

@@ -1,0 +1,11 @@
+//! What Unity's textures are to Direct3D.
+
+internal namespace UnityPlugin.Textures;
+
+/// What every Direct3D object is.
+[Iid("00000000-0000-0000-C000-000000000046")]
+trait IUnknown {
+    fn QueryInterface(iid: *const Guid, out: *?*u8) i32;
+    fn AddRef() u32;
+    fn Release() u32;
+}

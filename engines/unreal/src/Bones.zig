@@ -1,13 +1,12 @@
-//! Where a mesh's drawn bones are, learned by watching animated meshes. Ported from wraith1's.
+//! Where a mesh's drawn bones are, learned by watching animated meshes.
 
 const std = @import("std");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
+const sdk = @import("wraith_sdk");
 const Reflection = @import("Reflection.zig");
 const math = @import("wraith_math").Wraith.Math;
 
 const TArray = Reflection.TArray;
-const gpa = memory.allocator;
+const gpa = sdk.allocator;
 const Mat4d = math.Mat4d;
 const Vec3d = math.Vec3d;
 const Quatd = math.Quatd;
@@ -174,7 +173,7 @@ pub fn learn(b: *Bones, meshes: []const usize, first_count: ?u32) void {
         b.arrays = b.findArrays(meshes[0], first_count orelse return);
         if (b.arrays == null and !b.warned) {
             b.warned = true;
-            log.write(.warn, "Can't find where a skinned mesh keeps its bones yet, so nothing can be posed", .{});
+            sdk.log.write(.warn, "Can't find where a skinned mesh keeps its bones yet, so nothing can be posed", .{});
         }
         return;
     };
@@ -197,7 +196,7 @@ pub fn learn(b: *Bones, meshes: []const usize, first_count: ?u32) void {
         b.single_frames += 1;
         if (b.single_frames < single_after) return;
         b.single = true;
-        log.write(.info, "Bones are at +0x{x} in skinned meshes, a single buffer", .{arrays});
+        sdk.log.write(.info, "Bones are at +0x{x} in skinned meshes, a single buffer", .{arrays});
         return;
     }
     b.single_frames = 0;
@@ -213,7 +212,7 @@ pub fn learn(b: *Bones, meshes: []const usize, first_count: ?u32) void {
         };
         b.read_index = arrays + 2 * @sizeOf(TArray) + (k + 1) * 4;
         b.watched_for = 0;
-        log.write(.info, "Bones are at +0x{x} in skinned meshes, drawn as +0x{x} says", .{ arrays, b.read_index.? });
+        sdk.log.write(.info, "Bones are at +0x{x} in skinned meshes, drawn as +0x{x} says", .{ arrays, b.read_index.? });
         return;
     };
     const then = b.read_then;
@@ -224,7 +223,7 @@ pub fn learn(b: *Bones, meshes: []const usize, first_count: ?u32) void {
     const after, const before = .{ b.votes[1], b.votes[0] };
     if (after + before < flip_votes) return;
     b.flips_after = after > before;
-    log.write(.info, "Bones are posed as they're animated, {s} the game flips them", .{if (after > before) "before" else "after"});
+    sdk.log.write(.info, "Bones are posed as they're animated, {s} the game flips them", .{if (after > before) "before" else "after"});
 }
 
 /// Looks for `RequiredBones`, once the bones are found. Game thread, all live.
@@ -243,10 +242,10 @@ pub fn learnRequired(b: *Bones, meshes: []const usize) void {
         defer gpa.free(list);
         if (!b.ue.mem.bytes(@intFromPtr(a.data), std.mem.sliceAsBytes(list)) or !isRequiredList(list, bones.count)) continue;
         b.required = o;
-        log.write(.info, "Posing skips bones meshes don't animate, as +0x{x} lists", .{o});
+        sdk.log.write(.info, "Posing skips bones meshes don't animate, as +0x{x} lists", .{o});
         return;
     }
-    if (b.required_tries == most_required_tries) log.write(.info, "Can't find which bones meshes animate, so posing shows them all", .{});
+    if (b.required_tries == most_required_tries) sdk.log.write(.info, "Can't find which bones meshes animate, so posing shows them all", .{});
 }
 
 pub fn learningRequired(b: *const Bones) bool {

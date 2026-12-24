@@ -138,7 +138,7 @@ local function game_in(view)
     for _, e in ipairs(view:entities()) do
         if e.entity == e.parent then game = e.entity end
     end
-    for _, e in ipairs(view:having("Wraith.SpeedRange")) do
+    for _, e in ipairs(view:havingNamed("Wraith.SpeedRange")) do
         if e == game then return game end
     end
 end
@@ -150,7 +150,7 @@ def("speedhack_setSpeed", "number to", function(to)
     local view <close> = scene:view()
     local game = game_in(view) or error("Wraith can't change this game's speed", 0)
     speed = to
-    if to == 1 then return scene:remove(game, "Wraith.Speed") end
-    scene:set(game, "Wraith.Speed", "simulation", { number = to })
+    if to == 1 then return scene:removeNamed(game, "Wraith.Speed") end
+    scene:setNamed(game, "Wraith.Speed", "simulation", { number = to })
 end)
 def("speedhack_getSpeed", "", function() return speed end)

@@ -1,6 +1,7 @@
 //! Every actor as an entity, with components made from its classes.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Camera = @import("Camera.zig");
 const Console = @import("Console.zig");
 const Speed = @import("Speed.zig");
@@ -9,9 +10,7 @@ const Hud = @import("Hud.zig");
 const Posing = @import("Posing.zig");
 const Declarations = @import("Declarations.zig");
 const Listeners = @import("Listeners.zig");
-const log = @import("log.zig");
 const Loop = @import("Loop.zig");
-const memory = @import("memory.zig");
 const Reflection = @import("Reflection.zig");
 const wraith = @import("wraith");
 const U = @import("unrealplugin").UnrealPlugin;
@@ -20,15 +19,15 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const Vec3d = @import("wraith_math").Wraith.Math.Vec3d;
 
-const gpa = memory.allocator;
-const io = @import("io.zig").io;
+const gpa = sdk.allocator;
+const io = sdk.io;
 const object = Reflection.object;
 const P = @import("Mem.zig").ptr_size;
 const TArray = Reflection.TArray;
 
 const Scene = @This();
 
-maps: [7]Skry.Owned = @splat(.none),
+maps: [3]Skry.Owned = @splat(.none),
 
 var api: W.Api = .none;
 
@@ -39,10 +38,8 @@ var scene: W.Scene = .none;
 var ue: *const Reflection = undefined;
 var found: Found = .{};
 
-/// Runs `follow` once after the next update, when something's changed.
-var queue: Skry.Queue = .none;
-
-var posted: bool = false;
+/// Runs `follow` after the next update, when something's changed.
+var following: W.AskedWork = .none;
 
 /// Makes components from classes and adds them, off the game thread.
 var making: W.TaskGroup = .none;
@@ -54,17 +51,14 @@ var round: std.heap.ArenaAllocator = .init(gpa);
 
 const round_room = 1 << 20;
 
-/// Something may have come or gone, so `follow` looks again.
-var changed: bool = true;
-
 /// The game thread's.
 var list_stamp: u64 = 0;
 
 /// Actors by address, under `lock`.
 var nodes: std.AutoHashMapUnmanaged(usize, Node) = .empty;
 
-/// Actors' `CameraComponent`s by address, each an entity under its actor, under `lock`.
-var lenses: std.AutoHashMapUnmanaged(usize, Lens) = .empty;
+/// The UClass of each actor's `CameraComponent`, by its address, under `lock`. Tells it from another object there.
+var lenses: std.AutoHashMapUnmanaged(usize, usize) = .empty;
 
 var lock: std.Io.Mutex = .init;
 
@@ -78,11 +72,6 @@ var holders: std.AutoHashMapUnmanaged(usize, []const usize) = .empty;
 
 /// For `making`, under `lock`.
 var changes: std.ArrayList(Change) = .empty;
-
-/// Names of actors gone, freed a round later, as reads may hold them.
-var gone_names: std.ArrayList([]const u8) = .empty;
-
-var gone_before: std.ArrayList([]const u8) = .empty;
 
 const Found = struct {
     actor: usize = 0,
@@ -101,7 +90,7 @@ const Found = struct {
     component_transforms: bool = false,
 
     /// `GEngine`, whose viewport's world is played. Found on the first update.
-    engine: usize = 0,
+    engine: ?*U.Engine = null,
 
     /// It's not there on the first update, so the scene stays empty.
     no_engine: bool = false,
@@ -122,28 +111,14 @@ const Node = struct {
     /// Its UClass, to tell it from another object at its address.
     class: usize,
 
-    name: []const u8,
-
     /// The actor it's attached to, or 0.
     parent: usize,
-
-    character: bool,
 
     /// Itself, then its components.
     parts: std.ArrayList(Part) = .empty,
 };
 
 const Part = struct { object: usize, class: u32 };
-
-/// A `CameraComponent`, an entity of its own.
-const Lens = struct {
-    actor: usize,
-
-    /// Its UClass, to tell it from another object at its address.
-    class: usize,
-
-    name: []const u8,
-};
 
 /// A class of actor or component, and the component made from it.
 const Class = struct {
@@ -173,10 +148,10 @@ pub fn start(s: *Scene, given: W.Api, reflection: *const Reflection, declaration
     var engine: [5]usize = undefined;
     ue.findIn("/Script/Engine", &.{ "Actor", "ActorComponent", "Pawn", "CameraComponent", "MeshComponent" }, &engine);
     const actor, const component, const pawn, const camera, const mesh = engine;
-    if (actor == 0 or component == 0) return log.write(.err, "Unreal's Actor or ActorComponent isn't there, so the scene is empty", .{});
+    if (actor == 0 or component == 0) return sdk.log.write(.err, "Unreal's Actor or ActorComponent isn't there, so the scene is empty", .{});
     // Each that's missing is logged as it's looked for
     if (U.Engine.GameViewport_place_find() == null or U.GameViewportClient.World_place_find() == null or U.World.PersistentLevel_place_find() == null or U.Level.WorldSettings_place_find() == null)
-        return log.write(.err, "Unreal's scene is empty, as its levels can't be found", .{});
+        return sdk.log.write(.err, "Unreal's scene is empty, as its levels can't be found", .{});
     found = .{
         .actor = actor,
         .component = component,
@@ -191,22 +166,19 @@ pub fn start(s: *Scene, given: W.Api, reflection: *const Reflection, declaration
     if (found.begin_play == 0 or found.end_play == 0) {
         found.begin_play = 0;
         found.end_play = 0;
-        log.write(.warn, "Actors made or gone after the first look aren't seen, as ReceiveBeginPlay or ReceiveEndPlay isn't there", .{});
+        sdk.log.write(.warn, "Actors made or gone after the first look aren't seen, as ReceiveBeginPlay or ReceiveEndPlay isn't there", .{});
     }
     s.maps = .{
-        scene.components(W.World).map(.from(readWorld)).asOwned(),
-        scene.components(W.Name).map(.from(readName)).asOwned(),
         scene.components(W.Parent).map(.from(readParent)).asOwned(),
-        scene.components(W.Character).map(.from(readCharacter)).asOwned(),
-        if (found.mesh != 0) scene.components(W.Bounds).map(.from(readBounds)).asOwned() else .none,
-        if (found.transforms) scene.objects(U.Actor).find(.from(actorFor)) else .none,
+        scene.objects(U.Actor).find(.from(actorFor)),
         scene.objects(U.CameraComponent).find(.from(lensFor)),
     };
-    scene.components(W.World).add(W.game_entity, .{}) catch {};
+    // Z up, X ahead, left-handed, in centimetres
+    scene.components(W.World).give(W.game_entity, .{ .up = .z, .forward = .x, .leftHanded = true, .unitsPerMetre = 100 }) catch {};
     Listeners.start(reflection, actor, &lookAgain);
     making = given.tasks().group();
-    queue = given.phases().queue(W.Update, .after);
-    wake();
+    following = given.phases().whenAsked(W.Update, .after, .from(follow));
+    lookAgain();
 }
 
 fn nameIndex(function: ?usize) u32 {
@@ -217,27 +189,19 @@ fn nameIndex(function: ?usize) u32 {
 /// After the loop's stopped, so `saw` isn't running.
 pub fn stop(s: *Scene) void {
     Listeners.stop();
-    if (queue.table != null) queue.drop();
-    queue = .none;
-    @atomicStore(bool, &posted, false, .release);
+    sdk.drop(&following);
     // Has `make` end
     @atomicStore(?*Declarations, &types, null, .release);
-    if (making.table != null) making.drop();
-    making = .none;
+    sdk.drop(&making);
     working = false;
-    for (s.maps) |m| if (m.table != null) m.drop();
+    for (&s.maps) |*m| sdk.drop(m);
     meshes.deinit(gpa);
     meshes = .empty;
     lock.lockUncancelable(io);
     var each = nodes.valueIterator();
-    while (each.next()) |n| {
-        gpa.free(n.name);
-        n.parts.deinit(gpa);
-    }
+    while (each.next()) |n| n.parts.deinit(gpa);
     nodes.deinit(gpa);
     nodes = .empty;
-    var each_lens = lenses.valueIterator();
-    while (each_lens.next()) |l| gpa.free(l.name);
     lenses.deinit(gpa);
     lenses = .empty;
     var fields = holders.valueIterator();
@@ -250,20 +214,14 @@ pub fn stop(s: *Scene) void {
     class_ids = .empty;
     changes.deinit(gpa);
     changes = .empty;
-    for ([_]*std.ArrayList([]const u8){ &gone_names, &gone_before }) |list| {
-        for (list.items) |n| gpa.free(n);
-        list.deinit(gpa);
-        list.* = .empty;
-    }
     lock.unlock(io);
     // Dropped without the lock, as dropping one reads back
     for (all.items) |c| {
-        if (c.made.table != null) c.made.drop();
+        c.made.drop();
         gpa.free(c.name);
         gpa.destroy(c);
     }
     all.deinit(gpa);
-    changed = true;
     found = .{};
     round.deinit();
     round = .init(gpa);
@@ -275,46 +233,37 @@ pub fn stop(s: *Scene) void {
 /// From `ProcessEvent`'s hook, any thread. Blueprint actors begin and end play through it.
 pub fn saw(function: usize) void {
     if (found.begin_play == 0 or Listeners.isLive()) return;
-    const index = @as(*align(1) const u32, @ptrFromInt(function + object.name)).*;
+    const index = ue.mem.live(u32, function + object.name);
     if (index != found.begin_play and index != found.end_play) return;
     lookAgain();
 }
 
 /// Follows the scene again after the next update. Any thread.
 pub fn lookAgain() void {
-    @atomicStore(bool, &changed, true, .release);
-    wake();
-}
-
-/// Has `follow` run after the next update, once however often it's asked. Any thread.
-fn wake() void {
-    if (@atomicRmw(bool, &posted, .Xchg, true, .acq_rel)) return;
-    if (queue.table == null or !queue.post(.init(&queue, follow))) @atomicStore(bool, &posted, false, .release);
+    if (following.table != null) following.ask();
 }
 
 /// Tells Wraith the engine's version, like `4.27.2-0+++UE4+Release-4.27`.
 fn sayEngine(said: []const u8) void {
-    log.write(.info, "The engine says it's {s}", .{said});
+    sdk.log.write(.info, "The engine says it's {s}", .{said});
     const dash = std.mem.indexOfScalar(u8, said, '-') orelse said.len;
     const branch = if (std.mem.indexOf(u8, said, "+++")) |at| said[at + 3 ..] else null;
     api.setEngine(.{ .id = .from("unreal"), .label = .from("Unreal Engine"), .version = .from(said[0..dash]), .variant = .from(branch), .file = .from(null) });
 }
 
 /// After an update, on the game thread.
-fn follow(_: *Skry.Queue) void {
-    @atomicStore(bool, &posted, false, .release);
-    if (!@atomicRmw(bool, &changed, .Xchg, false, .acq_rel)) return;
+fn follow() void {
     if (found.no_engine) return;
-    if (found.engine == 0) {
-        found.engine = ue.findInstance("GameEngine") orelse {
+    if (found.engine == null) {
+        found.engine = @ptrFromInt(ue.findInstance("GameEngine") orelse {
             found.no_engine = true;
-            return log.write(.err, "Unreal's engine isn't there, so the scene is empty", .{});
-        };
+            return sdk.log.write(.err, "Unreal's engine isn't there, so the scene is empty", .{});
+        });
         if (U.KismetSystemLibrary.GetEngineVersion().get()) |v| sayEngine(v.slice()) else |_| {}
     }
     defer _ = round.reset(.{ .retain_with_limit = round_room });
     var news: News = .{};
-    news.gather(round.allocator()) catch |err| log.write(.warn, "Can't follow Unreal's scene: {t}", .{err});
+    news.gather(round.allocator()) catch |err| sdk.log.write(.warn, "Can't follow Unreal's scene: {t}", .{err});
     news.report();
     if (Listeners.takeClasses()) types.?.changed();
     const world = worldNow();
@@ -327,17 +276,16 @@ fn follow(_: *Skry.Queue) void {
     Console.step(world);
 }
 
-/// The world the viewport shows, or 0. Game thread only.
-pub fn worldNow() usize {
-    const viewport = viewportNow();
-    if (viewport == 0) return 0;
-    return @intFromPtr(U.GameViewportClient.World(@ptrFromInt(viewport)));
+/// The world the viewport shows. Game thread only.
+pub fn worldNow() ?*U.World {
+    const viewport = viewportNow() orelse return null;
+    return viewport.World();
 }
 
-/// The game's `GameViewportClient`, or 0. Game thread only.
-pub fn viewportNow() usize {
-    if (found.engine == 0) return 0;
-    return @intFromPtr(U.Engine.GameViewport(@ptrFromInt(found.engine)));
+/// Game thread only.
+pub fn viewportNow() ?*U.GameViewportClient {
+    const engine = found.engine orelse return null;
+    return engine.GameViewport();
 }
 
 /// Changes as actors come and go. Game thread only.
@@ -357,27 +305,27 @@ pub fn every(a: std.mem.Allocator, class: usize, out: *std.ArrayList(usize)) err
     }
 }
 
-/// The `GameEngine`, or 0 before the first look.
-pub fn engineNow() usize {
+/// The `GameEngine`, from the first look on.
+pub fn engineNow() ?*U.Engine {
     return found.engine;
 }
 
-/// `world`'s settings, or 0. Game thread only.
-pub fn settingsIn(world: usize) usize {
-    if (world == 0) return 0;
-    const level = U.World.PersistentLevel(@ptrFromInt(world)) orelse return 0;
-    return @intFromPtr(level.WorldSettings());
+/// Game thread only.
+pub fn settingsIn(world: ?*U.World) ?*U.WorldSettings {
+    const level = (world orelse return null).PersistentLevel() orelse return null;
+    return level.WorldSettings();
 }
 
 /// What changed in a round, told to Wraith after `lock`'s let go.
 const News = struct {
-    const Added = struct { actor: usize, parented: bool, character: bool, classes: []const u32 };
+    const Added = struct { actor: usize, name: []const u8, parented: bool, character: bool, classes: []const u32 };
+    const AddedLens = struct { object: usize, actor: usize, name: []const u8 };
 
     added: std.ArrayList(Added) = .empty,
     removed: std.ArrayList(usize) = .empty,
 
     /// `CameraComponent`s, after their actors are added and before they're removed.
-    lenses_added: std.ArrayList(usize) = .empty,
+    lenses_added: std.ArrayList(AddedLens) = .empty,
 
     lenses_removed: std.ArrayList(usize) = .empty,
 
@@ -385,16 +333,13 @@ const News = struct {
     fn gather(n: *News, a: std.mem.Allocator) error{OutOfMemory}!void {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
-        for (gone_before.items) |name| gpa.free(name);
-        gone_before.clearRetainingCapacity();
-        std.mem.swap(std.ArrayList([]const u8), &gone_before, &gone_names);
         var seen: std.AutoHashMapUnmanaged(usize, void) = .empty;
         var levels: std.ArrayList(usize) = .empty;
         try levelsNow(a, &levels);
         for (levels.items) |level| {
             const actors = found.level_actors orelse actorsAt(level) orelse continue;
             found.level_actors = actors;
-            const list = @as(*align(1) const TArray, @ptrFromInt(level + actors)).*;
+            const list = ue.mem.live(TArray, level + actors);
             const data = @intFromPtr(list.data orelse continue);
             for (0..@intCast(@max(list.num, 0))) |i| {
                 const actor = plainAt(data + i * P);
@@ -416,16 +361,12 @@ const News = struct {
 
     /// The played world's persistent level, then its streaming ones.
     fn levelsNow(a: std.mem.Allocator, out: *std.ArrayList(usize)) error{OutOfMemory}!void {
-        const at = worldNow();
-        if (at == 0) return;
-        const world: *U.World = @ptrFromInt(at);
+        const world = worldNow() orelse return;
         const persistent = @intFromPtr(world.PersistentLevel());
         if (persistent != 0) try out.append(a, persistent);
         if (U.World.Levels_place_find() == null) return;
-        const list = world.Levels();
-        const data = @intFromPtr(list.data orelse return);
-        for (0..@intCast(@max(list.num, 0))) |i| {
-            const level = plainAt(data + i * P);
+        for (Reflection.itemsOf(world.Levels())) |x| {
+            const level = @intFromPtr(x);
             if (level != 0 and std.mem.indexOfScalar(usize, out.items, level) == null) try out.append(a, level);
         }
     }
@@ -436,37 +377,35 @@ const News = struct {
         const class = plainAt(actor + object.class);
         var node: Node = .{
             .class = class,
-            .name = try gpa.dupe(u8, ue.nameOfLive(actor, &buf) orelse ""),
             .parent = attachedTo(actor),
-            .character = found.pawn != 0 and ue.isLive(actor, found.pawn),
         };
-        errdefer gpa.free(node.name);
         errdefer node.parts.deinit(gpa);
         try node.parts.append(gpa, .{ .object = actor, .class = try classId(class) });
         try componentsOf(actor, &node);
         const ids = try a.alloc(u32, node.parts.items.len);
         for (node.parts.items, ids) |p, *id| id.* = p.class;
-        try n.added.append(a, .{ .actor = actor, .parented = node.parent != 0, .character = node.character, .classes = ids });
+        try n.added.append(a, .{
+            .actor = actor,
+            .name = try a.dupe(u8, ue.nameOfLive(actor, &buf) orelse ""),
+            .parented = node.parent != 0,
+            .character = found.pawn != 0 and ue.isLive(actor, found.pawn),
+            .classes = ids,
+        });
         errdefer _ = n.added.pop();
         try nodes.put(gpa, actor, node);
         if (found.camera == 0) return;
         for (node.parts.items[1..]) |p| {
             if (!ue.isLive(p.object, found.camera) or lenses.contains(p.object)) continue;
-            const name = try gpa.dupe(u8, ue.nameOfLive(p.object, &buf) orelse "");
-            errdefer gpa.free(name);
-            try lenses.put(gpa, p.object, .{ .actor = actor, .class = plainAt(p.object + object.class), .name = name });
-            try n.lenses_added.append(a, p.object);
+            const name = try a.dupe(u8, ue.nameOfLive(p.object, &buf) orelse "");
+            try lenses.put(gpa, p.object, plainAt(p.object + object.class));
+            try n.lenses_added.append(a, .{ .object = p.object, .actor = actor, .name = name });
         }
     }
 
     fn remove(n: *News, a: std.mem.Allocator, actor: usize) error{OutOfMemory}!void {
         var node = (nodes.fetchRemove(actor) orelse return).value;
-        for (node.parts.items) |p| if (lenses.fetchRemove(p.object)) |l| {
-            try gone_names.append(gpa, l.value.name);
-            try n.lenses_removed.append(a, p.object);
-        };
-        node.parts.deinit(gpa);
-        try gone_names.append(gpa, node.name);
+        defer node.parts.deinit(gpa);
+        for (node.parts.items) |p| if (lenses.remove(p.object)) try n.lenses_removed.append(a, p.object);
         try n.removed.append(a, actor);
     }
 
@@ -482,27 +421,27 @@ const News = struct {
         for (n.removed.items) |actor| scene.removeEntity(handleOf(actor));
         for (n.added.items) |x| {
             const e = scene.addEntity(handleOf(x.actor));
-            names.add(e, .{}) catch {};
+            names.give(e, .{ .text = .from(x.name) }) catch {};
             if (found.transforms) transforms.add(e, .{}) catch {};
             if (found.mesh != 0) scene.components(W.Bounds).add(e, .{}) catch {};
             if (x.parented) parents.add(e, .{}) catch {};
-            if (x.character) characters.add(e, .{}) catch {};
+            if (x.character) characters.give(e, .{}) catch {};
             for (x.classes) |c| batch.append(gpa, .{ .class = c, .entity = e }) catch break;
         }
         for (n.lenses_added.items) |lens| {
-            const e = scene.addEntity(handleOf(lens));
-            names.add(e, .{}) catch {};
-            parents.add(e, .{}) catch {};
+            const e = scene.addEntity(handleOf(lens.object));
+            names.give(e, .{ .text = .from(lens.name) }) catch {};
+            parents.give(e, .{ .entity = scene.fromHandle(handleOf(lens.actor)) }) catch {};
             scene.components(W.Camera).add(e, .{}) catch {};
             Camera.addSettings(e);
             if (found.component_transforms) transforms.add(e, .{}) catch {};
         }
         if (batch.items.len == 0) return;
         lock.lockUncancelable(io);
-        changes.appendSlice(gpa, batch.items) catch log.write(.warn, "Out of memory for Unreal's components", .{});
+        changes.appendSlice(gpa, batch.items) catch sdk.log.write(.warn, "Out of memory for Unreal's components", .{});
         lock.unlock(io);
         if (!@atomicRmw(bool, &working, .Xchg, true, .acq_rel)) {
-            if (making.table == null or !making.start(.init(&making, make))) @atomicStore(bool, &working, false, .release);
+            if (making.table == null or !making.start(.from(make))) @atomicStore(bool, &working, false, .release);
         }
     }
 };
@@ -516,7 +455,7 @@ fn actorsAt(level: usize) ?usize {
         if (list.num <= 0 or list.num > list.max) continue;
         if (ue.mem.read(usize, @intFromPtr(list.data orelse continue)) == settings) return o;
     }
-    log.write(.debug, "Can't find a level's actors yet", .{});
+    sdk.log.write(.debug, "Can't find a level's actors yet", .{});
     return null;
 }
 
@@ -554,12 +493,9 @@ fn holdersOf(class: usize) error{OutOfMemory}![]const usize {
     if (holders.get(class)) |f| return f;
     var list: std.ArrayList(usize) = .empty;
     defer list.deinit(gpa);
-    var at: ?usize = class;
-    var depth: usize = 0;
     var buf: [Reflection.Names.text_most]u8 = undefined;
-    while (at) |c| : (at = ue.superOf(c)) {
-        depth += 1;
-        if (depth > 64) break;
+    var supers = ue.supersOf(class);
+    while (supers.next()) |c| {
         var field = ue.firstField(c);
         while (field) |f| : (field = ue.nextField(f)) {
             const kind = ue.fieldKind(f, &buf) orelse continue;
@@ -593,7 +529,7 @@ fn classId(class: usize) error{OutOfMemory}!u32 {
 // Its classes as components
 
 /// Adds the components made from classes, each made when first wanted.
-fn make(_: *W.TaskGroup) void {
+fn make() void {
     var batch: std.ArrayList(Change) = .empty;
     defer batch.deinit(gpa);
     while (true) {
@@ -625,10 +561,10 @@ fn makeFrom(class: *Class) void {
     if (!known) return;
     class.failed = true;
     const outline = api.types().outline("ue", class.name) catch |err|
-        return log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, log.explain(err) });
+        return sdk.log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, sdk.log.explain(err) });
     class.size = outline.size.get() orelse return;
     class.made = scene.make(class.name, "ue", class.name, .init(class, readMade), .none) catch |err|
-        return log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, log.explain(err) });
+        return sdk.log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, sdk.log.explain(err) });
     class.failed = false;
 }
 
@@ -687,8 +623,8 @@ fn nodeOf(entity: W.EntityId) ?Node {
     return nodes.get(actor);
 }
 
-/// The `CameraComponent` it is, if it's one.
-fn lensOf(entity: W.EntityId) ?Lens {
+/// The UClass of the `CameraComponent` it is, if it's one.
+fn lensOf(entity: W.EntityId) ?usize {
     const obj = actorOf(entity) orelse return null;
     lock.lockUncancelable(io);
     defer lock.unlock(io);
@@ -698,8 +634,8 @@ fn lensOf(entity: W.EntityId) ?Lens {
 /// The `CameraComponent` if it's still there. Game thread only.
 fn liveLens(entity: W.EntityId) ?usize {
     const obj = actorOf(entity) orelse return null;
-    const known = lensOf(entity) orelse return null;
-    if (ue.objects.isObjectPlain(obj) and plainAt(obj + object.class) == known.class) return obj;
+    const class = lensOf(entity) orelse return null;
+    if (ue.objects.isObjectPlain(obj) and plainAt(obj + object.class) == class) return obj;
     lookAgain();
     return null;
 }
@@ -709,6 +645,7 @@ fn liveLens(entity: W.EntityId) ?usize {
 comptime {
     U.Actor.place.give(placeOfActor);
     U.Actor.move.give(moveActor);
+    U.Actor.box.give(boxOf);
     U.CameraComponent.place.give(placeOfLens);
     U.CameraComponent.move.give(moveLens);
     U.CameraComponent.lens.give(lensSeen);
@@ -726,6 +663,7 @@ fn lensFor(entity: W.EntityId) ?*U.CameraComponent {
 }
 
 fn placeOfActor(actor: *U.Actor) skry.Opt(W.Transform) {
+    if (!found.transforms) return .none;
     return .from(asPlace(actor.GetTransform().get() catch return .none));
 }
 
@@ -770,49 +708,19 @@ fn liveActor(entity: W.EntityId) ?usize {
     return null;
 }
 
-/// Unreal's: Z up, +X ahead, left-handed, in centimetres.
-fn readWorld(_: W.EntityId, into: *W.World) bool {
-    into.* = .{ .up = .z, .forward = .x, .leftHanded = true, .unitsPerMetre = 100 };
-    return true;
-}
-
-fn readName(entity: W.EntityId, into: *W.Name) bool {
-    if (Camera.isCamera(entity)) {
-        into.text = .from("Camera");
-        return true;
-    }
-    if (lensOf(entity)) |l| {
-        into.text = .from(l.name);
-        return true;
-    }
-    const node = nodeOf(entity) orelse return false;
-    into.text = .from(node.name);
-    return true;
-}
-
+/// An actor's. Its parent can be another entity later, if it's made again at its address.
 fn readParent(entity: W.EntityId, into: *W.Parent) bool {
-    if (lensOf(entity)) |l| {
-        into.* = .{ .entity = scene.fromHandle(handleOf(l.actor)) };
-        return true;
-    }
     const node = nodeOf(entity) orelse return false;
     if (node.parent == 0) return false;
     into.* = .{ .entity = scene.fromHandle(handleOf(node.parent)) };
     return true;
 }
 
-fn readCharacter(entity: W.EntityId, _: *W.Character) bool {
-    const node = nodeOf(entity) orelse return false;
-    return node.character;
-}
-
-/// The box around its visible meshes, in the world. Game thread only.
-fn readBounds(entity: W.EntityId, into: *W.Bounds) bool {
-    if (!Loop.onGameThread()) return false;
-    const actor = liveActor(entity) orelse return false;
+fn boxOf(actor: *U.Actor) skry.Opt(W.Bounds) {
+    if (found.mesh == 0) return .none;
     meshes.clearRetainingCapacity();
-    partsOf(gpa, actor, &meshes) catch return false;
-    var any = false;
+    partsOf(gpa, @intFromPtr(actor), &meshes) catch return .none;
+    var box: ?W.Bounds = null;
     for (meshes.items) |c| {
         if (!ue.objects.isObjectPlain(c) or !ue.isLive(c, found.mesh)) continue;
         if (!isDrawn(c)) continue;
@@ -821,10 +729,9 @@ fn readBounds(entity: W.EntityId, into: *W.Bounds) bool {
         U.KismetSystemLibrary.GetComponentBounds(@ptrFromInt(c), &middle, &half).check() catch continue;
         const min = middle.sub(half);
         const max = middle.add(half);
-        into.* = if (any) .{ .min = into.min.min(min), .max = into.max.max(max) } else .{ .min = min, .max = max };
-        any = true;
+        box = if (box) |x| .{ .min = x.min.min(min), .max = x.max.max(max) } else .{ .min = min, .max = max };
     }
-    return any;
+    return .from(box);
 }
 
 /// Whether the player sees it, as games hide meshes for captures and lighting.
@@ -842,5 +749,5 @@ fn flag(c: usize, comptime T: type, comptime name: []const u8, otherwise: bool) 
     return if (@field(T, name ++ "_place_find")() != null) @field(T, name)(@ptrFromInt(c)) else otherwise;
 }
 
-/// For `readBounds`, reused.
+/// For `boxOf`, reused. Game thread only.
 var meshes: std.ArrayList(usize) = .empty;

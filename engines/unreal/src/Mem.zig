@@ -9,7 +9,14 @@ a: std.mem.Allocator,
 source: Source,
 ranges: std.ArrayList(Range) = .empty,
 
-pub const Range = struct { start: usize, end: usize };
+pub const Range = struct {
+    start: usize,
+    end: usize,
+
+    pub fn contains(r: Range, at: usize) bool {
+        return at >= r.start and at < r.end;
+    }
+};
 
 /// Where reads go: Wraith's `Memory`, or the test's own.
 pub const Source = struct {
@@ -23,9 +30,6 @@ pub const Source = struct {
 
     /// All of `into`, or false.
     read: *const fn (ctx: *anyopaque, address: usize, into: []u8) bool,
-
-    /// All of `bytes`, or false.
-    write: *const fn (ctx: *anyopaque, address: usize, bytes: []const u8) bool,
 };
 
 /// A pointer's size, 4 in 32-bit games.
@@ -105,25 +109,14 @@ pub fn bytes(m: *const Mem, address: usize, out: []u8) bool {
     return m.source.read(m.source.ctx, address, out);
 }
 
-/// Plain values in objects the game's using, like a float in its world settings.
-pub fn write(m: *const Mem, comptime T: type, address: usize, value: T) bool {
-    if (!m.readableNow(address, @sizeOf(T))) return false;
-    return m.source.write(m.source.ctx, address, std.mem.asBytes(&value));
-}
-
 /// Unchecked, on an object in use now. Game thread only.
 pub fn live(_: *const Mem, comptime T: type, address: usize) T {
     return @as(*align(1) const T, @ptrFromInt(address)).*;
 }
 
-/// The same for writing a plain value.
-pub fn setLive(_: *const Mem, comptime T: type, address: usize, value: T) void {
-    @as(*align(1) T, @ptrFromInt(address)).* = value;
-}
-
 /// Reads through Wraith's `Memory`.
 pub fn wraith(memory: *const W.Memory) Source {
-    return .{ .ctx = @constCast(memory), .regions = Wraith.regions, .regionAt = Wraith.regionAt, .read = Wraith.read, .write = Wraith.write };
+    return .{ .ctx = @constCast(memory), .regions = Wraith.regions, .regionAt = Wraith.regionAt, .read = Wraith.read };
 }
 
 const Wraith = struct {
@@ -145,15 +138,10 @@ const Wraith = struct {
         of(ctx).read(address, into) catch return false;
         return true;
     }
-
-    fn write(ctx: *anyopaque, address: usize, from: []const u8) bool {
-        of(ctx).write(address, from) catch return false;
-        return true;
-    }
 };
 
 /// The test's own memory, through Windows.
-pub const local: Source = if (@import("builtin").is_test) .{ .ctx = undefined, .regions = Local.regions, .regionAt = Local.regionAt, .read = Local.read, .write = Local.write } else undefined;
+pub const local: Source = if (@import("builtin").is_test) .{ .ctx = undefined, .regions = Local.regions, .regionAt = Local.regionAt, .read = Local.read } else undefined;
 
 const Local = struct {
     /// `MEMORY_BASIC_INFORMATION`, whose `PartitionId` is only in 64-bit builds.
@@ -202,13 +190,6 @@ const Local = struct {
         @memcpy(into, @as([*]const u8, @ptrFromInt(address))[0..into.len]);
         return true;
     }
-
-    fn write(_: *anyopaque, address: usize, from: []const u8) bool {
-        const r = regionAt(undefined, address) orelse return false;
-        if (address + from.len > r.end) return false;
-        @memcpy(@as([*]u8, @ptrFromInt(address))[0..from.len], from);
-        return true;
-    }
 };
 
 test "pointers into our own memory" {
@@ -229,8 +210,6 @@ test "pointers into our own memory" {
     defer std.testing.allocator.free(later);
     later[0] = 9;
     try std.testing.expectEqual(9, mem.read(u64, @intFromPtr(later.ptr)).?);
-    try std.testing.expect(mem.write(u64, @intFromPtr(later.ptr), 10));
-    try std.testing.expectEqual(10, later[0]);
 }
 
 var global: u64 = 7;

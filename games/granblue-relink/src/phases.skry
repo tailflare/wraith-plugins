@@ -3,8 +3,8 @@
 namespace GranblueRelink;
 use Wraith;
 
-/// The scene is read, right after the game's update.
-[Phase(Game, after: Update)] struct ReadScene;
+/// The scene is read, as it still is in the frame that's shown after the update.
+[Phase(Game, before: Update)] struct ReadScene;
 
 /// The camera's placed, and edits to it are on till the game has it.
 [Phase(Game)] struct WriteCamera;

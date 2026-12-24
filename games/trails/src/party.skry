@@ -1,0 +1,208 @@
+namespace Trails;
+use Wraith;
+
+/// The field, and who's on it.
+struct FieldMap {
+    /// Each route's, like Van's and Rean's in Horizon.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Offset(Kai: 0x600, Kuro: 0x4B0, Kuro2: 0x580, Sora1: 0x630, Sora2: 0x648)]
+    parties: ?*Party,
+
+    /// Which of `parties` is playing.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Offset(Kai: 0x608, Kuro: 0x4B8, Kuro2: 0x588, Sora1: 0x638, Sora2: 0x650)]
+    playing: u32,
+
+    /// Puts the party out again, on the field's next update unless `now`.
+    [Only(Kai), At(Sig("48 83 EC ?? 45 84 C0"))]
+    fn applyParty(flags: u32, now: bool) void;
+
+    /// What the field does next. The others' scripts put the party out with one.
+    [Only(Kuro | Kuro2 | Sora1 | Sora2), Offset(Kuro: 0xA0, Kuro2: 0xE0, Sora1: 0xB8, Sora2: 0xB0)]
+    states: [4]FieldState,
+
+    /// The last of `states`.
+    [Only(Kuro | Kuro2 | Sora1 | Sora2), Offset(Kuro: 0xD0, Kuro2: 0x110, Sora1: 0xE8, Sora2: 0xE0)]
+    top: i32,
+
+    [Only(Kuro | Kuro2 | Sora1 | Sora2), Offset(Kuro: 0x19E0, Kuro2: 0x1B28, Sora1: 0x1B78, Sora2: 0x1B98)]
+    partyFlags: u32,
+
+    /// Not 0 while the party's waiting to be put out.
+    [Only(Kuro2 | Sora1 | Sora2), Offset(Kuro2: 0x1B4C, Sora1: 0x1BA0, Sora2: 0x1BC0)]
+    partyWait: u32,
+
+    [Only(Kuro), Offset(0x1A00)]
+    isPartyWaiting: bool,
+
+    /// Not known. Cleared as the party's put out.
+    [Only(Kuro), Offset(0x1A03)]
+    unknown: u8,
+
+    /// Who you walk around as, in ED8 games.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x5A00, Cs2: 0x6148, Cs3: 0x5A6A0, Cs4: 0x47DE8, Reverie: 0x6CA70)]
+    controlled: u16,
+
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x5A90, Cs2: 0x61EC, Cs3: 0x5A778, Cs4: 0x47ED8, Reverie: 0x6CB70)]
+    battle: ?*BattleProc,
+
+    /// Everyone on it, in ED8 games. The top bit of the count is a flag.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xC78, Cs2: 0xA90, Cs3: 0xDD0, Cs4: 0xDB8, Reverie: 0x1038)]
+    peopleCount: u32,
+
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xC7C, Cs2: 0xA94, Cs3: 0xDD8, Cs4: 0xDC0, Reverie: 0x1040)]
+    people: ?*?*Wearer,
+
+    /// Puts them out if they aren't.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Thiscall, At(
+        Cs1: Sig("55 8B EC 8B 45 ?? 66 39 81"),
+        Cs2: Sig("55 8B EC 8B 45 ?? 66 39 81"),
+        Cs3: Sig("E8 ?? ?? ?? ?? BE ?? ?? ?? ?? E8", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 4C 8D A3", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 40 32 ED 85 FF", Rip),
+    )]
+    fn setControlled(id: u16) void;
+
+    /// Puts the party out again. Cold Steel IV ignores `how`.
+    [Only(Cs3 | Cs4 | Reverie), At(
+        Cs3: Sig("E8 ?? ?? ?? ?? FF C6 42 3B B4 FB", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 38 1E 74", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 66 45 3B F4", Rip),
+    )]
+    fn placeParty(how: i32) void;
+
+    [Only(Cs1 | Cs2), Thiscall, At(
+        Cs1: Sig("55 8B EC 81 EC ?? ?? ?? ?? A1 ?? ?? ?? ?? 33 C5 89 45 ?? 53 56 57 8B F9 8B 8F"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? 33 F6", Rip),
+    )]
+    fn place() void;
+}
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+    Kai: Sig("48 8B 0D ?? ?? ?? ?? B3", Rip),
+    Kuro: Sig("64 4C 8B 05", Rip),
+    Kuro2: Sig("66 4C 8B 0D", Rip),
+    Sora1: Sig("F2 4C 8B 35", Rip),
+    Sora2: Sig("F2 4C 8B 35", Rip),
+)]
+static field: ?*FieldMap;
+
+[Only(Kuro | Kuro2 | Sora1 | Sora2)]
+struct FieldState { id: i32, state: u32, extra: u32 }
+
+/// One route's members in order, in FDK games. Its `slots` are inside it.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Size(0x218)]
+struct Party {
+    [Offset(0x200)] slots: ?*Member,
+    [Offset(0x208)] count: u32,
+
+    /// Their place.
+    [Offset(0x210)] leader: u32,
+
+    /// How many attack or support, up to 8. The rest are in reserve.
+    [Only(Kai | Kuro2 | Sora1 | Sora2), Offset(0x214)] front: u32,
+
+    /// At the back, or where `flags` says. False if they're in it.
+    [Only(Kai | Kuro2 | Sora1 | Sora2), At(
+        Kai: Sig("40 55 57 41 56 48 83 EC ?? 45 8B F0"),
+        Kuro2: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 44 8B 89"),
+        Sora1: Sig("48 89 5C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 41 8B F0 8B"),
+        Sora2: Sig("E8 ?? ?? ?? ?? 89 7C 24 ?? 4C 8D 0D", Rip),
+    )]
+    fn add(id: u32, flags: MemberFlags) bool;
+
+    [Only(Kai | Sora1 | Sora2), At(
+        Kai: Sig("48 89 5C 24 ?? 57 48 83 EC ?? 33 DB 48 8B F9 8B 89"),
+        Sora1: Sig("48 89 5C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 33 DB 48 8B F9 8B 89"),
+        Sora2: Sig("48 89 5C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 33 DB 48 8B F9 8B 89"),
+    )]
+    fn remove(id: u32) bool;
+
+    /// How Daybreak II's scripts remove someone.
+    [Only(Kuro2), At(Sig("E8 ?? ?? ?? ?? 8B 97 ?? ?? ?? ?? 41 F6 C7", Rip))]
+    fn erase(at: *Member) void;
+
+    /// Whoever leads if they aren't one of the 4 attacking.
+    [Only(Kai), At(Sig("48 83 EC ?? 44 8B 91 ?? ?? ?? ?? 33 C0"))]
+    fn setLeader(id: u32) void;
+
+    /// Moves the rest along to fit.
+    [Only(Kai | Kuro2 | Sora1 | Sora2), At(
+        Kai: Sig("E8 ?? ?? ?? ?? 84 C0 75 ?? 48 8D 15 ?? ?? ?? ?? 44 8B C7", Rip),
+        Kuro2: Sig("40 53 55 57 48 81 EC ?? ?? ?? ?? 48 8B 05"),
+        Sora1: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 57 48 81 EC ?? ?? ?? ?? 48 8B 05"),
+        Sora2: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 57 48 81 EC ?? ?? ?? ?? 48 8B 05"),
+    )]
+    fn setFront(count: u32) bool;
+
+    /// Moves them to fit.
+    [Only(Kai | Kuro2 | Sora1 | Sora2), At(
+        Kai: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 33 FF 48 8B F1"),
+        Kuro2: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 33 FF 48 8B F1"),
+        Sora1: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 48 8B F1 33 FF 44 8B DA"),
+        Sora2: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 48 8B F1 33 FF 44 8B DA"),
+    )]
+    fn lockToReserve(id: u32, on: bool) bool;
+}
+
+struct Member { id: u32, flags: MemberFlags }
+
+/// Which of them a game has is in `party.zig`.
+bitfield MemberFlags: u32 {
+    [Bit(0)] join: Join: 2,
+
+    /// Not known. A script clears it with bit 8.
+    [Bit(2)] unknown4: bool,
+
+    /// Not in the Sky games.
+    [Bit(3)] equipLocked: bool,
+
+    /// Not known. Scripts set it, and nothing reads it.
+    [Bit(4)] unknown10: bool,
+    [Bit(5)] unknown20: bool,
+    [Bit(6)] lock: Lock: 2,
+    [Bit(8)] unknown100: bool,
+
+    /// Left out of the party on screen in the Sky games. Not known in the others.
+    [Bit(9)] offHud: bool,
+
+    /// Checked with `equipLocked` before the party menu swaps them.
+    [Bit(10)] unknown400: bool,
+
+    [Bit(11)] rest: u32: 21,
+}
+
+/// How they joined. Guests and extras can't be moved.
+enum Join: u32 { normal, guest, extra }
+
+enum Lock: u32 { none, reserve, lineup }
+
+/// Ids of characters, in ED8 games. The top bit of `count` is a flag.
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
+struct Lineup {
+    [Offset(0x00)] count: u32,
+    [Offset(Cs1 | Cs2: 0x04, Cs3 | Cs4 | Reverie: 0x08)] ids: ?*u16,
+
+    /// `buffer` becomes its `ids`, with `id` after them.
+    [Only(Cs2), Thiscall, At(Sig("E8 ?? ?? ?? ?? 0F B7 FE", Rip))]
+    fn append(buffer: *u16, id: *u16) void;
+
+    /// For a new buffer.
+    [Only(Cs2), At(Sig("E8 ?? ?? ?? ?? 89 04 DE", Rip))]
+    static fn allocate(size: usize, alignment: usize) ?*u16;
+}
+
+/// Characters' names, in ED8 games.
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
+struct NameList {
+    [Offset(Cs1: 0x10, Cs2: 0x20, Cs3 | Cs4 | Reverie: 0x38)] count: u32,
+    [Offset(Cs1: 0x14, Cs2: 0x24, Cs3 | Cs4 | Reverie: 0x40)] rows: ?*Name,
+}
+
+/// A row of t_name.
+[Size(Cs1: 0x1C, Cs2: 0x34, Cs3 | Cs4 | Reverie: 0x50)]
+struct Name {
+    [Offset(0x00)] id: u16,
+    [Offset(Cs1 | Cs2: 0x04, Kai | Kuro | Kuro2 | Sora1 | Sora2 | Cs3 | Cs4 | Reverie: 0x08)] name: ?*u8,
+
+    /// Like `chr5000`, or `C_CHR000`.
+    [Offset(Cs1 | Cs2: 0x08, Kai | Kuro | Kuro2 | Sora1 | Sora2 | Cs3 | Cs4 | Reverie: 0x10)] model: ?*u8,
+}

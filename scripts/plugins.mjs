@@ -35,8 +35,13 @@ export function run(cwd, command, args) {
     if (r.status !== 0) throw new Error(`${command} ${args.join(" ")} exited with ${r.status}`);
 }
 
-/** The ids in plugin.skry's `depends`. */
+/** The ids in plugin.skry's `depends`, and in its games' `Depends`. */
 function dependsOf(text) {
+    const byGame = [...text.matchAll(/\bDepends\(([^)]*)\)/g)].flatMap((m) => [...m[1].matchAll(/"([^"@]+)/g)].map((x) => x[1]));
+    return [...new Set([...always(text), ...byGame])];
+}
+
+function always(text) {
     const at = text.search(/\bdepends\s*:\s*\{/);
     if (at < 0) return [];
     let depth = 0;

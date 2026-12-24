@@ -29,8 +29,8 @@ pub fn start(h: *Hud, given: W.Api) void {
 
 /// Applied changes are already undone.
 pub fn stop(h: *Hud) void {
-    if (h.applied.table != null) h.applied.drop();
-    if (h.hidden.hook.table != null) h.hidden.hook.drop();
+    h.applied.drop();
+    h.hidden.hook.drop();
     h.* = .{};
 }
 
@@ -38,7 +38,7 @@ pub fn stop(h: *Hud) void {
 fn apply(h: *Hud, entity: W.EntityId, to: ?W.HideHud) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
     if (to == null) {
-        if (h.hidden.hook.table != null) h.hidden.hook.drop();
+        h.hidden.hook.drop();
         h.hidden.hook = .none;
     } else if (h.hidden.hook.table == null) {
         h.hooks.add(Draw, h.draw, .from(leftOut), &h.hidden, .{ .direct = true }) catch |err|

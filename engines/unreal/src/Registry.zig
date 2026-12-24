@@ -1,13 +1,12 @@
-//! The asset registry, for what's on disk and loading it. From wraith1's.
+//! The asset registry, for what's on disk and loading it.
 
 const std = @import("std");
-const log = @import("log.zig");
+const sdk = @import("wraith_sdk");
 const Loop = @import("Loop.zig");
 const Mem = @import("Mem.zig");
-const memory = @import("memory.zig");
 const Reflection = @import("Reflection.zig");
 
-const gpa = memory.allocator;
+const gpa = sdk.allocator;
 const P = Mem.ptr_size;
 
 const Registry = @This();
@@ -40,13 +39,11 @@ pub fn find(ue: *const Reflection) ?Registry {
     var classes: [5]usize = undefined;
     ue.findIn("/Script/AssetRegistry", &.{ "AssetRegistry", "AssetRegistryImpl", "AssetRegistryHelpers", "Default__AssetRegistryHelpers", "AssetData" }, &classes);
     // Newer engines keep AssetData in CoreUObject
-    var data: [1]usize = .{classes[4]};
-    if (data[0] == 0) ue.findIn("/Script/CoreUObject", &.{"AssetData"}, &data);
-    for ([_]usize{ classes[0], data[0] }, [_][]const u8{ "AssetRegistry", "AssetData" }) |c, n| if (c == 0) {
-        log.write(.info, "Unreal's {s} isn't there, so only loaded assets are listed", .{n});
+    const asset_data = if (classes[4] != 0) classes[4] else ue.objectIn("/Script/CoreUObject", "AssetData");
+    for ([_]usize{ classes[0], asset_data }, [_][]const u8{ "AssetRegistry", "AssetData" }) |c, n| if (c == 0) {
+        sdk.log.write(.info, "Unreal's {s} isn't there, so only loaded assets are listed", .{n});
         return null;
     };
-    const asset_data = data[0];
     const get_all = callOf(ue, classes[0], "GetAllAssets") orelse return missing("AssetRegistry has no GetAllAssets");
     const on_disk = ue.bitOf(get_all.function, "bIncludeOnlyOnDiskAssets") orelse return missing("GetAllAssets has no bIncludeOnlyOnDiskAssets");
     const out_at = ue.offsetOf(get_all.function, "OutAssetData") orelse return missing("GetAllAssets has no OutAssetData");
@@ -72,7 +69,7 @@ pub fn find(ue: *const Reflection) ?Registry {
 }
 
 fn missing(what: []const u8) ?Registry {
-    log.write(.info, "{s}, so only loaded assets are listed", .{what});
+    sdk.log.write(.info, "{s}, so only loaded assets are listed", .{what});
     return null;
 }
 

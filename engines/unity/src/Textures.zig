@@ -1,19 +1,19 @@
 //! Opens Unity's textures, and those sprites, UI images and materials show, for `Graphics.read`.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const rt = @import("skry_rt_zig");
 const Engine = @import("Engine.zig");
 const Listing = @import("Listing.zig");
 const Loads = @import("Loads.zig");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
 const wraith = @import("wraith");
+const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
 const Rect = @import("wraith_math").Wraith.Math.Rect;
 const Handle = Engine.Handle;
-const gpa = memory.allocator;
+const gpa = sdk.allocator;
 
 const Textures = @This();
 
@@ -46,12 +46,12 @@ pub fn start(t: *Textures, given: W.Api, game: W.ManagedRuntime) void {
         .{ .name = .from("RawImage"), .label = .from("UI images"), .icon = .from("image") },
         .{ .name = .from("Material"), .label = .from("Materials"), .icon = .from("image") },
     };
-    t.handler = given.assets().handle(&types, .from(open), .none);
+    t.handler = given.assets().handle(&types, .from(picture), .none, .none);
 }
 
 /// What it asked of the game stays till the game lets it go.
 pub fn stop(t: *Textures) void {
-    if (t.handler.table != null) t.handler.drop();
+    sdk.drop(&t.handler);
     streamed = 0;
     opened = 0;
     opened_file.deinit(gpa);
@@ -62,7 +62,7 @@ pub fn stop(t: *Textures) void {
 pub const ReadError = error{ NotFound, Unsupported, Failed };
 
 /// For `Assets.handle`, in a task.
-fn open(asset: W.Asset, _: u64, _: u32) ReadError!W.Image {
+fn picture(asset: W.Asset, _: W.ByteReader, _: u64, _: u32) ReadError!W.Image {
     _ = @atomicRmw(u32, &opens, .Add, 1, .acq_rel);
     defer done();
     const r = api.runtime();
@@ -86,9 +86,10 @@ fn open(asset: W.Asset, _: u64, _: u32) ReadError!W.Image {
             .failed => |why| return rt.explain(r, error.Failed, "{s}", .{why}),
         }
     };
-    defer if (got.counted) release(got.texture.handle);
-    const io = @import("io.zig").io;
-    return rt.await(io, api.graphics().read(got.texture)) catch |err| if (rt.isFailure(err)) rt.explain(r, error.Failed, "the read was cancelled", .{}) else rt.explain(r, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{log.explain(err)});
+    defer if (got.counted) |x| {
+        _ = x.Release();
+    };
+    return rt.await(sdk.io, api.graphics().read(got.texture)) catch |err| if (rt.isFailure(err)) rt.explain(r, error.Failed, "the read was cancelled", .{}) else rt.explain(r, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{sdk.log.explain(err)});
 }
 
 /// One try at a texture, on the main thread.
@@ -130,7 +131,7 @@ const Step = struct {
     };
 
     /// With a D3D texture `counted`, which the caller releases.
-    const Got = struct { texture: W.GameTexture, counted: bool };
+    const Got = struct { texture: W.GameTexture, counted: ?*U.Textures.IUnknown };
 
     /// Which object or asset `asset` is, by its ids.
     fn name(s: *Step, asset: W.Asset) ReadError!void {
@@ -174,60 +175,61 @@ const Step = struct {
     fn run(s: *Step) void {
         s.outcome = s.texture() catch |err| .{ .failed = switch (err) {
             error.OutOfMemory => "out of memory",
-            else => s.a.dupe(u8, log.explain(err)) catch "out of memory",
+            else => s.a.dupe(u8, sdk.log.explain(err)) catch "out of memory",
         } };
     }
 
     fn texture(s: *Step) !Outcome {
         if (s.id != 0) {
             s.object = Listing.byId(s.id);
-            if (!Engine.alive(s.object)) {
+            if (!s.object.isAlive()) {
                 s.object = try s.again();
                 // Keep the new one while its mips stream in
-                if (s.object != .none) s.id = Engine.idOf(s.object);
+                if (s.object != .none) s.id = s.object.id();
             }
         } else s.object = try s.load();
-        if (!Engine.alive(s.object)) return .{ .missing = s.why };
+        if (!s.object.isAlive()) return .{ .missing = s.why };
         var region: ?Rect = null;
         const shown = try behind(s.a, s.object, &region);
-        if (!Engine.alive(shown)) return .{ .missing = "it shows no texture" };
+        if (!shown.isAlive()) return .{ .missing = "it shows no texture" };
         const class = try classOf(s.a, shown);
         const is_2d = std.mem.eql(u8, class, "UnityEngine.Texture2D");
         if (!is_2d and !std.mem.eql(u8, class, "UnityEngine.RenderTexture")) return .{ .unsupported = "only 2D and render textures can be opened" };
         if (is_2d and !s.as_is and streams(shown)) {
-            const loaded = try Engine.invoke("UnityEngine.Texture2D:IsRequestedMipmapLevelLoaded", shown, .{});
-            const requested = try Engine.invoke("UnityEngine.Texture2D:get_requestedMipmapLevel", shown, .{});
+            const loaded = try shown.invoke("UnityEngine.Texture2D:IsRequestedMipmapLevelLoaded", .{});
+            const requested = try shown.invoke("UnityEngine.Texture2D:get_requestedMipmapLevel", .{});
             if (integer(requested) != 0 or !flag(loaded)) {
-                if (streamed != Engine.idOf(shown)) unstream();
-                _ = try Engine.invoke("UnityEngine.Texture2D:set_requestedMipmapLevel", shown, .{W.ManagedValue.Value{ .integer = 0 }});
-                streamed = Engine.idOf(shown);
+                if (streamed != shown.id()) unstream();
+                _ = try shown.invoke("UnityEngine.Texture2D:set_requestedMipmapLevel", .{W.ManagedValue.Value{ .integer = 0 }});
+                streamed = shown.id();
                 return .again;
             }
         }
-        const native: usize = @intCast(integer(try Engine.invoke("UnityEngine.Texture:GetNativeTexturePtr", shown, .{})));
+        const native: usize = @intCast(integer(try shown.invoke("UnityEngine.Texture:GetNativeTexturePtr", .{})));
         if (native == 0) return .{ .missing = "it has no GPU copy" };
-        const counted = switch (s.api) {
-            .d3d9, .d3d11, .d3d12 => true,
-            else => false,
+        // So a D3D one outlives Unity letting it go till it's read
+        const counted: ?*U.Textures.IUnknown = switch (s.api) {
+            .d3d9, .d3d11, .d3d12 => @ptrFromInt(native),
+            else => null,
         };
         const handle: u64 = switch (s.api) {
             // A pointer to the `VkImage`
             .vulkan => @as(*const u64, @ptrFromInt(native)).*,
             else => native,
         };
-        if (counted) addRef(native);
+        if (counted) |x| _ = x.AddRef();
         return .{
             .texture = .{
                 .counted = counted,
                 .texture = .{
                     .handle = handle,
                     // Vulkan can't be asked, so it's Unity's `GraphicsFormat` as a `VkFormat`. Older Unity has none
-                    .format = if (s.api == .vulkan) vulkanFormat(integer(Engine.invoke("UnityEngine.Texture:get_graphicsFormat", shown, .{}) catch .{ .integer = 0 })) else 0,
+                    .format = if (s.api == .vulkan) vulkanFormat(integer(shown.invoke("UnityEngine.Texture:get_graphicsFormat", .{}) catch .{ .integer = 0 })) else 0,
                     .size = .{
-                        .width = @intCast(@max(integer(try Engine.invoke("UnityEngine.Texture:get_width", shown, .{})), 0)),
-                        .height = @intCast(@max(integer(try Engine.invoke("UnityEngine.Texture:get_height", shown, .{})), 0)),
+                        .width = @intCast(@max(integer(try shown.invoke("UnityEngine.Texture:get_width", .{})), 0)),
+                        .height = @intCast(@max(integer(try shown.invoke("UnityEngine.Texture:get_height", .{})), 0)),
                     },
-                    .levels = @intCast(@max(integer(Engine.invoke("UnityEngine.Texture:get_mipmapCount", shown, .{}) catch .{ .integer = 1 }), 1)),
+                    .levels = @intCast(@max(integer(shown.invoke("UnityEngine.Texture:get_mipmapCount", .{}) catch .{ .integer = 1 }), 1)),
                     .region = .from(region),
                 },
             },
@@ -266,7 +268,7 @@ const Step = struct {
         const text: W.ManagedValue.Value = .{ .text = .from(s.named) };
         const holding = try Listing.bundleWith(s.a, s.named);
         if (holding != .none) {
-            const got = Engine.objectIn(try Engine.invoke("UnityEngine.AssetBundle:LoadAsset", holding, .{text}));
+            const got = Handle.from(try holding.invoke("UnityEngine.AssetBundle:LoadAsset", .{text}));
             if (got != .none) return got;
         }
         // Several can share a name, so try each, same type first
@@ -278,16 +280,16 @@ const Step = struct {
             s.resource = false;
             const got = try s.load();
             if (got == .none) continue;
-            if (named.len > 1) log.write(.debug, "Loaded {s} again as {s}, of {d} with its name", .{ s.named, n.id, named.len });
+            if (named.len > 1) sdk.log.write(.debug, "Loaded {s} again as {s}, of {d} with its name", .{ s.named, n.id, named.len });
             return got;
         }
-        return Engine.objectIn(try Engine.call("UnityEngine.Resources:Load", .{text}));
+        return Handle.from(try Engine.call("UnityEngine.Resources:Load", .{text}));
     }
 
     fn load(s: *Step) !Handle {
         const text: W.ManagedValue.Value = .{ .text = .from(s.asset) };
         if (s.resource) {
-            const got = Engine.objectIn(try Engine.call("UnityEngine.Resources:Load", .{text}));
+            const got = Handle.from(try Engine.call("UnityEngine.Resources:Load", .{text}));
             if (got == .none) s.why = try std.fmt.allocPrint(s.a, "Resources has no {s}", .{s.asset});
             return got;
         }
@@ -317,7 +319,7 @@ const Step = struct {
             break :found opened_now;
         };
         if (bundle == .none) return .none;
-        const got = Engine.objectIn(try Engine.invoke("UnityEngine.AssetBundle:LoadAsset", bundle, .{text}));
+        const got = Handle.from(try bundle.invoke("UnityEngine.AssetBundle:LoadAsset", .{text}));
         if (got == .none) s.why = try std.fmt.allocPrint(s.a, "the bundle {s} has no asset {s}", .{ try Listing.nameOf(s.a, bundle), s.asset });
         return got;
     }
@@ -335,19 +337,19 @@ fn behind(a: std.mem.Allocator, h: Handle, region: *?Rect) !Handle {
     if (std.mem.eql(u8, class, "UnityEngine.Sprite")) return spriteTexture(h, region);
     if (std.mem.eql(u8, class, "UnityEngine.UI.Image")) {
         // What it shows: its override, else its own
-        const override = Engine.objectIn(try Engine.invoke("UnityEngine.UI.Image:get_overrideSprite", h, .{}));
-        return spriteTexture(if (override != .none) override else Engine.objectIn(try Engine.invoke("UnityEngine.UI.Image:get_sprite", h, .{})), region);
+        const override = Handle.from(try h.invoke("UnityEngine.UI.Image:get_overrideSprite", .{}));
+        return spriteTexture(if (override != .none) override else Handle.from(try h.invoke("UnityEngine.UI.Image:get_sprite", .{})), region);
     }
-    if (std.mem.eql(u8, class, "UnityEngine.UI.RawImage")) return Engine.objectIn(try Engine.invoke("UnityEngine.UI.RawImage:get_texture", h, .{}));
-    if (std.mem.eql(u8, class, "UnityEngine.Material")) return Engine.objectIn(try Engine.invoke("UnityEngine.Material:get_mainTexture", h, .{}));
+    if (std.mem.eql(u8, class, "UnityEngine.UI.RawImage")) return Handle.from(try h.invoke("UnityEngine.UI.RawImage:get_texture", .{}));
+    if (std.mem.eql(u8, class, "UnityEngine.Material")) return Handle.from(try h.invoke("UnityEngine.Material:get_mainTexture", .{}));
     return h;
 }
 
 /// Its texture, and where it is in it. Tightly packed ones have no rect, so all of it's shown.
 fn spriteTexture(sprite: Handle, region: *?Rect) !Handle {
     if (sprite == .none) return .none;
-    const texture = Engine.objectIn(try Engine.invoke("UnityEngine.Sprite:get_texture", sprite, .{}));
-    const box = switch (Engine.invoke("UnityEngine.Sprite:get_textureRect", sprite, .{}) catch return texture) {
+    const texture = Handle.from(try sprite.invoke("UnityEngine.Sprite:get_texture", .{}));
+    const box = switch (sprite.invoke("UnityEngine.Sprite:get_textureRect", .{}) catch return texture) {
         .object => |at| at,
         else => return texture,
     };
@@ -367,14 +369,14 @@ fn spriteTexture(sprite: Handle, region: *?Rect) !Handle {
 
 /// Its class's full name, in `a`.
 fn classOf(a: std.mem.Allocator, h: Handle) ![]const u8 {
-    const object = Engine.objectOf(h);
+    const object = h.object();
     if (object == 0) return "";
     const full = runtime.classOf(object) catch return "";
     return a.dupe(u8, full);
 }
 
 fn streams(h: Handle) bool {
-    return flag(Engine.invoke("UnityEngine.Texture2D:get_streamingMipmaps", h, .{}) catch return false);
+    return flag(h.invoke("UnityEngine.Texture2D:get_streamingMipmaps", .{}) catch return false);
 }
 
 fn integer(v: W.ManagedValue.Value) i64 {
@@ -396,26 +398,25 @@ fn flag(v: W.ManagedValue.Value) bool {
 fn openBundle(file: []const u8) !Handle {
     if (opened != 0 and std.mem.eql(u8, opened_file.items, file)) {
         const h = Listing.byId(opened);
-        if (Engine.alive(h)) return h;
+        if (h.isAlive()) return h;
     }
     closeOpened();
-    const got = Engine.objectIn(try Engine.call("UnityEngine.AssetBundle:LoadFromFile", .{W.ManagedValue.Value{ .text = .from(file) }}));
+    const got = Handle.from(try Engine.call("UnityEngine.AssetBundle:LoadFromFile", .{W.ManagedValue.Value{ .text = .from(file) }}));
     if (got == .none) return .none;
     opened_file.clearRetainingCapacity();
     try opened_file.appendSlice(gpa, file);
-    opened = Engine.idOf(got);
-    log.write(.debug, "Opened {s} to load a texture from it", .{file});
+    opened = got.id();
+    sdk.log.write(.debug, "Opened {s} to load a texture from it", .{file});
     return got;
 }
 
 /// The last open lets go of what was asked of the game for them.
 fn done() void {
     if (@atomicRmw(u32, &opens, .Sub, 1, .acq_rel) != 1) return;
-    var nothing: u8 = 0;
-    Listing.onMain(&nothing, letGo) catch {};
+    api.tasks().within(W.Update, .after, .from(letGo)) catch {};
 }
 
-fn letGo(_: *u8) void {
+fn letGo() void {
     // Another may have begun meanwhile
     if (@atomicLoad(u32, &opens, .acquire) != 0) return;
     unstream();
@@ -427,7 +428,7 @@ fn closeOpened() void {
     if (opened == 0) return;
     if (streamed != 0) unstream();
     const h = Listing.byId(opened);
-    if (Engine.alive(h)) _ = Engine.invoke("UnityEngine.AssetBundle:Unload", h, .{W.ManagedValue.Value{ .flag = true }}) catch {};
+    if (h.isAlive()) _ = h.invoke("UnityEngine.AssetBundle:Unload", .{W.ManagedValue.Value{ .flag = true }}) catch {};
     opened = 0;
 }
 
@@ -435,22 +436,8 @@ fn closeOpened() void {
 fn unstream() void {
     if (streamed == 0) return;
     const h = Listing.byId(streamed);
-    if (Engine.alive(h)) _ = Engine.invoke("UnityEngine.Texture2D:ClearRequestedMipmapLevel", h, .{}) catch {};
+    if (h.isAlive()) _ = h.invoke("UnityEngine.Texture2D:ClearRequestedMipmapLevel", .{}) catch {};
     streamed = 0;
-}
-
-/// `IUnknown`'s, so a D3D texture outlives Unity letting it go till it's read.
-fn addRef(object: usize) void {
-    _ = unknown(object)[1](@ptrFromInt(object));
-}
-
-fn release(object: u64) void {
-    const at: usize = @intCast(object);
-    _ = unknown(at)[2](@ptrFromInt(at));
-}
-
-fn unknown(object: usize) *const [3]*const fn (*anyopaque) callconv(.winapi) u32 {
-    return @as(*const *const [3]*const fn (*anyopaque) callconv(.winapi) u32, @ptrFromInt(object)).*;
 }
 
 /// Unity's `GraphicsFormat` as the `VkFormat` it makes, for ones DXGI has too. 0 for the rest.

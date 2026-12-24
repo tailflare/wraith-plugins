@@ -1,18 +1,17 @@
 //! What the game loads, as assets' use, from hooks on Unity's engine calls. What a load gives is listed too.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Engine = @import("Engine.zig");
 const Listing = @import("Listing.zig");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
 
 const Handle = Engine.Handle;
 const Span = U.Assets.Span;
-const gpa = memory.allocator;
-const word = @sizeOf(usize);
+const gpa = sdk.allocator;
+const io = sdk.io;
 
 const Loads = @This();
 
@@ -40,7 +39,7 @@ var asked: std.AutoHashMapUnmanaged(u64, u64) = .empty;
 var from_bytes: std.StringHashMapUnmanaged(void) = .empty;
 
 var arena: std.heap.ArenaAllocator = .init(gpa);
-var lock_word: u32 = 0;
+var lock: std.Io.Mutex = .init;
 
 /// After `Engine.init`.
 pub fn start(l: *Loads, given: W.Api, game: W.ManagedRuntime, said: W.AssetSource) void {
@@ -49,14 +48,14 @@ pub fn start(l: *Loads, given: W.Api, game: W.ManagedRuntime, said: W.AssetSourc
     const gen = Engine.generation() orelse return;
     entity = gen == .entity;
     if (entity) l.hookUnity7(given) else if (gen == .native) l.hookAll(given, true) else l.hookAll(given, false);
-    log.write(.debug, "Watching {d} of Unity's loading calls", .{l.hooks.items.len});
+    sdk.log.write(.debug, "Watching {d} of Unity's loading calls", .{l.hooks.items.len});
 }
 
 /// Waits for the detours running.
 pub fn stop(l: *Loads) void {
     for (l.hooks.items) |h| h.drop();
     l.hooks.deinit(gpa);
-    lock();
+    lock.lockUncancelable(io);
     bundles.deinit(gpa);
     types.deinit(gpa);
     files.deinit(gpa);
@@ -69,23 +68,15 @@ pub fn stop(l: *Loads) void {
     asked = .empty;
     arena.deinit();
     arena = .init(gpa);
-    unlock();
+    lock.unlock(io);
     source = .none;
     l.* = .{};
 }
 
-fn lock() void {
-    while (@cmpxchgWeak(u32, &lock_word, 0, 1, .acquire, .monotonic) != null) {}
-}
-
-fn unlock() void {
-    @atomicStore(u32, &lock_word, 0, .release);
-}
-
 /// Whether the game loaded bundle `name` from memory or a stream, as with encrypted ones.
 pub fn fromBytes(name: []const u8) bool {
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     return from_bytes.contains(name);
 }
 
@@ -95,8 +86,8 @@ fn rememberBytes(bundle: Handle) void {
     const name = Listing.nameOf(gpa, bundle) catch return;
     defer gpa.free(name);
     if (name.len == 0) return;
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     if (from_bytes.contains(name)) return;
     from_bytes.put(gpa, arena.allocator().dupe(u8, name) catch return, {}) catch {};
 }
@@ -107,8 +98,8 @@ fn isBytes(what: []const u8) bool {
 
 /// The file a bundle called `name` was loaded from, as Unity names bundles by their files, copied into `a`.
 pub fn fileOf(a: std.mem.Allocator, name: []const u8) ?[]const u8 {
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     var it = files.iterator();
     while (it.next()) |e| {
         const base = e.key_ptr.*;
@@ -170,7 +161,7 @@ fn hook7(l: *Loads, given: W.Api, comptime H: type) void {
 fn hook(l: *Loads, given: W.Api, comptime H: type) bool {
     const at = Engine.addressOf(runtime, H.class ++ "::" ++ H.method) orelse return false;
     given.hooks().add(@TypeOf(H.detour), @ptrFromInt(at), .from(H.detour), &H.made, .{ .direct = true }) catch |err| {
-        log.write(.debug, "Can't watch {s}::{s}: {s}", .{ H.class, H.method, log.explain(err) });
+        sdk.log.write(.debug, "Can't watch {s}::{s}: {s}", .{ H.class, H.method, sdk.log.explain(err) });
         return false;
     };
     l.hooks.append(gpa, H.made.hook) catch {
@@ -185,9 +176,7 @@ fn objectOf(comptime injected: bool, given: u64) Handle {
     if (given == 0) return .none;
     if (entity or !injected) return @fromBackingInt(given);
     const id = Engine.idOfNative(@intCast(given));
-    if (id == 0) return .none;
-    const f = U.Scene.fromInstanceId_find() orelse return .none;
-    return @fromBackingInt(@as(u64, @intFromPtr(f(@bitCast(@as(u32, @truncate(id)))))));
+    return if (id == 0) .none else Listing.byId(id);
 }
 
 const Id = struct { kind: W.AssetIdKind, scope: []const u8 = "", text: []const u8 = "", value: u64 = 0 };
@@ -242,30 +231,30 @@ fn reportScene(name: []const u8, index: i32) void {
 /// An async load's use, finished once its request gives what it loaded.
 fn rememberAsked(request: u64, use: u64) void {
     if (request == 0) return;
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     asked.put(gpa, request, use) catch {};
 }
 
 fn finishAsked(request: u64, got: u64) void {
-    lock();
+    lock.lockUncancelable(io);
     const use = asked.fetchRemove(request);
-    unlock();
+    lock.unlock(io);
     if (use) |u| source.finished(u.value, if (got != 0) .loaded else .missing);
 }
 
 fn remember(object: u64, name: []const u8) void {
     if (object == 0) return;
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     const copy = arena.allocator().dupe(u8, name) catch return;
     bundles.put(gpa, object, copy) catch {};
 }
 
 fn rememberFile(name: []const u8, path: []const u8) void {
     if (name.len == 0) return;
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     if (files.contains(name)) return;
     const a = arena.allocator();
     files.put(gpa, a.dupe(u8, name) catch return, a.dupe(u8, path) catch return) catch {};
@@ -273,8 +262,8 @@ fn rememberFile(name: []const u8, path: []const u8) void {
 
 /// A copy, in `gpa`.
 fn knownBundle(object: u64) ?[]const u8 {
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     const name = bundles.get(object) orelse return null;
     return gpa.dupe(u8, name) catch null;
 }
@@ -284,20 +273,17 @@ fn bundleOf(comptime injected: bool, object: u64) []const u8 {
     if (knownBundle(object)) |n| return n;
     const h = objectOf(injected, object);
     if (h == .none) return "";
-    const f = U.Object.get_name_find() orelse return "";
-    const text = f(@ptrFromInt(@as(usize, @intCast(@backingInt(h))))).slice();
-    if (text.len == 0) return "";
-    const n = gpa.dupe(u8, text) catch return "";
-    remember(object, n);
-    return n;
+    const name = Listing.nameOf(gpa, h) catch return "";
+    if (name.len > 0) remember(object, name);
+    return name;
 }
 
 /// A type's short name, asked of the runtime once a type. Lasts till `stop`.
 fn typeName(type_object: usize) []const u8 {
     if (type_object == 0) return "";
     {
-        lock();
-        defer unlock();
+        lock.lockUncancelable(io);
+        defer lock.unlock(io);
         if (types.get(type_object)) |n| return n;
     }
     const full = if (entity)
@@ -307,8 +293,8 @@ fn typeName(type_object: usize) []const u8 {
         const got = (runtime.invoke("System.Type:get_FullName", &args) catch return "").get() orelse return "";
         break :full if (got == .text) got.text.slice() else return "";
     };
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     const n = arena.allocator().dupe(u8, Engine.shortName(full)) catch return "";
     types.put(gpa, type_object, n) catch {};
     return n;
@@ -321,24 +307,11 @@ fn Text(comptime injected: bool) type {
 
 /// A string argument as UTF-8, in `gpa`.
 fn textOf(comptime injected: bool, t: Text(injected)) error{OutOfMemory}![]const u8 {
-    if (injected) {
-        const s = t orelse return "";
-        if (s.begin == 0) return "";
-        const chars: [*]align(1) const u16 = @ptrFromInt(s.begin);
-        return wide(chars[0..@intCast(@max(s.length, 0))]);
-    }
-    if (t == 0) return "";
-    // A C# string: the header, its length, then UTF-16
-    const len: *align(1) const i32 = @ptrFromInt(t + 2 * word);
-    const chars: [*]align(1) const u16 = @ptrFromInt(t + 2 * word + 4);
-    return wide(chars[0..@intCast(@max(len.*, 0))]);
-}
-
-fn wide(chars: []align(1) const u16) error{OutOfMemory}![]const u8 {
-    const copy = try gpa.alloc(u16, chars.len);
-    defer gpa.free(copy);
-    for (copy, chars) |*c, ch| c.* = ch;
-    return std.unicode.wtf16LeToWtf8Alloc(gpa, copy);
+    if (!injected) return Engine.Text.ofString(t).read(gpa);
+    const s = t orelse return "";
+    if (s.begin == 0) return "";
+    const chars: [*]const u16 = @ptrFromInt(s.begin);
+    return std.unicode.wtf16LeToWtf8Alloc(gpa, chars[0..@intCast(@max(s.length, 0))]);
 }
 
 fn freeText(text: []const u8) void {
@@ -380,7 +353,8 @@ fn Memory(comptime c: []const u8, comptime m: []const u8, comptime injected: boo
             const got = made.original(bytes, crc);
             const len: u64 = if (injected)
                 (if (bytes) |s| @intCast(@max(s.length, 0)) else 0)
-            else if (bytes != 0) @as(*align(1) const usize, @ptrFromInt(bytes + 3 * word)).* else 0;
+            else
+                Engine.arrayLen(bytes);
             const use = reportUnnamed("memory", len, got, outcomeOf(later, got));
             if (later) rememberAsked(got, use) else {
                 rememberBytes(objectOf(injected, got));

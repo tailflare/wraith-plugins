@@ -1,15 +1,14 @@
 //! Unreal's packages and their public objects, loaded or on disk, as assets.
 
 const std = @import("std");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
+const sdk = @import("wraith_sdk");
 const Reflection = @import("Reflection.zig");
 const Registry = @import("Registry.zig");
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 
-const gpa = memory.allocator;
-const io = @import("io.zig").io;
+const gpa = sdk.allocator;
+const io = sdk.io;
 const object = Reflection.object;
 
 /// Entries listed at a time.
@@ -28,7 +27,7 @@ var package_class: usize = 0;
 var on: bool = false;
 
 /// Each asset's object by its key, and its key by its object, under `lock`.
-var objects: std.AutoHashMapUnmanaged(u64, At) = .empty;
+var objects: std.AutoHashMapUnmanaged(u64, Reflection.Live) = .empty;
 
 var keys: std.AutoHashMapUnmanaged(usize, u64) = .empty;
 
@@ -44,30 +43,24 @@ var updates: bool = false;
 
 var lock: std.Io.Mutex = .init;
 
-const At = struct { object: usize, slot: u32 };
-
 /// After the loop's started, before the scene's listener hears anything.
 pub fn start(given: W.Api, reflection: *const Reflection) void {
     api = given;
     ue = reflection;
-    var found: [1]usize = undefined;
-    ue.findIn("/Script/CoreUObject", &.{"Package"}, &found);
-    if (found[0] == 0) return log.write(.info, "Unreal's Package class isn't there, so no assets are listed", .{});
-    package_class = found[0];
+    package_class = ue.objectIn("/Script/CoreUObject", "Package");
+    if (package_class == 0) return sdk.log.write(.info, "Unreal's Package class isn't there, so no assets are listed", .{});
     source = given.assets().addSource("Unreal", .{}, .none);
     if (source.table == null) return;
     @atomicStore(bool, &on, true, .release);
     listing = given.tasks().group();
-    if (listing.table != null) _ = listing.start(.init(&listing, listAll));
+    if (listing.table != null) _ = listing.start(.from(listAll));
 }
 
 /// After the scene's listener has stopped.
 pub fn stop() void {
     @atomicStore(bool, &on, false, .release);
-    if (listing.table != null) listing.drop();
-    listing = .none;
-    if (source.table != null) source.drop();
-    source = .none;
+    sdk.drop(&listing);
+    sdk.drop(&source);
     inline for (.{ &objects, &keys, &records }) |m| {
         m.deinit(gpa);
         m.* = .empty;
@@ -80,23 +73,23 @@ pub fn stop() void {
 /// `Update`'s begun, on the game thread, so what's on disk can be asked for.
 pub fn updating() void {
     @atomicStore(bool, &updates, true, .seq_cst);
-    if (@atomicRmw(bool, &disk_waits, .Xchg, false, .seq_cst) and listing.table != null) _ = listing.start(.init(&listing, listLater));
+    if (@atomicRmw(bool, &disk_waits, .Xchg, false, .seq_cst) and listing.table != null) _ = listing.start(.from(listLater));
 }
 
-fn listLater(_: *W.TaskGroup) void {
+fn listLater() void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    listDisk(&arena) catch log.write(.warn, "Out of memory listing the asset registry's assets", .{});
+    listDisk(&arena) catch sdk.log.write(.warn, "Out of memory listing the asset registry's assets", .{});
 }
 
 /// The object an asset of ours is, if it's still there. Game thread.
-pub fn objectOf(key: u64) ?usize {
+fn objectOf(key: u64) ?usize {
     const at = at: {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
         break :at objects.get(key) orelse return null;
     };
-    return if (ue.objects.isAt(at.object, at.slot)) at.object else null;
+    return if (ue.objects.has(at)) at.object else null;
 }
 
 /// Its object, loaded through the registry if it isn't. Game thread.
@@ -147,7 +140,7 @@ pub fn made(obj: usize) void {
 }
 
 /// What's loaded already, in batches.
-fn listAll(_: *W.TaskGroup) void {
+fn listAll() void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var entries: std.ArrayList(W.AssetEntry) = .empty;
@@ -159,7 +152,7 @@ fn listAll(_: *W.TaskGroup) void {
         var buf: Text = undefined;
         const found = assetOf(obj, &buf) orelse continue;
         remember(obj, keyOf(found.path));
-        add(arena.allocator(), &entries, found, true) catch return log.write(.warn, "Out of memory listing Unreal's assets", .{});
+        add(arena.allocator(), &entries, found, true) catch return sdk.log.write(.warn, "Out of memory listing Unreal's assets", .{});
         if (entries.items.len < batch) continue;
         source.list(entries.items);
         listed += entries.items.len;
@@ -168,10 +161,10 @@ fn listAll(_: *W.TaskGroup) void {
     }
     source.list(entries.items);
     listed += entries.items.len;
-    log.write(.info, "Listed {d} loaded packages and assets", .{listed});
+    sdk.log.write(.info, "Listed {d} loaded packages and assets", .{listed});
     entries = .empty;
     _ = arena.reset(.retain_capacity);
-    listDisk(&arena) catch log.write(.warn, "Out of memory listing the asset registry's assets", .{});
+    listDisk(&arena) catch sdk.log.write(.warn, "Out of memory listing the asset registry's assets", .{});
 }
 
 /// What the registry has on disk, in batches, by their loaded paths.
@@ -187,12 +180,12 @@ fn listDisk(arena: *std.heap.ArenaAllocator) error{OutOfMemory}!void {
         error.NoFrames => if (!@atomicLoad(bool, &updates, .seq_cst)) {
             // Asked again once updates begin
             @atomicStore(bool, &disk_waits, true, .seq_cst);
-            if (@atomicLoad(bool, &updates, .seq_cst) and @atomicRmw(bool, &disk_waits, .Xchg, false, .seq_cst)) _ = listing.start(.init(&listing, listLater));
+            if (@atomicLoad(bool, &updates, .seq_cst) and @atomicRmw(bool, &disk_waits, .Xchg, false, .seq_cst)) _ = listing.start(.from(listLater));
             return;
-        } else return log.write(.warn, "Can't ask the asset registry for its assets: {t}", .{err}),
-        else => return log.write(.warn, "Can't ask the asset registry for its assets: {t}", .{err}),
+        } else return sdk.log.write(.warn, "Can't ask the asset registry for its assets: {t}", .{err}),
+        else => return sdk.log.write(.warn, "Can't ask the asset registry for its assets: {t}", .{err}),
     };
-    const array = asking.array orelse return log.write(.info, "The asset registry isn't there to ask, so only loaded assets are listed", .{});
+    const array = asking.array orelse return sdk.log.write(.info, "The asset registry isn't there to ask, so only loaded assets are listed", .{});
     const data = @intFromPtr(array.data orelse return);
     var packages: std.AutoHashMapUnmanaged(u64, void) = .empty;
     defer packages.deinit(gpa);
@@ -225,7 +218,7 @@ fn listDisk(arena: *std.heap.ArenaAllocator) error{OutOfMemory}!void {
     }
     source.list(entries.items);
     listed += entries.items.len;
-    log.write(.info, "Listed {d} packages and assets on disk, from the asset registry", .{listed});
+    sdk.log.write(.info, "Listed {d} packages and assets on disk, from the asset registry", .{listed});
 }
 
 /// The registry's assets, asked for on the game thread.
@@ -262,7 +255,7 @@ const Found = struct { kind: W.AssetKind, path: []const u8, type: []const u8, fr
 fn assetOf(obj: usize, buf: *Text) ?Found {
     const class = ue.classOf(obj) orelse return null;
     const flags = ue.mem.read(u32, obj + object.flags) orelse return null;
-    if (flags & (Reflection.class_default | 0x20) != 0) return null;
+    if (flags & Reflection.template != 0) return null;
     const outer = ue.outerOf(obj) orelse {
         if (class != package_class) return null;
         const path = ue.nameOf(obj, &buf.path) orelse return null;

@@ -9,8 +9,7 @@ local Strings = class("Strings", define.classes.object)
 M.Strings = Strings
 define.classes.stringlist = Strings
 
---- A list of `lines`, which it then owns.
---- `touched` is called as they change.
+--- A list of `lines`, which it takes over. `touched` is called as they change.
 function M.list(lines, touched)
     return new(Strings, { lines = lines or {}, data = {}, touched = touched })
 end

@@ -1,0 +1,54 @@
+namespace Trails;
+use Wraith;
+
+const plugin: Wraith.Plugin = {
+    title: "Trails",
+    version: "0.0.1",
+    id: "trails",
+    summary: "Tweaks for the Trails games: Horizon, Daybreak, Sky, Cold Steel and Reverie.",
+    author: "Wraith",
+    native: { x64: "wraith-trails_x64.dll", x86: "wraith-trails_x86.dll" },
+    wrs: { "src/patches.wrs" },
+};
+
+targets TrailsGames {
+    /// Trails beyond the Horizon.
+    [Depends("fdk"), Engine({ custom: "fdk" }), GameId("trails-beyond-the-horizon", "epic.4636399b6c414feaa48112aa66abf19c", "gog.1501307817", "steam.3316940"), Exes("kai.exe")]
+    Kai: windows-x64,
+
+    /// Trails through Daybreak.
+    [Depends("fdk"), Engine({ custom: "fdk" }), GameId("trails-through-daybreak", "epic.05d936e59c0848d09fdcd2190ef6908c", "gog.1648446931", "steam.2138610"), Exes("kuro.exe")]
+    Kuro: windows-x64,
+
+    /// Trails through Daybreak II.
+    [Depends("fdk"), Engine({ custom: "fdk" }), GameId("trails-through-daybreak-ii", "epic.884f64c2051040c9822b8a86401db82b", "gog.1909443450", "steam.2668430"), Exes("kuro2.exe")]
+    Kuro2: windows-x64,
+
+    /// Trails in the Sky 1st Chapter.
+    [Depends("fdk"), Engine({ custom: "fdk" }), GameId("trails-in-the-sky-1st", "steam.3375780"), Exes("sora_1st.exe")]
+    Sora1: windows-x64,
+
+    /// Trails in the Sky 2nd Chapter.
+    [Depends("fdk"), Engine({ custom: "fdk" }), GameId("trails-in-the-sky-2nd", "steam.4225980"), Exes("sora_2nd.exe")]
+    Sora2: windows-x64,
+
+    /// Trails of Cold Steel.
+    [Depends("ed8"), Engine({ custom: "ed8" }), GameId("trails-of-cold-steel", "gog.2029703882", "steam.538680"), Exes("ed8.exe", "ed8jp.exe")]
+    Cs1: windows-x86,
+
+    /// Trails of Cold Steel II.
+    [Depends("ed8"), Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-ii", "gog.1451952142", "steam.748490"), Exes("ed8_2_PC_US.exe", "ed8_2_PC_JP.exe")]
+    Cs2: windows-x86,
+
+    /// Trails of Cold Steel III.
+    [Depends("ed8"), Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-iii", "epic.54ec19e832aa4013a64ae853c5eb9fb0", "gog.1702886318", "steam.991270"), Exes("ed8_3_PC.exe", "ed8_3_PC_JP.exe")]
+    Cs3: windows-x64,
+
+    /// Trails of Cold Steel IV.
+    [Depends("ed8"), Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-iv", "epic.486b9a1fb82e4b7295456c297248c097", "gog.1320551953", "steam.1198090"), Exes("ed8_4_PC.exe", "ed8_4_PC_JP.exe")]
+    Cs4: windows-x64,
+
+    /// Trails into Reverie.
+    [Depends("ed8"), Engine({ custom: "ed8" }), GameId("trails-into-reverie", "epic.6b3e15fdac59444ab5a7194169289afc", "gog.1347037944", "steam.1668540"), Exes("hnk.exe")]
+    Reverie: windows-x64,
+}

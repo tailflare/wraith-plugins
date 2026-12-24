@@ -1,15 +1,14 @@
 //! Games made with Unreal Engine 4 or 5, its reflection found without per-version signatures.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Api = @import("Api.zig");
 const Camera = @import("Camera.zig");
 const Declarations = @import("Declarations.zig");
 const Finding = @import("Finding.zig");
-const io = @import("io.zig").io;
-const log = @import("log.zig");
+const io = sdk.io;
 const Loop = @import("Loop.zig");
 const Mem = @import("Mem.zig");
-const memory = @import("memory.zig");
 const process_event = @import("process_event.zig");
 const Reflection = @import("Reflection.zig");
 const Scene = @import("Scene.zig");
@@ -21,17 +20,10 @@ const Hdr = @import("Hdr.zig");
 const Hud = @import("Hud.zig");
 const Posing = @import("Posing.zig");
 const wraith = @import("wraith");
-const rt = @import("skry_rt_zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
-pub const panic = std.debug.FullPanic(panicked);
-
-/// A crash whose report says it.
-fn panicked(message: []const u8, _: ?usize) noreturn {
-    if (log.api.table != null) log.api.panic(message);
-    @trap();
-}
+pub const panic = sdk.panic;
 
 const Unreal = struct {
     api: W.Api = .none,
@@ -54,9 +46,7 @@ const Unreal = struct {
 
     pub fn start(u: *Unreal, given: W.Api) Skry.Promise(W.StartError) {
         u.api = given;
-        memory.heap = .{ .heap = given.heap() };
-        @import("io.zig").tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
-        log.api = given;
+        sdk.start(given);
         u.memory = given.memory();
         u.finder.start(given);
         Api.only.start(given);
@@ -66,7 +56,7 @@ const Unreal = struct {
     }
 
     pub fn stop(u: *Unreal) Skry.Done {
-        if (u.finding.table != null) u.finding.drop();
+        sdk.drop(&u.finding);
         Textures.stop();
         Camera.stop();
         Console.stop();
@@ -90,15 +80,15 @@ const Unreal = struct {
     /// Waits for the engine's objects as it boots. A task.
     fn find(u: *Unreal) void {
         const tasks = u.api.tasks();
-        const a = memory.allocator;
-        u.mem = Mem.init(a, Mem.wraith(&u.memory)) catch return log.write(.err, "Out of memory looking for Unreal", .{});
+        const a = sdk.allocator;
+        u.mem = Mem.init(a, Mem.wraith(&u.memory)) catch return sdk.log.write(.err, "Out of memory looking for Unreal", .{});
         const mem = &u.mem.?;
         var data: std.ArrayList([]const usize) = .empty;
         defer data.deinit(a);
-        dataSections(u.memory, a, &data) catch return log.write(.err, "Out of memory looking for Unreal", .{});
+        dataSections(u.memory, a, &data) catch return sdk.log.write(.err, "Out of memory looking for Unreal", .{});
 
         const began = std.Io.Clock.awake.now(io);
-        log.write(.info, "Looking for Unreal's names and objects", .{});
+        sdk.log.write(.info, "Looking for Unreal's names and objects", .{});
         var missing: []const u8 = "";
         var tries: usize = 0;
         u.found = while (true) : (tries += 1) {
@@ -110,18 +100,18 @@ const Unreal = struct {
                 if (found.objects.count() > 1000) break found;
                 missing = "more than 1000 objects";
             } else |err| if (tries == most_tries) {
-                return log.write(.err, "Can't find {s} ({t}), so there's nothing to do", .{ missing, err });
+                return sdk.log.write(.err, "Can't find {s} ({t}), so there's nothing to do", .{ missing, err });
             }
-            if (tries % 20 == 0) log.write(.info, "Still looking for {s} (a look takes {d}ms)", .{ missing, try_ms });
+            if (tries % 20 == 0) sdk.log.write(.info, "Still looking for {s} (a look takes {d}ms)", .{ missing, try_ms });
             if (!tasks.sleep(500 * std.time.ns_per_ms)) return;
-            mem.refresh() catch return log.write(.err, "Out of memory looking for Unreal", .{});
+            mem.refresh() catch return sdk.log.write(.err, "Out of memory looking for Unreal", .{});
         };
         const found = &u.found.?;
         const took = @divTrunc(began.durationTo(std.Io.Clock.awake.now(io)).nanoseconds, std.time.ns_per_ms);
         const l = found.layout;
         const version = engineVersion(u.memory, a) catch null;
         defer if (version) |v| a.free(v);
-        log.write(.info, "{s}: {d} objects, names in {s}{s}, properties as {s}, {s} vectors (found in {d}ms)", .{
+        sdk.log.write(.info, "{s}: {d} objects, names in {s}{s}, properties as {s}, {s} vectors (found in {d}ms)", .{
             version orelse if (l.doubles) "UE5" else "UE4",
             found.objects.count(),
             if (found.names.kind == .pool) "a pool (4.23+)" else "an array (before 4.23)",
@@ -130,11 +120,11 @@ const Unreal = struct {
             if (l.doubles) "double" else "float",
             took,
         });
-        log.write(.debug, "Layout: {any}", .{l});
+        sdk.log.write(.debug, "Layout: {any}", .{l});
         u.finder.ready(found);
         u.declarations.start(u.api, found);
         // `Update` first, so what the rest posts to it waits for the game thread
-        if (process_event.find(found)) |at| u.loop.start(u.api, at) else log.write(.err, "Can't find ProcessEvent, so Unreal's functions can't be called", .{});
+        if (process_event.find(found)) |at| u.loop.start(u.api, at) else sdk.log.write(.err, "Can't find ProcessEvent, so Unreal's functions can't be called", .{});
         Assets.start(u.api, found);
         Textures.start(u.api, found);
         // First, as the scene's other cameras get its settings

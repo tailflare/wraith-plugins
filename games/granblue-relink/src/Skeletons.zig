@@ -1,8 +1,8 @@
 //! Each actor's joints, from the game's own array. The hierarchy is worked out once, so later only poses are copied.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
-const memory = @import("memory.zig");
 const Parents = @import("Parents.zig");
 const Places = @import("Places.zig");
 const Posing = @import("Posing.zig");
@@ -12,6 +12,7 @@ const Mat4f = @import("wraith_math").Wraith.Math.Mat4f;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const Actor = Relink.Actor;
+const Joints = Relink.Joints;
 const Node = Relink.Node;
 
 const Skeletons = @This();
@@ -24,25 +25,16 @@ maps: [2]Skry.Owned = @splat(.none),
 poses: W.ComponentMap(W.Pose) = .none,
 phases: W.Phases = .none,
 
-/// For `known`, as they're freed in the game's update but can be read on any thread.
+/// Each actor's.
+joints: W.EntityData(Joints) = .none,
+
+/// For what's in those, as one can be read again on any thread.
 lock: std.Io.Mutex = .init,
 
-known: std.hash_map.Auto(*const Actor, *Known) = .empty,
+/// Some joints in their bones' order, while they're posed.
+ordered: std.ArrayList(Mat4d) = .empty,
 
-const io = @import("io.zig").io;
-
-/// An actor's bones, and its old ones, until it's freed.
-const Known = struct {
-    arena: std.heap.ArenaAllocator,
-    joints: []const Node = &.{},
-    bones: []const W.Bone = &.{},
-
-    /// Which joint each bone is, empty if they're in the same order.
-    order: []const u32 = &.{},
-
-    /// Their transforms in the bones' order, as they're posed, if that's different.
-    ordered: []Mat4d = &.{},
-};
+const io = sdk.io;
 
 pub fn start(s: *Skeletons, given: W.Api, places: *const Places, posing: *Posing, parents: *Parents) void {
     s.scene = given.scene();
@@ -50,6 +42,9 @@ pub fn start(s: *Skeletons, given: W.Api, places: *const Places, posing: *Posing
     s.posing = posing;
     s.parents = parents;
     s.phases = given.phases();
+    s.joints = s.scene.entityData(Joints);
+    if (s.joints.table == null) return;
+    s.joints.removed(.from(forget));
     s.poses = s.scene.components(W.Pose).map(.init(s, readPose));
     s.maps = .{ s.scene.components(W.Skeleton).map(.init(s, read)).asOwned(), s.poses.asOwned() };
 }
@@ -61,30 +56,30 @@ pub fn writeInRounds(s: *Skeletons) void {
     s.poses.rollback(Relink.WriteBones, .after, .init(s, writePose)) catch {};
 }
 
-/// Call once no more are freed.
 pub fn stop(s: *Skeletons) void {
-    for (s.maps) |x| if (x.table != null) x.drop();
-    var all = s.known.valueIterator();
-    while (all.next()) |k| destroy(k.*);
-    s.known.deinit(memory.allocator);
+    for (s.maps) |x| x.drop();
+    s.joints.drop();
+    s.ordered.deinit(sdk.allocator);
     s.* = .{};
 }
 
 pub fn add(s: *Skeletons, entity: W.EntityId) void {
+    if (s.joints.table == null) return;
+    s.joints.add(entity, .{}) catch return;
     s.scene.components(W.Skeleton).add(entity, .{}) catch {};
     s.scene.components(W.Pose).add(entity, .{}) catch {};
 }
 
-/// It's about to be freed.
-pub fn remove(s: *Skeletons, actor: *const Actor) void {
-    s.lock.lockUncancelable(io);
-    defer s.lock.unlock(io);
-    if (s.known.fetchRemove(actor)) |x| destroy(x.value);
+fn forget(_: W.EntityId, k: *Joints) void {
+    sdk.allocator.free(k.order.slice());
+    sdk.allocator.free(k.bones.slice());
 }
 
-fn destroy(k: *Known) void {
-    k.arena.deinit();
-    memory.allocator.destroy(k);
+/// The ones that `joints` were read as, if they still are. Under the lock.
+fn readFrom(s: *const Skeletons, entity: W.EntityId, joints: []const Node) ?*Joints {
+    if (s.joints.table == null) return null;
+    const k = s.joints.get(entity) orelse return null;
+    return if (@intFromPtr(k.first) == @intFromPtr(joints.ptr) and k.count == joints.len) k else null;
 }
 
 /// None if it has no model, or one without joints.
@@ -101,10 +96,12 @@ fn read(s: *Skeletons, entity: W.EntityId, into: *W.Skeleton) bool {
     const actor = s.places.actorOf(entity) orelse return false;
     const joints = jointsOf(actor);
     if (joints.len == 0) return false;
+    // Freed once they're copied
+    var lent: sdk.Heap = .{ .heap = s.scene.lent() };
+    if (lent.heap.table == null) return false;
     s.lock.lockUncancelable(io);
     defer s.lock.unlock(io);
-    const k = s.learn(entity, actor, joints) catch return false;
-    into.bones = .from(k.bones);
+    into.bones = .from(s.learn(lent.allocator(), entity, actor, joints) catch return false);
     return true;
 }
 
@@ -119,14 +116,14 @@ fn readPose(s: *Skeletons, entity: W.EntityId, into: *W.Pose) bool {
         defer s.posing.letGo(posed);
         s.lock.lockUncancelable(io);
         defer s.lock.unlock(io);
-        if (s.known.get(actor)) |k| if (isOf(k, joints)) {
+        if (s.readFrom(entity, joints)) |k| {
             if (!into.bones.resize(joints.len)) return false;
             const to = into.bones.items();
             if (k.order.len == 0) {
                 if (posed.worlds) |x| @memcpy(to, x) else for (to, joints) |*world, *joint| world.* = joint.world.cast(f64);
-            } else for (to, k.order) |*world, i| world.* = if (posed.worlds) |x| x[i] else joints[i].world.cast(f64);
+            } else for (to, k.order.slice()) |*world, i| world.* = if (posed.worlds) |x| x[i] else joints[i].world.cast(f64);
             return true;
-        };
+        }
     }
     // It has its model now, or another
     s.scene.components(W.Skeleton).reread(entity);
@@ -140,9 +137,10 @@ fn writePose(s: *Skeletons, entity: W.EntityId, to: W.Pose) W.SceneError.Error!v
     const worlds = to.bones.items();
     s.lock.lockUncancelable(io);
     defer s.lock.unlock(io);
-    const k = s.known.get(actor) orelse return;
-    if (!isOf(k, joints) or worlds.len != joints.len) return;
-    for (worlds, 0..) |world, i| joints[if (k.order.len > 0) k.order[i] else i].world = world.cast(f32);
+    const k = s.readFrom(entity, joints) orelse return;
+    if (worlds.len != joints.len) return;
+    const order = k.order.slice();
+    for (worlds, 0..) |world, i| joints[if (order.len > 0) order[i] else i].world = world.cast(f32);
 }
 
 /// Reads its bones again if its model changed.
@@ -152,41 +150,31 @@ pub fn check(s: *Skeletons, entity: W.EntityId, actor: *const Actor) void {
     {
         s.lock.lockUncancelable(io);
         defer s.lock.unlock(io);
-        if (s.known.get(actor)) |k| if (isOf(k, joints)) return;
+        if (s.readFrom(entity, joints) != null) return;
     }
     s.scene.components(W.Skeleton).reread(entity);
 }
 
 /// Puts its override on `worlds`, where its `joints` are. False if that changes nothing.
-pub fn pose(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const Node, worlds: []Mat4d) bool {
+pub fn pose(s: *Skeletons, entity: W.EntityId, joints: []const Node, worlds: []Mat4d) bool {
     s.lock.lockUncancelable(io);
     defer s.lock.unlock(io);
-    const k = s.known.get(actor) orelse return false;
-    if (!isOf(k, joints)) return false;
+    const k = s.readFrom(entity, joints) orelse return false;
     if (k.order.len == 0) return s.scene.pose(entity, worlds);
-    for (k.ordered, k.order) |*to, i| to.* = worlds[i];
-    if (!s.scene.pose(entity, k.ordered)) return false;
-    for (k.ordered, k.order) |world, i| worlds[i] = world;
+    s.ordered.resize(sdk.allocator, joints.len) catch return false;
+    for (s.ordered.items, k.order.slice()) |*to, i| to.* = worlds[i];
+    if (!s.scene.pose(entity, s.ordered.items)) return false;
+    for (s.ordered.items, k.order.slice()) |world, i| worlds[i] = world;
     return true;
 }
 
-fn isOf(k: *const Known, joints: []const Node) bool {
-    return k.joints.ptr == joints.ptr and k.joints.len == joints.len;
-}
-
-/// Under the lock.
-fn learn(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const Node) error{OutOfMemory}!*Known {
-    const at = try s.known.getOrPut(memory.allocator, actor);
-    if (!at.found_existing) {
-        errdefer _ = s.known.remove(actor);
-        const k = try memory.allocator.create(Known);
-        k.* = .{ .arena = .init(memory.allocator) };
-        at.value_ptr.* = k;
-    }
-    const k = at.value_ptr.*;
-    const a = k.arena.allocator();
-    const order = try orderOf(a, joints);
-    const ordered = try a.alloc(Mat4d, order.len);
+/// Its bones, in `a`. Under the lock.
+fn learn(s: *Skeletons, a: std.mem.Allocator, entity: W.EntityId, actor: *const Actor, joints: []const Node) error{ OutOfMemory, Gone }![]const W.Bone {
+    const k = s.joints.get(entity) orelse return error.Gone;
+    const order = try sdk.allocator.dupe(u32, try orderOf(a, joints));
+    errdefer sdk.allocator.free(order);
+    const ids = try sdk.allocator.alloc(W.PartId, joints.len);
+    errdefer sdk.allocator.free(ids);
     const bones = try a.alloc(W.Bone, joints.len);
     // Where each joint is in `order`
     const places = try a.alloc(u32, joints.len);
@@ -195,16 +183,17 @@ fn learn(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const
     const rests = try restOf(a, actor, joints);
     s.parents.lock.lockUncancelable(io);
     defer s.parents.lock.unlock(io);
-    const copied = s.parents.copiesOf(actor, joints);
-    const theirs = if (copied) |x| jointsOf(x.over) else &.{};
-    for (bones, 0..) |*b, i| {
+    const copied = s.parents.copiesOf(entity, joints);
+    const theirs = if (copied) |x| if (s.places.actorOf(x.over)) |over| jointsOf(over) else &.{} else &.{};
+    for (bones, ids, 0..) |*b, *id, i| {
         const joint = &joints[if (order.len > 0) order[i] else i];
         const on = parentOf(joints, joint);
         // One it's not after is one it's on itself, which isn't a skeleton's
         const parent = if (on) |p| if (places[p] < i) places[p] else null else null;
         const number: u16 = @bitCast(joint.number);
+        id.* = skeletons.addPart(entity, .of(.{ .number = number }));
         b.* = .{
-            .id = skeletons.addPart(entity, .of(.{ .number = number })),
+            .id = id.*,
             .name = .from(&names[number % names.len]),
             .parent = if (parent) |p| .from(p) else .none,
             .rest = .from(rests[if (order.len > 0) order[i] else i]),
@@ -212,22 +201,16 @@ fn learn(s: *Skeletons, entity: W.EntityId, actor: *const Actor, joints: []const
         if (copied) |x| {
             const of = x.copies[if (order.len > 0) order[i] else i];
             if (of < theirs.len) {
-                const id = skeletons.addPart(s.scene.fromHandle(.of(.{ .pointer = x.over })), .of(.{ .number = @as(u16, @bitCast(theirs[of].number)) }));
-                if (@backingInt(id) != 0) b.copies = .from(id);
+                const copy = skeletons.addPart(x.over, .of(.{ .number = @as(u16, @bitCast(theirs[of].number)) }));
+                if (@backingInt(copy) != 0) b.copies = .from(copy);
             }
         }
     }
     // Another model can be missing some of its bones
-    for (k.bones) |was| {
-        for (bones) |b| {
-            if (b.id == was.id) break;
-        } else s.scene.removePart(was.id);
-    }
-    k.joints = joints;
-    k.order = order;
-    k.ordered = ordered;
-    k.bones = bones;
-    return k;
+    for (k.bones.slice()) |was| if (std.mem.findScalar(W.PartId, ids, was) == null) s.scene.removePart(was);
+    forget(entity, k);
+    k.* = .{ .first = @constCast(&joints[0]), .count = @intCast(joints.len), .order = .from(order), .bones = .from(ids) };
+    return bones;
 }
 
 /// Each joint at rest relative to its parent, from its model's inverse bind matrices.

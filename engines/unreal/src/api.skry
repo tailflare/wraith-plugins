@@ -7,7 +7,6 @@ use Wraith;
 ///
 ///     const unreal = api.plugins().get<UnrealPlugin.Api>();
 trait Api {
-    /// What `camera` is drawn with, blended as the engine does, for `Scene.objects`. What's changed there in `WriteCamera` goes over the game's.
-    /// Null till a camera's been drawn. Game thread only.
+    /// What `camera` is drawn with, for `Scene.objects`. Changes in `WriteCamera` go over the game's. Null till a camera's been drawn. Game thread only.
     fn settings(camera: Wraith.EntityId) ?*PostProcessSettings;
 }

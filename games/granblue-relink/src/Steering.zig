@@ -1,6 +1,7 @@
 //! Puts edits to the camera the game's drawn from on as the game places it, or shows another in its place.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const Relink = @import("granbluerelink").GranblueRelink;
@@ -11,9 +12,8 @@ const Skry = wraith.Skry;
 const skry = wraith.skry;
 const Vec3f = math.Vec3f;
 const Vec4f = math.Vec4f;
-const Quatd = math.Quatd;
 
-const io = @import("io.zig").io;
+const io = sdk.io;
 
 const Steering = @This();
 
@@ -113,10 +113,10 @@ fn writeLens(s: *Steering, _: W.EntityId, to: W.Camera) W.SceneError.Error!void 
 
 /// Once nothing calls it, so its field of view can go back.
 pub fn stop(s: *Steering) void {
-    if (s.spots.table != null) s.spots.drop();
-    if (s.lenses.table != null) s.lenses.drop();
-    if (s.hook.table != null) s.hook.drop();
-    if (s.writing.table != null) s.writing.drop();
+    s.spots.drop();
+    s.lenses.drop();
+    s.hook.drop();
+    s.writing.drop();
     if (s.zoomed) |x| if (s.places.hasCamera(x.camera)) x.putBack();
     s.* = .{};
 }
@@ -129,10 +129,11 @@ fn placed(link: *Relink.CameraLink, eye: ?*const Vec4f, target: ?*const Vec4f, u
         const view: View = .{ .eye = e.*, .target = t.*, .up = u.*, .roll = roll };
         var lens = lensOf(camera);
         lens.fov = s.fovOf(camera);
-        const drawn = s.write(.{ .place = placeOf(view), .lens = lens });
+        const own = s.placeOf(view);
+        const drawn = s.write(.{ .place = own, .lens = lens });
         s.setFov(camera, if (drawn.lens.fov == lens.fov) null else @floatCast(drawn.lens.fov));
-        if (std.meta.eql(drawn.place, placeOf(view))) return call(link, eye, target, up, roll, cull, keep);
-        const moved = movedTo(view, drawn.place);
+        if (std.meta.eql(drawn.place, own)) return call(link, eye, target, up, roll, cull, keep);
+        const moved = s.movedTo(view, drawn.place);
         return call(link, &moved.eye, &moved.target, &moved.up, moved.roll, cull, keep);
     };
     call(link, eye, target, up, roll, cull, keep);
@@ -195,31 +196,19 @@ const View = struct {
     roll: f32,
 };
 
-/// Where `view` puts the camera, as its `Transform` has it. Unturned, it looks down -Z.
-fn placeOf(view: View) W.Transform {
-    const eye = view.eye.xyz().cast(f64);
-    const back = eye.sub(view.target.xyz().cast(f64)).normalize();
-    const right = view.up.xyz().cast(f64).cross(back).normalize();
-    const turn = Quatd.fromAxes(right, back.cross(right), back);
-    return .{ .position = eye, .rotation = Quatd.fromAxisAngle(.init(0, 0, 1), view.roll).mul(turn).normalize() };
+/// Where `view` puts the camera. The game's roll tips its top to the left.
+fn placeOf(s: *const Steering, view: View) W.Transform {
+    return s.scene.placeOf(s.places.camera.?, view.eye.xyz().cast(f64), view.target.xyz().cast(f64), view.up.xyz().cast(f64), -view.roll);
 }
 
 /// `view` with the camera at `to`, at the game's distance, as it may depend on that.
-fn movedTo(view: View, to: W.Transform) View {
+fn movedTo(s: *const Steering, view: View, to: W.Transform) View {
     const ahead = view.target.xyz().sub(view.eye.xyz()).cast(f64);
-    const away = to.rotation.rotate(.init(0, 0, -1)).scale(@max(ahead.length(), 0.01));
+    const aim = s.scene.aimOf(s.places.camera.?, to, @max(ahead.length(), 0.01));
     return .{
-        .eye = to.position.withW(view.eye.w).cast(f32),
-        .target = to.position.add(away).withW(view.target.w).cast(f32),
-        .up = to.rotation.rotate(.init(0, 1, 0)).withW(view.up.w).cast(f32),
+        .eye = aim.eye.withW(view.eye.w).cast(f32),
+        .target = aim.target.withW(view.target.w).cast(f32),
+        .up = aim.up.withW(view.up.w).cast(f32),
         .roll = 0,
     };
-}
-
-test "where the game puts its camera comes back as it was" {
-    const view: View = .{ .eye = .init(1, 2, 3, 1), .target = .init(1, 2, -1, 1), .up = .init(0, 1, 0, 0), .roll = 0 };
-    const same = movedTo(view, placeOf(view));
-    try std.testing.expect(same.eye.approxEql(view.eye, 1e-6) and same.target.approxEql(view.target, 1e-5) and same.up.approxEql(view.up, 1e-5));
-    const moved = movedTo(view, .{ .position = .init(10, 0, 0), .rotation = Quatd.fromAxisAngle(.init(0, 1, 0), std.math.pi) });
-    try std.testing.expect(moved.eye.approxEql(.init(10, 0, 0, 1), 1e-6) and moved.target.approxEql(.init(10, 0, 4, 1), 1e-5));
 }

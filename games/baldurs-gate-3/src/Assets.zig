@@ -1,9 +1,9 @@
-//! Lists the files in the game's paks and `Data` folder, and logs which ones it opens. Changes nothing.
+//! Lists the files in the game's paks and `Data` folder, logs which ones it opens, and replaces them.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Pak = @import("Pak.zig");
 const Paks = @import("Paks.zig");
-const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
 const Game = @import("baldursgate3").BaldursGate3;
@@ -28,10 +28,7 @@ listing: W.TaskGroup = .none,
 
 lister: Lister = undefined,
 
-/// For finished work, or on a thread that can block.
-const io = @import("io.zig").io;
-
-const a = memory.allocator;
+const a = sdk.allocator;
 
 /// There before the detours' first calls.
 var said: W.AssetSource = .none;
@@ -47,12 +44,16 @@ var stream: W.Detour(@typeInfo(Game.openStreamed_fn).pointer.child) = undefined;
 var paks: Paks = .{ .allocator = a };
 var files: W.Files = .none;
 var images: W.Images = .none;
+var compression: W.Compression = .none;
+var readers: W.Bytes = .none;
 var runtime: rt.Runtime = undefined;
 
 /// If anything it needs is missing, it does nothing, and the log says why.
 pub fn start(x: *Assets, given: W.Api) void {
     files = given.files();
     images = given.images();
+    compression = given.compression();
+    readers = given.bytes();
     runtime = given.runtime();
     x.tasks = given.tasks();
     x.log = given.log();
@@ -63,12 +64,14 @@ pub fn start(x: *Assets, given: W.Api) void {
     const lock = Game.tryLockShared_find() orelse return;
     const unlock = Game.unlockShared_find() orelse return;
     folder = folderOf() catch return x.warn("can't find the game's Data folder, so there are no assets to list", "");
-    said = given.assets().addSource("Files", .{}, .from(readOne));
+    said = given.assets().addSource("Files", .{}, .from(openOne));
     if (said.table == null) return;
-    x.pictures = given.assets().handle(&[_]W.AssetType{.{ .name = .from("dds"), .label = .from("Textures"), .icon = .from("image") }}, .from(openTexture), .none);
+    // The game looks there before its paks. `onOpen` says what's used
+    said.asFiles(.{ .folder = .from(folder), .saysUsed = false });
+    x.pictures = given.assets().handle(&[_]W.AssetType{.{ .name = .from("dds"), .label = .from("Textures"), .icon = .from("image") }}, .from(picture), .none, .none);
     // 16 Granite tile sets, each a `.gts` beside its `.gtp` page files
     const granite = given.plugins().get(Granite.TileSets);
-    if (granite.table != null) x.tiles = granite.show(.beside, .from(readTile));
+    if (granite.table != null) x.tiles = granite.show(.beside, .from(openTile));
     x.listing = x.tasks.group();
     x.lister = .{ .assets = x, .packages = all, .lock = lock, .unlock = unlock };
     if (x.listing.table != null) _ = x.listing.start(.init(&x.lister, Lister.run));
@@ -84,14 +87,14 @@ fn hook(x: *Assets, hooks: W.Hooks, at_open: Game.openFile_fn, at_stream: Game.o
 }
 
 pub fn stop(x: *Assets) void {
-    for (x.hooks) |one| if (one.table != null) one.drop();
+    for (x.hooks) |one| one.drop();
     if (x.listing.table != null) {
         @atomicStore(bool, &x.lister.is_over, true, .monotonic);
         x.listing.drop();
     }
-    if (x.pictures.table != null) x.pictures.drop();
-    if (x.tiles.table != null) x.tiles.drop();
-    if (said.table != null) said.drop();
+    x.pictures.drop();
+    x.tiles.drop();
+    said.drop();
     said = .none;
     paks.deinit();
     a.free(folder);
@@ -116,55 +119,61 @@ fn folderOf() ![]const u8 {
 pub const ReadError = error{ NotFound, Unsupported, Failed };
 
 /// For `AssetSource`, from the paks themselves.
-fn readOne(ids: []const W.AssetId, offset: u64, into: []u8) ReadError!u64 {
-    for (ids) |id| if (id.kind == .path) return read(id.text.slice(), offset, into);
+fn openOne(ids: []const W.AssetId) ReadError!W.ByteReader {
+    for (ids) |id| if (id.kind == .path) return openAt(id.text.slice());
     return error.NotFound;
 }
 
-/// Reads from `offset` in the file at `path` into `into`, and returns how much.
-fn read(path: []const u8, offset: u64, into: []u8) ReadError!usize {
+fn openAt(path: []const u8) ReadError!W.ByteReader {
     const found = (paks.find(path) catch return noMemory()) orelse return rt.explain(runtime, error.NotFound, "not found in any pak listed so far", .{});
     defer found.deinit();
     switch (found.kind) {
         .solid => return rt.explain(runtime, error.Unsupported, "{s} is packed whole, so a file in it can't be read alone", .{found.path}),
-        .pak => return Pak.read(a, io, found.path, found.place, offset, into) catch |err| explained(err, found.path),
-        .loose => {
-            const file = std.Io.Dir.cwd().openFile(io, found.path, .{}) catch |err| return rt.explain(runtime, if (err == error.FileNotFound) error.NotFound else error.Failed, "can't open {s}: {t}", .{ found.path, err });
-            defer file.close(io);
-            return file.readPositionalAll(io, into, offset) catch |err| rt.explain(runtime, error.Failed, "can't read {s}: {t}", .{ found.path, err });
-        },
+        .loose => return openFile(found.path),
+        .pak => {},
     }
+    const place = found.place;
+    const part = Pak.partOf(a, found.path, place.part) catch return noMemory();
+    defer a.free(part);
+    const file = try openFile(part);
+    if (place.packing == .none) return readers.part(file, place.start, place.size) catch |err| unread(part, err);
+    defer file.drop();
+    const whole = runtime.blob(place.size);
+    if (whole.owner.table == null) return noMemory();
+    defer whole.owner.drop();
+    Pak.read(compression, file, place, @constCast(whole.bytes.slice())) catch |err| return explained(err, part);
+    return readers.reader(whole) catch |err| unread(found.path, err);
+}
+
+fn openFile(path: []const u8) ReadError!W.ByteReader {
+    return files.open(.game, path) catch |err| rt.explain(runtime, if (err == error.NotFound) error.NotFound else error.Failed, "can't open {s}: {s}", .{ path, rt.explanation(runtime, err) });
+}
+
+fn unread(path: []const u8, err: W.BytesError.Error) ReadError {
+    return rt.explain(runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "can't read {s}: {s}", .{ path, rt.explanation(runtime, err) });
 }
 
 fn explained(err: Pak.Error, path: []const u8) ReadError {
     return switch (err) {
         error.OutOfMemory => noMemory(),
-        error.NotFound => rt.explain(runtime, error.NotFound, "{s}, or part of it, is missing", .{path}),
         error.Unsupported => rt.explain(runtime, error.Unsupported, "it's packed in {s} in an unsupported way", .{path}),
         error.Unreadable => rt.explain(runtime, error.Failed, "{s} is cut short or can't be unpacked", .{path}),
         error.Failed => rt.explain(runtime, error.Failed, "can't read {s}", .{path}),
     };
 }
 
-fn readTile(path: []const u8, offset: u64, into: []u8) Granite.TileError.Error!u64 {
-    return read(path, offset, into);
+fn openTile(path: []const u8) Granite.TileError.Error!W.ByteReader {
+    return openAt(path);
 }
 
 fn noMemory() ReadError {
     return rt.explain(runtime, error.Failed, "out of memory", .{});
 }
 
-fn pathOf(asset: W.Asset) ReadError![]const u8 {
-    for (asset.ids.slice()) |id| if (id.kind == .path) return id.text.slice();
-    return error.NotFound;
-}
-
-fn openTexture(asset: W.Asset, _: u64, _: u32) ReadError!W.Image {
-    const size = std.math.cast(usize, asset.size.get() orelse return rt.explain(runtime, error.Unsupported, "unknown size", .{})) orelse return noMemory();
-    const bytes = a.alloc(u8, size) catch return noMemory();
-    defer a.free(bytes);
-    const there = bytes[0..try read(try pathOf(asset), 0, bytes)];
-    return images.decode(there, null) catch |err| rt.explain(runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{rt.explanation(runtime, err)});
+fn picture(asset: W.Asset, data: W.ByteReader, _: u64, _: u32) ReadError!W.Image {
+    const there = readers.readAll(data) catch |err| return unread(asset.from.slice(), err);
+    defer there.owner.drop();
+    return images.decode(there.bytes.slice(), null) catch |err| rt.explain(runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "{s}", .{rt.explanation(runtime, err)});
 }
 
 /// Reports loose files, then each pak's files as the game opens it.
@@ -174,7 +183,6 @@ const Lister = struct {
     lock: Game.tryLockShared_fn,
     unlock: Game.unlockShared_fn,
 
-    /// Where it may block, it can't be told it's cancelled.
     is_over: bool = false,
 
     const Error = error{ OutOfMemory, Canceled };
@@ -219,7 +227,7 @@ const Lister = struct {
             const source, const is_new = try paks.add(path, .pak, order);
             if (!is_new) continue;
             var one: One = .{ .lister = l, .path = path, .source = source };
-            l.assets.tasks.blocking(.init(&one, One.run));
+            one.run();
             if (@atomicLoad(bool, &l.is_over, .monotonic)) return error.Canceled;
             one.result catch |err| switch (err) {
                 error.OutOfMemory, error.Canceled => |e| return e,
@@ -244,7 +252,7 @@ const Lister = struct {
     }
 };
 
-/// One pak, read where that may block.
+/// One pak to read.
 const One = struct {
     lister: *Lister,
     path: []const u8,
@@ -256,7 +264,9 @@ const One = struct {
     }
 
     fn list(o: *One) !void {
-        var pak: Pak = try .open(a, io, o.path);
+        const file = files.open(.game, o.path) catch return error.Failed;
+        defer file.drop();
+        var pak: Pak = try .open(a, compression, file);
         defer pak.deinit(a);
         if (pak.is_solid) paks.setSolid(o.source);
         var arena: std.heap.ArenaAllocator = .init(a);

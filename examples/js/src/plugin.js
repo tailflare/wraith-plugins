@@ -23,7 +23,7 @@ class Example {
 
     addFreeShopping() {
         // Off till the tweak's on
-        const spend = this.wraith.hooks().hook(Game.GameStateManager.spendMira, (hook, manager) => hook.original(manager, 0), { disabled: true });
+        const spend = this.wraith.hooks().hook(Game.GameStateManager.spendMira, (hook, manager) => hook.original(manager, 0), { enabled: false });
         this.spend = spend;
         return this.wraith.tweaks().of(Game.FreeShopping).attach({
             start() { spend.enable(); },
@@ -65,16 +65,15 @@ class Example {
 
     addSlowTailingGauge() {
         let speed = 0.25;
-        // xmm7 has the new gauge and rdi what it goes in, so only part of the change is kept
+        // Stores only part of the change: xmm7 is the new gauge, and rdi the state it goes in
         const gauge = this.wraith.hooks().mid(Game.addresses.tailingGaugeStore(), (cpu) => {
             const state = Game.TailingState.at(cpu.rdi);
             if (!state) return;
             const lanes = cpu.xmm7.f32x4;
             lanes[0] = state.gauge + (lanes[0] - state.gauge) * speed;
             cpu.xmm7.f32x4 = lanes;
-        }, {});
+        }, { enabled: false });
         this.gauge = gauge;
-        gauge.setEnabled(false);
         return this.wraith.tweaks().of(Game.SlowTailingGauge).attach({
             start(values) {
                 speed = values.speed;

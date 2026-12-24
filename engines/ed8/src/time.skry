@@ -1,0 +1,50 @@
+namespace Ed8Plugin;
+use Wraith;
+
+/// ED8App, the game.
+struct App {
+    /// A script's, which the world's time is scaled by. 1 normally.
+    [Offset(Cs1: 0x1910, Cs2: 0x2020, Cs3: 0x3CD8, Cs4: 0x41B0, Reverie: 0x4E50)] speed: f32,
+
+    /// t_name.
+    [Offset(Cs1: 0xB6390, Cs2: 0x108308, Cs3: 0x20D9B8, Cs4: 0x83B298, Reverie: 0x5F8158)] names: ?*NameTable,
+
+    /// The whole update of a frame.
+    [Only(Cs1 | Cs3 | Reverie), Thiscall, At(
+        Cs1: Sig("55 8B EC 83 EC ?? 53 56 8B F1 33 DB 39 9E ?? ?? ?? ?? 75"),
+        Cs3: Sig("E8 ?? ?? ?? ?? 8B F0 85 C0 75 ?? 85 FF", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 85 C0 0F 85 ?? ?? ?? ?? 4C 8B 15", Rip),
+    )]
+    fn update(dt: f32) i32;
+}
+
+[At(
+    Cs1: Sig("26 8B 15", Rip),
+    Cs2: Sig("F3 8B 0D", Rip),
+    Cs3: Sig("48 8B 2D ?? ?? ?? ?? E8", Rip),
+    Cs4: Sig("4C 03 2D", Rip, Section(".text")),
+    Reverie: Sig("3E 4C 8B 15", Rip),
+)]
+static app: ?*App;
+
+/// The table of `App`.
+[Only(Cs2 | Cs4), Virtual, Thiscall, At(Class("ED8App"))]
+trait AppCalls {
+    /// The whole update of a frame.
+    [Slot(Cs2: 16, Cs4: 19)] fn update(dt: f32) i32;
+}
+
+/// In the update, once a script's speed is worked out and before it's used. The app's in rbx.
+[Only(Cs3 | Cs4 | Reverie), At(
+    Cs3 | Cs4: Sig("48 8B 8B ?? ?? ?? ?? 0F 28 C6 F3 0F 59 83"),
+    Reverie: Sig("F3 0F 10 8B ?? ?? ?? ?? 0F 2E 0D"),
+)]
+static speedSet: u8;
+
+/// Whoever the player walks as.
+[Only(Cs3)]
+opaque Walker {
+    /// Divides by `dt`.
+    [Thiscall, At(Sig("48 8B C4 55 53 57 48 8D A8 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 44 0F 29 B0"))]
+    fn update(dt: f32) void;
+}

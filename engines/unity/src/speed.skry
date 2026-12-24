@@ -1,0 +1,10 @@
+//! Unity's time scale, which the game's speed goes on.
+
+internal namespace UnityPlugin.Speed;
+
+/// `pending` is Unity 7's, set if it threw. Those before it don't take it.
+[UnityPlugin.Unity("UnityEngine.Time::set_timeScale_Injected", "UnityEngine.Time::set_timeScale", exact: true)]
+fn setTimeScale(value: f32, pending: *u8) void;
+
+[UnityPlugin.Unity("UnityEngine.Time::get_timeScale_Injected", "UnityEngine.Time::get_timeScale", exact: true)]
+fn getTimeScale(pending: *u8) f32;

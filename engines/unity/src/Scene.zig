@@ -1,14 +1,13 @@
 //! Every GameObject as an entity, with a component for each class of its Unity components.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Camera = @import("Camera.zig");
 const CameraLook = @import("CameraLook.zig");
 const Engine = @import("Engine.zig");
 const Hud = @import("Hud.zig");
 const Listing = @import("Listing.zig");
 const Posing = @import("Posing.zig");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
@@ -16,12 +15,12 @@ const Skry = wraith.Skry;
 
 const Declared = U.Scene;
 const Handle = Engine.Handle;
-const gpa = memory.allocator;
-const io = @import("io.zig").io;
+const gpa = sdk.allocator;
+const io = sdk.io;
 
 const Scene = @This();
 
-maps: [5]Skry.Owned = @splat(.none),
+maps: [4]Skry.Owned = @splat(.none),
 hooks: std.ArrayList(W.Hook) = .empty,
 
 var api: W.Api = .none;
@@ -30,27 +29,25 @@ var scene: W.Scene = .none;
 /// Where its classes are outlined in `Types`, like `il2cpp`.
 var source: []const u8 = "";
 
-/// Runs `follow` once after the next update, when the hooks saw something.
-var queue: Skry.Queue = .none;
-
-var posted: bool = false;
+/// Runs `follow` after the next update, when the hooks saw something.
+var rounds: W.AskedWork = .none;
 
 /// Makes components from classes and adds them, in order, off Unity's main thread.
 var making: W.TaskGroup = .none;
 
 var working: bool = false;
 
-/// What a round of `follow` works in, its memory kept for the next.
+/// What a round of `follow` works in, its memory reused.
 var round: std.heap.ArenaAllocator = .init(gpa);
 
-/// The most a round keeps for the next.
+/// The most of it that's reused.
 pub const round_room = 1 << 20;
 
 var crawling: W.Scope = .none;
 var components_scope: W.Scope = .none;
 
 /// Unity's main thread, which transforms are read and written on. Set before the first crawl.
-pub var main_id: std.Thread.Id = 0;
+var main_id: std.Thread.Id = 0;
 
 /// What's known, by its GameObject's id, and each one's by its Transform's, under `lock`.
 var nodes: std.AutoHashMapUnmanaged(u64, Node) = .empty;
@@ -150,8 +147,8 @@ const Role = enum { other, camera, image, mesh, canvas, animator };
 /// An entity gets or loses the component made from a class.
 const Change = struct { class: u32, entity: W.EntityId, add: bool };
 
-/// An object a hook saw: its id, and its handle if the hook had it.
-const Seen = struct { id: u64 = 0, handle: Handle = .none };
+/// An object a hook saw. Its handle's `none` if the hook didn't have it.
+const Seen = Engine.Object;
 
 /// A Unity component and its GameObject.
 const Pair = struct { object: Seen, component: Seen };
@@ -160,7 +157,7 @@ const Pair = struct { object: Seen, component: Seen };
 var made: std.ArrayList(Seen) = .empty;
 
 var joined: std.ArrayList(Pair) = .empty;
-var events_lock: u32 = 0;
+var events_lock: std.Io.Mutex = .init;
 
 /// By id: Transforms with a new parent, and GameObjects renamed or in another scene.
 var moved: std.ArrayList(u64) = .empty;
@@ -193,23 +190,23 @@ pub fn start(s: *Scene, given: W.Api, runtime: W.ManagedRuntime) void {
     if ((U.Object.FindObjectsByType_find() == null and U.Object.FindObjectsOfType_find() == null) or U.GameObject.get_transform_find() == null or
         U.Component.get_gameObject_find() == null or U.Transform.get_parent_find() == null)
     {
-        log.write(.info, "This Unity has no list of its GameObjects, so the scene is empty", .{});
+        sdk.log.write(.info, "This Unity has no list of its GameObjects, so the scene is empty", .{});
         return;
     }
-    if (Declared.sceneOf_find() == null) log.write(.debug, "This Unity can't say a GameObject's scene, so an unloaded one is crawled", .{});
+    if (Declared.sceneOf_find() == null) sdk.log.write(.debug, "This Unity can't say a GameObject's scene, so an unloaded one is crawled", .{});
     s.maps = .{
-        scene.components(W.World).map(.from(readWorld)).asOwned(),
         scene.components(W.Name).map(.from(readName)).asOwned(),
         scene.components(W.Parent).map(.from(readParent)).asOwned(),
         if (U.Renderer.get_bounds_find() != null) scene.components(W.Bounds).map(.from(readBounds)).asOwned() else .none,
         scene.objects(U.Transform).find(.from(transformFor)),
     };
-    scene.components(W.World).add(W.game_entity, .{}) catch {};
+    // Unity's is Wraith's: Y up, +Z ahead, left-handed, in metres
+    scene.components(W.World).give(W.game_entity, .{}) catch {};
     Camera.start(given);
     crawling = given.scope("crawls");
     components_scope = given.scope("components");
     making = given.tasks().group();
-    queue = given.phases().queue(W.Update, .after);
+    rounds = given.phases().whenAsked(W.Update, .after, .from(follow));
     reserve() catch {};
     s.hookAll(given, runtime);
     wake();
@@ -228,19 +225,16 @@ fn reserve() error{OutOfMemory}!void {
 pub fn unfollow(s: *Scene) void {
     for (s.hooks.items) |h| h.drop();
     s.hooks.clearRetainingCapacity();
-    if (queue.table != null) queue.drop();
-    queue = .none;
-    @atomicStore(bool, &posted, false, .release);
+    sdk.drop(&rounds);
 }
 
 /// After `unfollow`.
 pub fn stop(s: *Scene) void {
     Camera.stop();
     s.hooks.deinit(gpa);
-    if (making.table != null) making.drop();
-    making = .none;
+    sdk.drop(&making);
     working = false;
-    for (s.maps) |m| if (m.table != null) m.drop();
+    for (&s.maps) |*m| sdk.drop(m);
     lock.lockUncancelable(io);
     var each = nodes.valueIterator();
     while (each.next()) |n| {
@@ -278,7 +272,7 @@ pub fn stop(s: *Scene) void {
     lock.unlock(io);
     // Dropped without the lock, as dropping one reads back
     for (all.items) |c| {
-        if (c.made.table != null) c.made.drop();
+        c.made.drop();
         gpa.free(c.name);
         gpa.destroy(c);
     }
@@ -306,19 +300,17 @@ pub fn stop(s: *Scene) void {
 
 // Following it
 
-/// Has `follow` run after the next update, once however often it's asked. Any thread.
+/// Has `follow` run after the next update. Any thread.
 fn wake() void {
-    if (@atomicRmw(bool, &posted, .Xchg, true, .acq_rel)) return;
-    if (queue.table == null or !queue.post(.init(&queue, follow))) @atomicStore(bool, &posted, false, .release);
+    if (rounds.table != null) rounds.ask();
 }
 
 /// After an update the hooks saw something in, on the main thread.
-fn follow(_: *Skry.Queue) void {
-    @atomicStore(bool, &posted, false, .release);
+fn follow() void {
     main_id = std.Thread.getCurrentId();
     defer _ = round.reset(.{ .retain_with_limit = round_room });
     var news: News = .{};
-    news.gather(round.allocator()) catch |err| log.write(.warn, "Can't follow Unity's scene: {t}", .{err});
+    news.gather(round.allocator()) catch |err| sdk.log.write(.warn, "Can't follow Unity's scene: {t}", .{err});
     news.report();
 }
 
@@ -344,7 +336,7 @@ const News = struct {
     views: bool = false,
 
     /// For `Hud`.
-    canvases_new: std.ArrayList(Hud.Canvas) = .empty,
+    canvases_new: std.ArrayList(Engine.Object) = .empty,
 
     canvases_gone: std.ArrayList(u64) = .empty,
 
@@ -365,8 +357,8 @@ const News = struct {
         var killed: std.ArrayList(Seen) = .empty;
         var gone_scenes: std.ArrayList(i32) = .empty;
         {
-            events();
-            defer eventsDone();
+            events_lock.lockUncancelable(io);
+            defer events_lock.unlock(io);
             asked = crawl_asked;
             why = crawl_why;
             crawl_asked = false;
@@ -399,11 +391,11 @@ const News = struct {
                 try doomed.put(gpa, x.id, x.handle);
             }
         }
-        for (gone_scenes.items) |handle_| {
+        for (gone_scenes.items) |x| {
             if (Declared.sceneOf_find() == null) {
                 asked = true;
                 why = "a scene was unloaded";
-            } else try n.removeScene(a, handle_);
+            } else try n.removeScene(a, x);
         }
         if (doomed.count() >= 2 * @max(doomed_after, 64)) prune();
         // Without a list of a GameObject's components, a crawl finds the new ones
@@ -420,7 +412,7 @@ const News = struct {
             // Made where the hooks don't see, so it's added with all it's in that isn't known
             if (!nodes.contains(p.object.id)) {
                 const object = resolve(p.object);
-                if (!Engine.stillIs(object, p.object.id)) continue;
+                if (!object.stillIs(p.object.id)) continue;
                 if (Declared.components_find() == null or !try n.addTree(a, unknownTop(object))) {
                     asked = true;
                     why = "a component was added to a GameObject it can't add";
@@ -442,14 +434,14 @@ const News = struct {
         };
     }
 
-    /// Every GameObject and Unity component there is: new ones added, gone ones removed, and the rest's parents looked at again.
+    /// Goes over every GameObject and Unity component: adds new ones, removes gone ones, and checks the rest's parents.
     fn crawl(n: *News, a: std.mem.Allocator, why: []const u8) error{OutOfMemory}!void {
         crawls +%= 1;
         var found: std.AutoHashMapUnmanaged(u64, void) = .empty;
         var all: std.ArrayList(Handle) = .empty;
         try every(a, "UnityEngine.GameObject", &all);
         for (all.items) |h| {
-            const id = Engine.idOf(h);
+            const id = h.id();
             if (id == 0) continue;
             try found.put(a, id, {});
             if (doomed.contains(id)) continue;
@@ -472,19 +464,19 @@ const News = struct {
         while (it.next()) |id| if (!found.contains(id.*)) try ended.append(a, id.*);
         for (ended.items) |id| _ = doomed.remove(id);
         doomed_after = doomed.count();
-        log.write(.debug, "Unity's scene has {d} GameObjects and {d} components, crawled as {s}", .{ nodes.count(), attached.count(), why });
+        sdk.log.write(.debug, "Unity's scene has {d} GameObjects and {d} components, crawled as {s}", .{ nodes.count(), attached.count(), why });
     }
 
     fn crawlAttached(n: *News, a: std.mem.Allocator, found: *std.AutoHashMapUnmanaged(u64, void)) error{OutOfMemory}!void {
         var all: std.ArrayList(Handle) = .empty;
         try every(a, "UnityEngine.Component", &all);
         for (all.items) |c| {
-            const id = Engine.idOf(c);
+            const id = c.id();
             if (id == 0) continue;
             try found.put(a, id, {});
             if (doomed.contains(id)) continue;
             const object = gameObjectOf(c);
-            if (object != .none) try n.attach(a, Engine.idOf(object), c);
+            if (object != .none) try n.attach(a, object.id(), c);
         }
         var gone: std.ArrayList(u64) = .empty;
         var each = attached.iterator();
@@ -496,8 +488,8 @@ const News = struct {
     fn addTree(n: *News, a: std.mem.Allocator, made_one: Handle) error{OutOfMemory}!bool {
         var object = made_one;
         if (object == .none) return false;
-        if (!Engine.alive(object)) return true;
-        const name = Engine.classOf(object) orelse return false;
+        if (!object.isAlive()) return true;
+        const name = object.class() orelse return false;
         if (!std.mem.eql(u8, name, "UnityEngine.GameObject")) {
             // Not in the scene, like a material
             const class = try classId(name);
@@ -512,13 +504,13 @@ const News = struct {
         while (stack.pop()) |t| {
             const o = gameObjectOf(t);
             if (o != .none) {
-                const id = Engine.idOf(o);
+                const id = o.id();
                 if (id != 0 and !nodes.contains(id) and !doomed.contains(id)) try n.add(a, o, id, true);
             }
-            const children = if (U.Transform.get_childCount_find()) |f| f(ptr(U.Transform, t)) else 0;
+            const children = if (U.Transform.get_childCount_find()) |f| f(t.as(U.Transform)) else 0;
             const child = U.Transform.GetChild_find() orelse continue;
             for (0..@intCast(@max(children, 0))) |i| {
-                const c = handle(child(ptr(U.Transform, t), @intCast(i)));
+                const c = Handle.of(child(t.as(U.Transform), @intCast(i)));
                 if (c != .none) try stack.append(a, c);
             }
         }
@@ -529,7 +521,7 @@ const News = struct {
     fn add(n: *News, a: std.mem.Allocator, object: Handle, id: u64, listed: bool) error{OutOfMemory}!void {
         const transform = transformOf(object);
         if (transform == .none) return;
-        const transform_id = Engine.idOf(transform);
+        const transform_id = transform.id();
         const name = try nameOf(object);
         errdefer freeName(name);
         const parent = parentOf(transform);
@@ -552,15 +544,15 @@ const News = struct {
     fn listAttached(n: *News, a: std.mem.Allocator, id: u64) error{OutOfMemory}!void {
         const f = Declared.components_find() orelse return;
         const node = nodes.get(id) orelse return;
-        const found = f(ptr(U.GameObject, node.object), .from("UnityEngine.Component"), true, false, true, false, null);
+        const found = f(node.object.as(U.GameObject), .from("UnityEngine.Component"), true, false, true, false, null);
         var all: std.ArrayList(Handle) = .empty;
-        for (found.slice()) |c| try all.append(a, handle(c));
+        for (found.slice()) |c| try all.append(a, Handle.of(c));
         for (all.items) |c| try n.attach(a, id, c);
     }
 
     /// A Unity component of a GameObject that's known. Marks it found if it already is.
     fn attach(n: *News, a: std.mem.Allocator, object: u64, component: Handle) error{OutOfMemory}!void {
-        const id = Engine.idOf(component);
+        const id = component.id();
         if (id == 0 or doomed.contains(id)) return;
         if (attached.getPtr(id)) |x| {
             x.seen = crawls;
@@ -568,7 +560,7 @@ const News = struct {
             return;
         }
         const node = nodes.getPtr(object) orelse return;
-        const class = try classId(Engine.classOf(component) orelse return);
+        const class = try classId(component.class() orelse return);
         try attached.put(gpa, id, .{ .component = component, .object = object, .class = class, .seen = crawls });
         errdefer _ = attached.remove(id);
         try node.attached.append(gpa, id);
@@ -649,7 +641,7 @@ const News = struct {
         return false;
     }
 
-    /// With everything under it, which a crawl leaves out till it's gone, as Unity may not have destroyed it yet.
+    /// With everything under it. A crawl leaves them out till they're gone, as Unity may destroy them later.
     fn removeTree(n: *News, a: std.mem.Allocator, id: u64) error{OutOfMemory}!void {
         var stack: std.ArrayList(u64) = .empty;
         try stack.append(a, id);
@@ -661,11 +653,11 @@ const News = struct {
         }
     }
 
-    /// Everything in scene `handle_`, which Unity's unloaded.
-    fn removeScene(n: *News, a: std.mem.Allocator, handle_: i32) error{OutOfMemory}!void {
+    /// Everything in scene `handle`, which Unity's unloaded.
+    fn removeScene(n: *News, a: std.mem.Allocator, handle: i32) error{OutOfMemory}!void {
         var gone: std.ArrayList(u64) = .empty;
         var each = nodes.iterator();
-        while (each.next()) |e| if (e.value_ptr.parent == 0 and e.value_ptr.scene == handle_) try gone.append(a, e.key_ptr.*);
+        while (each.next()) |e| if (e.value_ptr.parent == 0 and e.value_ptr.scene == handle) try gone.append(a, e.key_ptr.*);
         for (gone.items) |id| try n.removeTree(a, id);
     }
 
@@ -723,7 +715,7 @@ const News = struct {
         if (n.skins) Posing.regroup();
         if (n.changes.items.len == 0) return;
         lock.lockUncancelable(io);
-        changes.appendSlice(gpa, n.changes.items) catch log.write(.warn, "Out of memory for Unity's components", .{});
+        changes.appendSlice(gpa, n.changes.items) catch sdk.log.write(.warn, "Out of memory for Unity's components", .{});
         lock.unlock(io);
         if (!@atomicRmw(bool, &working, .Xchg, true, .acq_rel)) {
             if (making.table == null or !making.start(.init(&making, make))) @atomicStore(bool, &working, false, .release);
@@ -736,7 +728,7 @@ fn prune() void {
     var gone: std.ArrayList(u64) = .empty;
     defer gone.deinit(gpa);
     var each = doomed.iterator();
-    while (each.next()) |e| if (!Engine.stillIs(e.value_ptr.*, e.key_ptr.*)) gone.append(gpa, e.key_ptr.*) catch return;
+    while (each.next()) |e| if (!e.value_ptr.stillIs(e.key_ptr.*)) gone.append(gpa, e.key_ptr.*) catch return;
     for (gone.items) |id| _ = doomed.remove(id);
     doomed_after = doomed.count();
 }
@@ -769,7 +761,7 @@ fn has(node: *const Node, role: Role) usize {
     return n;
 }
 
-/// A Unity camera, its GameObject's entity, and what it draws to.
+/// A Unity camera, its GameObject's entity, and its Transform.
 pub const Viewer = struct { id: u64, camera: Handle, entity: W.EntityId, transform: Handle, transform_id: u64 };
 
 /// Every Unity camera there is, in `a`.
@@ -845,10 +837,10 @@ pub fn entityOfCamera(id: u64) ?W.EntityId {
 }
 
 /// Every Unity canvas there is, in `a`.
-pub fn allCanvases(a: std.mem.Allocator) error{OutOfMemory}![]Hud.Canvas {
+pub fn allCanvases(a: std.mem.Allocator) error{OutOfMemory}![]Engine.Object {
     lock.lockUncancelable(io);
     defer lock.unlock(io);
-    var out: std.ArrayList(Hud.Canvas) = .empty;
+    var out: std.ArrayList(Engine.Object) = .empty;
     for (canvases.keys()) |id| {
         const x = attached.get(id) orelse continue;
         try out.append(a, .{ .id = id, .handle = x.component });
@@ -879,17 +871,22 @@ pub fn under(inner: u64, outer: u64) bool {
 
 /// Whether it follows Unity's scene, which this Unity may not let it.
 pub fn following() bool {
-    return queue.table != null;
+    return rounds.table != null;
 }
 
-/// The entity's first Unity camera, and its Transform.
-pub fn cameraOf(entity: W.EntityId) ?struct { id: u64, camera: Handle, transform: Handle, transform_id: u64 } {
+/// The entity's first Unity camera, if it's still there.
+pub fn liveCamera(entity: W.EntityId) ?Viewer {
+    const c = cameraOf(entity) orelse return null;
+    return if (c.camera.stillIs(c.id)) c else null;
+}
+
+fn cameraOf(entity: W.EntityId) ?Viewer {
     const h = numberOf(entity) orelse return null;
     lock.lockUncancelable(io);
     defer lock.unlock(io);
     const node = nodes.get(h) orelse return null;
     for (node.attached.items) |c| if (attached.get(c)) |x| if (classes.items[x.class].role == .camera)
-        return .{ .id = c, .camera = x.component, .transform = node.transform, .transform_id = node.transform_id };
+        return .{ .id = c, .camera = x.component, .entity = entity, .transform = node.transform, .transform_id = node.transform_id };
     return null;
 }
 
@@ -950,18 +947,18 @@ fn make(_: *W.TaskGroup) void {
 fn makeFrom(class: *Class) void {
     class.failed = true;
     const outline = api.types().outline(source, class.name) catch |err|
-        return log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, log.explain(err) });
+        return sdk.log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, sdk.log.explain(err) });
     class.size = outline.size.get() orelse return;
     class.made = scene.make(class.name, source, class.name, .init(class, readMade), .none) catch |err|
-        return log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, log.explain(err) });
+        return sdk.log.write(.debug, "Can't make a component of {s}: {s}", .{ class.name, sdk.log.explain(err) });
     class.failed = false;
 }
 
 /// A copy of the entity's first Unity component of `class`.
 fn readMade(class: *Class, entity: W.EntityId, into: *anyopaque) bool {
     const found = componentOf(entity, class) orelse return false;
-    if (!Engine.stillIs(found.handle, found.id)) return false;
-    const object = Engine.pin(found.handle);
+    if (!found.isThere()) return false;
+    const object = found.handle.pin();
     defer object.release();
     if (object.at == 0) return false;
     api.memory().read(object.at, @as([*]u8, @ptrCast(into))[0..class.size]) catch return false;
@@ -1067,7 +1064,7 @@ fn hookAll(s: *Scene, given: W.Api, runtime: W.ManagedRuntime) void {
             if (added) {
                 const h = if (later) Slot.laters[i].hook else Slot.words[i].hook;
                 s.hooks.append(gpa, h) catch h.drop();
-            } else |err| log.write(.debug, "Can't hook {s}: {s}", .{ name, log.explain(err) });
+            } else |err| sdk.log.write(.debug, "Can't hook {s}: {s}", .{ name, sdk.log.explain(err) });
         }
     }
 }
@@ -1090,8 +1087,7 @@ fn seenOf(i: usize, given: usize) Seen {
 }
 
 fn ofObject(object: usize) Seen {
-    const h = Engine.handleOf(object);
-    return .{ .id = Engine.idOf(h), .handle = h };
+    return .of(.ofObject(object));
 }
 
 /// A destroyed object, read before it's gone, as its id may be read from its native object.
@@ -1109,8 +1105,8 @@ fn seen(i: usize, first: usize, got: usize, gone: Seen) void {
     if (saw == .enable and Camera.isTurning()) return;
     if ((saw == .view or saw == .enable) and !showsView(i, site.name.slice(), first)) return;
     defer wake();
-    events();
-    defer eventsDone();
+    events_lock.lockUncancelable(io);
+    defer events_lock.unlock(io);
     switch (saw) {
         .loaded => {
             crawlAsked("a scene was loaded");
@@ -1174,66 +1170,50 @@ fn crawlAsked(why: []const u8) void {
     crawl_why = why;
 }
 
-fn events() void {
-    while (@cmpxchgWeak(u32, &events_lock, 0, 1, .acquire, .monotonic) != null) {}
-}
-
-fn eventsDone() void {
-    @atomicStore(u32, &events_lock, 0, .release);
-}
-
 // Unity's calls, through what plugins declare
-
-pub fn handle(p: ?*anyopaque) Handle {
-    return @fromBackingInt(@as(u64, @intFromPtr(p)));
-}
-
-pub fn ptr(comptime T: type, h: Handle) *T {
-    return @ptrFromInt(@as(usize, @intCast(@backingInt(h))));
-}
 
 /// Its handle, found by its id if the hook only had a native object.
 fn resolve(x: Seen) Handle {
     if (x.handle != .none or x.id == 0) return x.handle;
     const f = Declared.fromInstanceId_find() orelse return .none;
-    return handle(f(@bitCast(@as(u32, @truncate(x.id)))));
+    return Handle.of(f(@bitCast(@as(u32, @truncate(x.id)))));
 }
 
 /// Every object of `class` in Unity's scenes, inactive ones too, added to `out`.
 pub fn every(a: std.mem.Allocator, class: []const u8, out: *std.ArrayList(Handle)) error{OutOfMemory}!void {
     const found = if (U.Object.FindObjectsByType_find()) |f| f(.from(class), .Include, .None) else if (U.Object.FindObjectsOfType_find()) |f| f(.from(class), true) else return;
     try out.ensureUnusedCapacity(a, found.slice().len);
-    for (found.slice()) |o| out.appendAssumeCapacity(handle(o));
+    for (found.slice()) |o| out.appendAssumeCapacity(Handle.of(o));
 }
 
 fn transformOf(object: Handle) Handle {
-    return handle(U.GameObject.get_transform(ptr(U.GameObject, object)));
+    return Handle.of(object.as(U.GameObject).get_transform());
 }
 
 fn gameObjectOf(component: Handle) Handle {
-    return handle(U.Component.get_gameObject(ptr(U.Component, component)));
+    return Handle.of(component.as(U.Component).get_gameObject());
 }
 
 /// Its scene's handle, or 0 if it can't be told.
 fn sceneOf(object: Handle) i32 {
     const f = Declared.sceneOf_find() orelse return 0;
-    return f(ptr(U.GameObject, object)).handle;
+    return f(object.as(U.GameObject)).handle;
 }
 
 /// A copy, in `gpa`.
 fn nameOf(object: Handle) error{OutOfMemory}![]const u8 {
     const f = U.Object.get_name_find() orelse return "";
-    const text = f(ptr(U.Object, object)).slice();
+    const text = f(object.as(U.Object)).slice();
     if (text.len == 0) return "";
     return gpa.dupe(u8, text);
 }
 
 /// Its parent Transform's GameObject's id, or 0 at the top.
 fn parentOf(transform: Handle) u64 {
-    const p = handle(U.Transform.get_parent(ptr(U.Transform, transform)));
+    const p = Handle.of(transform.as(U.Transform).get_parent());
     if (p == .none) return 0;
-    if (by_transform.get(Engine.idOf(p))) |id| return id;
-    return Engine.idOf(gameObjectOf(p));
+    if (by_transform.get(p.id())) |id| return id;
+    return gameObjectOf(p).id();
 }
 
 /// The highest GameObject above `object`, or itself, that isn't known.
@@ -1241,10 +1221,10 @@ fn unknownTop(object: Handle) Handle {
     var top = object;
     var t = transformOf(object);
     while (t != .none) {
-        const p = handle(U.Transform.get_parent(ptr(U.Transform, t)));
+        const p = Handle.of(t.as(U.Transform).get_parent());
         if (p == .none) break;
         const o = gameObjectOf(p);
-        if (o == .none or nodes.contains(Engine.idOf(o))) break;
+        if (o == .none or nodes.contains(o.id())) break;
         top = o;
         t = p;
     }
@@ -1257,7 +1237,8 @@ fn freeName(name: []const u8) void {
 
 // Wraith's components
 
-fn numberOf(entity: W.EntityId) ?u64 {
+/// Its GameObject's id.
+pub fn numberOf(entity: W.EntityId) ?u64 {
     const h = scene.fromId(entity) orelse return null;
     return switch (h.get() orelse return null) {
         .number => |x| x,
@@ -1270,12 +1251,6 @@ fn nodeOf(entity: W.EntityId) ?Node {
     lock.lockUncancelable(io);
     defer lock.unlock(io);
     return nodes.get(h);
-}
-
-/// Unity's is Wraith's: Y up, +Z ahead, left-handed, in metres.
-fn readWorld(_: W.EntityId, into: *W.World) bool {
-    into.* = .{};
-    return true;
 }
 
 fn readName(entity: W.EntityId, into: *W.Name) bool {
@@ -1291,20 +1266,21 @@ fn readParent(entity: W.EntityId, into: *W.Parent) bool {
     return true;
 }
 
-/// Only on the main thread.
-fn transformFor(entity: W.EntityId) ?*U.Transform {
-    if (std.Thread.getCurrentId() != main_id) return null;
-    return ptr(U.Transform, liveTransform(entity) orelse return null);
+/// Whether this is Unity's main thread.
+pub fn isMain() bool {
+    return std.Thread.getCurrentId() == main_id;
 }
 
-fn liveTransform(entity: W.EntityId) ?Handle {
+/// Only on the main thread.
+fn transformFor(entity: W.EntityId) ?*U.Transform {
+    if (!isMain()) return null;
     const node = nodeOf(entity) orelse return null;
-    return if (Engine.stillIs(node.transform, node.transform_id)) node.transform else null;
+    return if (node.transform.stillIs(node.transform_id)) node.transform.as(U.Transform) else null;
 }
 
 /// The box around its meshes, in the world, as trails and particles can reach anywhere. Only on the main thread.
 fn readBounds(entity: W.EntityId, into: *W.Bounds) bool {
-    if (std.Thread.getCurrentId() != main_id) return false;
+    if (!isMain()) return false;
     const f = U.Renderer.get_bounds_find() orelse return false;
     const h = numberOf(entity) orelse return false;
     lock.lockUncancelable(io);
@@ -1313,8 +1289,8 @@ fn readBounds(entity: W.EntityId, into: *W.Bounds) bool {
     var any = false;
     for (node.attached.items) |c| {
         const x = attached.get(c) orelse continue;
-        if (classes.items[x.class].role != .mesh or !Engine.stillIs(x.component, c)) continue;
-        const box = f(ptr(U.Renderer, x.component));
+        if (classes.items[x.class].role != .mesh or !x.component.stillIs(c)) continue;
+        const box = f(x.component.as(U.Renderer));
         const min = box.center.sub(box.extents).cast(f64);
         const max = box.center.add(box.extents).cast(f64);
         into.* = if (any) .{ .min = into.min.min(min), .max = into.max.max(max) } else .{ .min = min, .max = max };

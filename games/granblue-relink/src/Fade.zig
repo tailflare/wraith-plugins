@@ -1,4 +1,4 @@
-//! Keeps characters from fading near the camera. Each frame's fade job hears it's off, and the game's setting stays as it is.
+//! Keeps characters from fading near the camera, by telling each frame's fade job it's off. The game's setting isn't changed.
 
 const wraith = @import("wraith");
 const Relink = @import("granbluerelink").GranblueRelink;
@@ -18,7 +18,7 @@ pub fn attach(f: *Fade, given: W.Api) void {
 
 /// Turns it off too.
 pub fn detach(f: *Fade) void {
-    if (f.attached.table != null) f.attached.drop();
+    f.attached.drop();
     f.attached = .none;
 }
 

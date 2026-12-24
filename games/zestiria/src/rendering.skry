@@ -1,0 +1,79 @@
+namespace Zestiria;
+use Wraith;
+
+enum CharacterShadows {
+    /// 64 or 128 across.
+    [Label("Game's own")]
+    game,
+
+    [Label("256")]
+    x256,
+
+    [Label("512")]
+    x512,
+
+    [Label("1024")]
+    x1024,
+}
+
+enum SceneShadows {
+    /// 512 to 2048 across, by its own shadow setting.
+    [Label("Game's own")]
+    game,
+
+    [Label("4096")]
+    x4096,
+
+    /// Takes a lot of video memory.
+    [Label("8192")]
+    x8192,
+}
+
+enum Effects {
+    /// 512 by 256.
+    [Label("Game's own")]
+    game,
+
+    [Label("Half the screen's")]
+    half,
+
+    [Label("The screen's")]
+    full,
+}
+
+[Saved] struct Rendering {
+    /// How sharp the shadows on characters are.
+    [Label("Character shadows")]
+    character_shadows: CharacterShadows = game,
+
+    /// How sharp the shadows on the world are.
+    [Label("World shadows")]
+    scene_shadows: SceneShadows = game,
+
+    /// The resolution of the blurred copy of the screen.
+    [Label("Blur and glow")]
+    effects: Effects = game,
+}
+
+/// Makes what the game draws into: `(target, width, height, flags)`, all on the stack.
+[At(Sig("E8 ?? ?? ?? ?? D9 47 ?? 8A 4F", Rip))]
+static makeTarget: u8;
+
+/// How far across the world's shadow map is. Shaders are given it.
+[At(Sig("89 3D ?? ?? ?? ?? EB ?? 8B 3D", Abs))]
+static shadow_size: u32;
+
+/// Set to have every target made again as the next frame starts.
+[At(Sig("C6 05 ?? ?? ?? ?? ?? A1 ?? ?? ?? ?? F7 D8 1B C0 23 05 ?? ?? ?? ?? 83 F8 ?? 0F 94 C0 0F B6 C8 51 E8 ?? ?? ?? ?? E8", Abs))]
+static remake: bool;
+
+/// One the game makes as it starts, or 0 before.
+[At(Sig("56 57 8B 3D ?? ?? ?? ?? 33 F6 3B FE", Add(2), Abs))]
+static screen_target: u32;
+
+/// The screen's height, then its width.
+[At(Sig("A3 ?? ?? ?? ?? A3 ?? ?? ?? ?? A3 ?? ?? ?? ?? 0F B6 C2", Abs))]
+struct Screen {
+    [Offset(0x0)] height: u32,
+    [Offset(0x4)] width: u32,
+}

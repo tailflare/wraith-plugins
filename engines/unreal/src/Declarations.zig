@@ -1,18 +1,17 @@
 //! Unreal's classes, structs and enums as `Wraith.TypeSource`, from the reflection.
 
 const std = @import("std");
-const log = @import("log.zig");
+const sdk = @import("wraith_sdk");
 const Loop = @import("Loop.zig");
 const rt = @import("skry_rt_zig");
-const memory = @import("memory.zig");
 const Reflection = @import("Reflection.zig");
 const Strings = @import("Strings.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
 const W = wraith.Wraith;
 
-const gpa = memory.allocator;
-const io = @import("io.zig").io;
+const gpa = sdk.allocator;
+const io = sdk.io;
 const P = @import("Mem.zig").ptr_size;
 const TArray = Reflection.TArray;
 const Allocator = std.mem.Allocator;
@@ -54,7 +53,7 @@ pub fn start(d: *Declarations, api: W.Api, ue: *const Reflection) void {
     ue.findIn("/Script/CoreUObject", &.{ "Class", "ScriptStruct", "Enum", "Function" }, &found);
     d.core = .{ .class = found[0], .script_struct = found[1], .enumeration = found[2], .function = found[3] };
     d.offer = api.types().offer(.from(d));
-    if (d.offer.table == null) log.write(.err, "Can't offer Unreal's types as `ue`, maybe as another source has that id", .{});
+    if (d.offer.table == null) sdk.log.write(.err, "Can't offer Unreal's types as `ue`, maybe as another source has that id", .{});
 }
 
 /// Its classes changed, so Wraith asks again.
@@ -64,8 +63,7 @@ pub fn changed(d: *Declarations) void {
 
 /// Waits for running calls.
 pub fn stop(d: *Declarations) void {
-    if (d.offer.table != null) d.offer.drop();
-    d.offer = .none;
+    sdk.drop(&d.offer);
     var keys = d.named.keyIterator();
     while (keys.next()) |k| gpa.free(k.*);
     d.named.clearAndFree(gpa);
@@ -101,11 +99,8 @@ const Sort = enum { class, structure, enumeration, other };
 
 fn sortOf(d: *const Declarations, obj: usize) Sort {
     const ue = d.ue.?;
-    var at = ue.classOf(obj);
-    var depth: usize = 0;
-    while (at) |c| : (at = ue.superOf(c)) {
-        depth += 1;
-        if (depth > 64) break;
+    var supers = ue.supersOf(ue.classOf(obj));
+    while (supers.next()) |c| {
         if (c == d.core.class) return .class;
         if (c == d.core.script_struct) return .structure;
         if (c == d.core.enumeration) return .enumeration;
@@ -166,7 +161,7 @@ fn listIn(d: *Declarations) error{OutOfMemory}!skry.ConstSlice(W.Declared) {
     }
     for (0..ue.objects.count()) |i| {
         const obj = ue.objects.get(i) orelse continue;
-        if (ue.flagsOf(obj) & (Reflection.class_default | 0x20) != 0) continue;
+        if (ue.flagsOf(obj) & Reflection.template != 0) continue;
         const sort = d.sortOf(obj);
         if (sort == .other) continue;
         const name = try declaredName(ue, a, obj) orelse continue;
@@ -218,11 +213,8 @@ fn objectNamed(d: *Declarations, name: []const u8) ?usize {
 pub fn know(d: *Declarations, class: usize) error{OutOfMemory}!bool {
     const ue = d.ue orelse return false;
     if (!ue.objects.isObject(class)) return false;
-    var at: ?usize = class;
-    var depth: usize = 0;
-    while (at) |c| : (at = ue.superOf(c)) {
-        depth += 1;
-        if (depth > 64) break;
+    var supers = ue.supersOf(class);
+    while (supers.next()) |c| {
         const name = try declaredName(ue, gpa, c) orelse return false;
         d.lock.lockUncancelable(io);
         defer d.lock.unlock(io);
@@ -398,8 +390,8 @@ fn functionRows(d: *Declarations, a: Allocator, class: usize, type_name: []const
     while (func) |f| : (func = ue.mem.ptr(f + ue.layout.field_next)) {
         n += 1;
         if (n > 1 << 16) break;
-        // Before 4.25 properties are in the same list
-        if (!isFunction(d, f)) continue;
+        // Before 4.25 properties are in the same list. A delegate's signature is a subclass
+        if (!ue.derives(f, d.core.function)) continue;
         const name = try a.dupe(u8, ue.nameOf(f, &buf) orelse continue);
         const flags = ue.mem.read(u32, f + flags_at) orelse 0;
         const count = ue.mem.read(u8, f + flags_at + 4) orelse 0;
@@ -436,19 +428,6 @@ fn functionRows(d: *Declarations, a: Allocator, class: usize, type_name: []const
         }
         try rows.append(a, x);
     }
-}
-
-/// A subclass of Function, like a delegate's signature.
-fn isFunction(d: *const Declarations, f: usize) bool {
-    const ue = d.ue.?;
-    var at = ue.classOf(f);
-    var depth: usize = 0;
-    while (at) |c| : (at = ue.superOf(c)) {
-        depth += 1;
-        if (depth > 16) return false;
-        if (c == d.core.function) return true;
-    }
-    return false;
 }
 
 /// An enum's names and values, `EFoo::Bar` as `Bar`.
@@ -517,7 +496,7 @@ pub fn call(d: *Declarations, name: []const u8, args: []const skry.String) Given
 }
 
 fn explain(err: W.TypeError.Error, comptime format: []const u8, args: anytype) W.TypeError.Error {
-    return rt.explain(log.api.runtime(), err, format, args);
+    return rt.explain(sdk.api.runtime(), err, format, args);
 }
 
 fn callIn(d: *Declarations, name: []const u8, args: []const skry.String) W.TypeError.Error!skry.String {

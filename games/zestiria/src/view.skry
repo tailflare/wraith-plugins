@@ -1,0 +1,24 @@
+namespace Zestiria;
+use Wraith;
+
+[Saved] struct View {
+    /// How much is seen as you play. Cutscenes and menus stay as they're made.
+    [Label("Field of view"), Range(70, 160), Step(5), Unit("%")]
+    field_of_view: u32 = 100,
+}
+
+/// NTS::Graphic::CCameraPerspective
+struct Camera {
+    /// The picture's width for its height.
+    [Offset(0xC)] aspect: f32,
+
+    /// Up and down, in radians.
+    [Offset(0x10)] fov: f32,
+}
+
+/// The table of `Camera`.
+[Virtual, Thiscall, At(Class("NTS::Graphic::CCameraPerspective"))]
+trait CameraCalls {
+    /// Makes its projection, from its field of view and aspect.
+    [Slot(2)] fn project() void;
+}

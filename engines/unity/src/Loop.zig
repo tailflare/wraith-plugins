@@ -1,8 +1,7 @@
 //! Provides `Update` from Unity's player loop, then `ReadScene` and `WriteCamera` around where it renders.
 
-const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Engine = @import("Engine.zig");
-const log = @import("log.zig");
 const skry = @import("skry").skry;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -13,9 +12,6 @@ const Declared = U.Loop;
 const Loop = @This();
 
 api: W.Api = .none,
-phase: W.ProvidedPhase = .none,
-reading: W.ProvidedPhase = .none,
-writing: W.ProvidedPhase = .none,
 
 /// Has the scene read in `ReadScene`.
 reads: Skry.Owned = .none,
@@ -24,16 +20,17 @@ hooks: [3]W.Hook = @splat(.none),
 
 /// A player loop step's native function.
 const Step = fn () callconv(.c) void;
-const PreCull = @typeInfo(Declared.fireOnPreCull_fn).pointer.child;
-const BeginCamera = @typeInfo(Declared.beginCameraRendering_fn).pointer.child;
 
-/// There before the detours' first calls.
-var provided: W.ProvidedPhase = .none;
+const PreCull = sdk.hooks.FnOf(@TypeOf(Declared.fireOnPreCull_find()));
+const BeginCamera = sdk.hooks.FnOf(@TypeOf(Declared.beginCameraRendering_find()));
 
-/// None if there's nothing to hook, so they follow `Update`.
-var provided_reading: W.ProvidedPhase = .none;
+/// `Update`, there before the detours' first calls.
+var updating: W.ProvidedPhase = .none;
 
-var provided_writing: W.ProvidedPhase = .none;
+/// `ReadScene` and `WriteCamera`. None if there's nothing to hook, so they follow `Update`.
+var reading: W.ProvidedPhase = .none;
+
+var writing: W.ProvidedPhase = .none;
 
 /// Each step's hook, then the cameras', there before their detours' first calls.
 var steps: [3]W.Detour(Step) = undefined;
@@ -55,31 +52,32 @@ var last_frame: i32 = -1;
 pub fn start(l: *Loop, given: W.Api) void {
     l.api = given;
     const phases = given.phases();
-    l.phase = phases.provide(W.Update);
-    if (l.phase.table == null) return;
-    provided = l.phase;
+    updating = phases.provide(W.Update);
+    if (updating.table == null) return;
     l.reads = given.scene().readIn(U.ReadScene, .on);
-    l.reading = phases.provide(U.ReadScene);
-    provided_reading = l.reading;
-    l.writing = phases.provide(U.WriteCamera);
-    provided_writing = l.writing;
-    if (l.hookSteps()) return else |err| log.write(.info, "No player loop to hook ({s}), so plugins' updates go with the first camera's render", .{log.explain(err)});
-    l.unprovide();
+    reading = phases.provide(U.ReadScene);
+    writing = phases.provide(U.WriteCamera);
+    if (l.hookSteps()) return else |err| sdk.log.write(.info, "No player loop to hook ({s}), so plugins' updates go with the first camera's render", .{sdk.log.explain(err)});
+    // One step can be hooked without the other
+    l.unhook();
+    unprovide();
     l.hookCameras() catch |err| {
-        log.write(.err, "Nowhere to hook Unity's updates, so plugins' updates go between frames: {s}", .{log.explain(err)});
+        sdk.log.write(.err, "Nowhere to hook Unity's updates, so plugins' updates go between frames: {s}", .{sdk.log.explain(err)});
         l.stop();
     };
 }
 
 /// Waits for the current frame's calls.
 pub fn stop(l: *Loop) void {
-    for (l.hooks) |h| if (h.table != null) h.drop();
-    if (l.reads.table != null) l.reads.drop();
-    for ([_]W.ProvidedPhase{ l.phase, l.reading, l.writing }) |x| if (x.table != null) x.drop();
-    provided = .none;
-    provided_reading = .none;
-    provided_writing = .none;
+    l.unhook();
+    sdk.drop(&l.reads);
+    sdk.drop(&updating);
+    unprovide();
     l.* = .{};
+}
+
+fn unhook(l: *Loop) void {
+    for (&l.hooks) |*h| sdk.drop(h);
 }
 
 /// Has a camera's edits on while it's drawn, by `write` or its `Maps`. Without a `WriteCamera`, till the next update.
@@ -96,7 +94,7 @@ pub fn applyDrawn(map: anytype, comptime write: anytype) W.SceneError.Error!void
 
 /// Whether `WriteCamera` runs.
 pub fn draws() bool {
-    return provided_writing.table != null;
+    return writing.table != null;
 }
 
 /// Runs `on` as cameras are about to be drawn, and `off` once they are.
@@ -127,16 +125,16 @@ fn hookSteps(l: *Loop) !void {
     l.hooks[1] = try l.hookStep(end.update, ended, &steps[1]);
     if (render) |r| if (!renders_at_end) {
         if (l.hookStep(r.update, rendered, &steps[2])) |h| l.hooks[2] = h else |err| {
-            log.write(.warn, "Can't hook {s}, so cameras are steered after updates: {s}", .{ r.name, log.explain(err) });
-            l.unprovide();
+            sdk.log.write(.warn, "Can't hook {s}, so cameras are steered after updates: {s}", .{ r.name, sdk.log.explain(err) });
+            unprovide();
         }
     };
-    if (render == null) l.unprovide();
+    if (render == null) unprovide();
     if (begin) |s| {
         l.hooks[0] = try l.hookStep(s.update, began, &steps[0]);
-        log.write(.info, "Unity's updates come from its player loop, from after {s} till before {s}", .{ s.name, end.name });
+        sdk.log.write(.info, "Unity's updates come from its player loop, from after {s} till before {s}", .{ s.name, end.name });
     } else {
-        log.write(.info, "Unity's updates come from its player loop, just before {s}", .{end.name});
+        sdk.log.write(.info, "Unity's updates come from its player loop, just before {s}", .{end.name});
     }
 }
 
@@ -170,13 +168,9 @@ fn hookStep(l: *Loop, update_function: usize, comptime detour: Step, into: *W.De
 }
 
 /// Without a step to provide them at.
-fn unprovide(l: *Loop) void {
-    if (l.reading.table != null) l.reading.drop();
-    l.reading = .none;
-    provided_reading = .none;
-    if (l.writing.table != null) l.writing.drop();
-    l.writing = .none;
-    provided_writing = .none;
+fn unprovide() void {
+    sdk.drop(&reading);
+    sdk.drop(&writing);
 }
 
 fn executable(mem: W.Memory, at: usize) bool {
@@ -186,12 +180,12 @@ fn executable(mem: W.Memory, at: usize) bool {
 
 fn began() callconv(.c) void {
     steps[0].original();
-    provided.begin();
+    updating.begin();
 }
 
 fn ended() callconv(.c) void {
-    if (together) provided.begin();
-    provided.end();
+    if (together) updating.begin();
+    updating.end();
     if (renders_at_end) return draw(steps[1].original);
     steps[1].original();
 }
@@ -202,12 +196,12 @@ fn rendered() callconv(.c) void {
 
 /// Every camera's drawn in `step`, so the game's code never sees them moved.
 fn draw(step: *const Step) void {
-    if (provided_writing.table != null) provided_writing.begin();
-    defer if (provided_writing.table != null) provided_writing.end();
+    if (writing.table != null) writing.begin();
+    defer if (writing.table != null) writing.end();
     // Once their edits are on
-    if (provided_reading.table != null) {
-        provided_reading.begin();
-        provided_reading.end();
+    if (reading.table != null) {
+        reading.begin();
+        reading.end();
     }
     step();
 }
@@ -217,10 +211,10 @@ fn hookCameras(l: *Loop) !void {
     frame_count = Declared.frameCount_find() orelse return error.NotFound;
     const hooks = l.api.hooks();
     if (Declared.fireOnPreCull_find()) |at| {
-        if (hooks.add(PreCull, at, .from(preCull), &pre_cull, .{ .direct = true })) l.hooks[0] = pre_cull.hook else |err| log.write(.warn, "Can't hook Camera.FireOnPreCull: {s}", .{log.explain(err)});
+        if (hooks.add(PreCull, at, .from(preCull), &pre_cull, .{ .direct = true })) l.hooks[0] = pre_cull.hook else |err| sdk.log.write(.warn, "Can't hook Camera.FireOnPreCull: {s}", .{sdk.log.explain(err)});
     }
     if (Declared.beginCameraRendering_find()) |at| {
-        if (hooks.add(BeginCamera, at, .from(beginCamera), &begin_camera, .{ .direct = true })) l.hooks[1] = begin_camera.hook else |err| log.write(.warn, "Can't hook RenderPipelineManager.BeginCameraRendering: {s}", .{log.explain(err)});
+        if (hooks.add(BeginCamera, at, .from(beginCamera), &begin_camera, .{ .direct = true })) l.hooks[1] = begin_camera.hook else |err| sdk.log.write(.warn, "Can't hook RenderPipelineManager.BeginCameraRendering: {s}", .{sdk.log.explain(err)});
     }
     if (l.hooks[0].table == null and l.hooks[1].table == null) return error.NotFound;
 }
@@ -240,6 +234,6 @@ fn newFrame() void {
     const frame = frame_count.?();
     if (frame == last_frame) return;
     last_frame = frame;
-    provided.begin();
-    provided.end();
+    updating.begin();
+    updating.end();
 }

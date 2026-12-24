@@ -2,7 +2,7 @@
     .name = .examplezig,
     .version = "0.0.0",
     .fingerprint = 0xc8812a0fb1f8fcf,
-    .minimum_zig_version = "0.18.0-dev.1936+475c4cee8",
+    .minimum_zig_version = "0.18.0-dev.2015+515fccac4",
     .dependencies = .{
         .wraith = .{ .path = ".wraith/zig" },
     },

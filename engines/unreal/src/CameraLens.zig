@@ -1,8 +1,7 @@
 //! `CameraLens`: how the camera that's drawn sees, in the view the engine's making.
 
 const std = @import("std");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
+const sdk = @import("wraith_sdk");
 const Loop = @import("Loop.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
@@ -10,7 +9,7 @@ const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
-const gpa = memory.allocator;
+const gpa = sdk.allocator;
 const View = U.MinimalViewInfo;
 const Lens = U.CameraLens;
 
@@ -60,7 +59,7 @@ pub fn start(scene: W.Scene) void {
     const lenses = scene.components(Lens);
     map = lenses.map(.from(read));
     if (map.table == null) return;
-    follow() catch |err| log.write(.warn, "The camera's lens can't be changed: {s}", .{log.explain(err)});
+    follow() catch |err| sdk.log.write(.warn, "The camera's lens can't be changed: {s}", .{sdk.log.explain(err)});
     if (!has_ortho) lacking = lenses.lacks(&.{ .from("orthographic"), .from("width") });
     if (!has_near) lacking = lenses.lacks(&.{skry.String.from("nearClip")});
     @atomicStore(bool, &ready, true, .release);
@@ -77,10 +76,8 @@ pub fn add(entity: W.EntityId) void {
 
 pub fn stop() void {
     @atomicStore(bool, &ready, false, .release);
-    if (map.table != null) map.drop();
-    map = .none;
-    if (lacking.table != null) lacking.drop();
-    lacking = .none;
+    sdk.drop(&map);
+    sdk.drop(&lacking);
     edits.clearAndFree(gpa);
     drawn = null;
     put = null;

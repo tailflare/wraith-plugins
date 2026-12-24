@@ -6,11 +6,13 @@ use Wraith;
 struct Actor {
     /// Its speed. Null for things that use the world's, like most of the stage.
     [Offset(0x00)] rate: ?*SlowRate,
+
     [Offset(0x08)] name: [0x20]u8,
     [Offset(0x28)] nameLength: u64,
 
     /// 2 while it's leaving, and 1 once it can be freed.
     [Offset(0x30)] flags: u32,
+
     [Offset(0x50)] resource: ?*Resource,
     [Offset(0x70)] behavior: ?*Behavior,
 
@@ -54,6 +56,7 @@ fn freeActor(actor: *Actor) void;
 struct ActorHandle {
     /// One more than where it is in the table, 0 for none.
     index: u32,
+
     actor: ?*Actor,
 
     /// Another once something else is there.

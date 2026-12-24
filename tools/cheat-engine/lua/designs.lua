@@ -84,7 +84,7 @@ function set(o, one, form)
     if not ok then wraith:log():write("warn", ("%s's %s: %s"):format(form.Name, one[1], why)) end
 end
 
---- What needs the rest first: other parts of the form, handlers, and what's kept within limits.
+--- What needs the rest first: other parts of the form, handlers, and what has limits.
 local late = { Position = true, ItemIndex = true, TabIndex = true, ActivePageIndex = true, Checked = true, State = true, Visible = true }
 local function is_late(one) return late[one[1]] or one[1]:find("^On%u") or one.name and rawget(_G, one.name) == nil end
 

@@ -1,13 +1,11 @@
 //! Characters, skinned meshes sharing a skeleton, animated, posed and blended after the game's update.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Engine = @import("Engine.zig");
 const Listing = @import("Listing.zig");
 const Scene = @import("Scene.zig");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
 const wraith = @import("wraith");
-const skry = @import("skry").skry;
 const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -16,8 +14,8 @@ const Handle = Engine.Handle;
 const Mat4d = @FieldType(W.Camera, "view");
 const Vec3d = @FieldType(W.Transform, "position");
 const Quatd = @FieldType(W.Transform, "rotation");
-const gpa = memory.allocator;
-const io = @import("io.zig").io;
+const gpa = sdk.allocator;
+const io = sdk.io;
 
 /// How far up from a bone it looks for the rest of its skeleton.
 const most_climbed = 64;
@@ -27,7 +25,7 @@ const unity_weight = 100;
 
 var api: W.Api = .none;
 var scene: W.Scene = .none;
-var maps: [7]Skry.Owned = @splat(.none);
+var maps: [5]Skry.Owned = @splat(.none);
 var applied: Skry.Owned = .none;
 
 /// Plays clips each update, while any entity has an override. Under `holding`, which `update` never takes.
@@ -36,7 +34,7 @@ var each_update: Skry.Owned = .none;
 var holding: std.Io.Mutex = .init;
 
 /// Finds the characters again, between edits.
-var finding: Skry.Queue = .none;
+var finding: W.AskedWork = .none;
 
 /// Characters by entity, and those playing clips, under `lock`. Only Unity's main thread changes `characters`.
 var lock: std.Io.Mutex = .init;
@@ -70,21 +68,120 @@ const Character = struct {
     shapes: []W.BlendShape = &.{},
 
     /// Its Animator's GameObject, which the clips' paths start from.
-    animator: ?Object = null,
+    animator: ?Engine.Object = null,
 
     clips: []W.AnimationClip = &.{},
 
     /// Each clip's, in order.
-    clip_objects: []Object = &.{},
+    clip_objects: []Engine.Object = &.{},
 
     fn destroy(c: *Character) void {
         c.arena.deinit();
         gpa.destroy(c);
     }
-};
 
-/// A Unity object, and its id.
-const Object = struct { handle: Handle, id: u64 };
+    /// Unity's clips play on the whole body, without blending.
+    fn sample(c: *Character, play: W.AnimationPlay) void {
+        const object = c.animator orelse return;
+        if (!object.handle.stillIs(object.id)) {
+            lost();
+            return;
+        }
+        for (c.clips, c.clip_objects) |clip, x| {
+            if (clip.id != play.clip) continue;
+            if (!x.handle.stillIs(x.id)) {
+                lost();
+                return;
+            }
+            return U.AnimationClip.SampleAnimation(object.handle.as(U.GameObject), x.handle.as(U.AnimationClip), @floatCast(scene.played(c.entity, play)), 0);
+        }
+    }
+
+    /// Its Animator's, each once.
+    fn findClips(c: *Character) !void {
+        if (!canAnimate()) return;
+        const found = Scene.animatorOf(c.entity) orelse return;
+        if (!found.animator.stillIs(found.id)) return;
+        const controller = found.animator.as(U.Animator).get_runtimeAnimatorController() orelse return;
+        const a = c.arena.allocator();
+        const parts = scene.components(W.AnimationClips);
+        var clips: std.ArrayList(W.AnimationClip) = .empty;
+        var objects: std.ArrayList(Engine.Object) = .empty;
+        for (U.RuntimeAnimatorController.get_animationClips(controller).slice()) |clip| {
+            const name = try a.dupe(u8, U.Object.get_name(@ptrCast(clip)).slice());
+            const seen = for (clips.items) |x| {
+                if (std.mem.eql(u8, x.name.slice(), name)) break true;
+            } else false;
+            if (seen or name.len == 0) continue;
+            try clips.append(a, .{
+                .id = parts.addPart(c.entity, .of(.{ .text = .from(name) })),
+                .name = .from(name),
+                .length = U.AnimationClip.get_length(clip),
+                .loops = if (U.Motion.get_isLooping_find() != null) U.Motion.get_isLooping(@ptrCast(clip)) else false,
+            });
+            try objects.append(a, .of(.of(clip)));
+        }
+        c.animator = .of(found.object);
+        c.clips = clips.items;
+        c.clip_objects = objects.items;
+    }
+
+    /// Its meshes' blend shapes, each mesh's in a row.
+    fn findShapes(c: *Character, meshes: []const *const Mesh) !void {
+        if (U.SkinnedMeshRenderer.get_sharedMesh_find() == null or U.Mesh.get_blendShapeCount_find() == null or U.Mesh.GetBlendShapeName_find() == null) return;
+        const a = c.arena.allocator();
+        const parts = scene.components(W.BlendShapes);
+        var renderers: std.ArrayList(Renderer) = .empty;
+        var shapes: std.ArrayList(W.BlendShape) = .empty;
+        for (meshes) |m| {
+            if (!m.skin.component.stillIs(m.skin.id)) continue;
+            const mesh = m.skin.component.as(U.SkinnedMeshRenderer).get_sharedMesh() orelse continue;
+            const count: u32 = @intCast(@max(U.Mesh.get_blendShapeCount(mesh), 0));
+            if (count == 0) continue;
+            const name = try Scene.nameById(a, m.skin.object);
+            try renderers.append(a, .{ .component = m.skin.component, .id = m.skin.id, .first = @intCast(shapes.items.len), .count = count });
+            for (0..count) |j| {
+                const key = try std.fmt.allocPrint(a, "{d}/{d}", .{ m.skin.id, j });
+                try shapes.append(a, .{
+                    .id = parts.addPart(c.entity, .of(.{ .text = .from(key) })),
+                    .name = .from(try a.dupe(u8, U.Mesh.GetBlendShapeName(mesh, @intCast(j)).slice())),
+                    .mesh = .from(name),
+                });
+            }
+        }
+        c.renderers = renderers.items;
+        c.shapes = shapes.items;
+    }
+
+    /// Each node at rest relative to its parent, from its meshes' bind poses.
+    fn restOf(c: *const Character, a: std.mem.Allocator, meshes: []const *const Mesh) ![]?Mat4d {
+        const out = try a.alloc(?Mat4d, c.nodes.len);
+        @memset(out, null);
+        if (U.SkinnedMeshRenderer.get_sharedMesh_find() == null or U.Mesh.get_bindposes_find() == null or U.Transform.get_localPosition_find() == null) return out;
+        var bound: std.ArrayList(Bound) = .empty;
+        for (meshes) |m| if (try boundOf(a, m.skin)) |b| try bound.append(a, b);
+        if (bound.items.len == 0) return out;
+        const now = try a.alloc(Mat4d, c.nodes.len);
+        for (c.nodes, now) |node, *m| m.* = Local.read(node.transform).matrix();
+        for (out, 0..) |*r, i| r.* = c.restAt(bound.items, now, i);
+        return out;
+    }
+
+    /// Node `i` at rest relative to its parent, if a mesh has it and something skinned above it.
+    fn restAt(c: *const Character, bound: []const Bound, now: []const Mat4d, i: usize) ?Mat4d {
+        for (bound) |b| {
+            const bind = b.get(c.nodes[i].id) orelse continue;
+            // What's between it and the skinned one above, as it is now
+            var between: Mat4d = .identity;
+            var k = c.nodes[i].parent;
+            while (k) |at| : (k = c.nodes[at].parent) {
+                if (b.get(c.nodes[at].id)) |up| return bind.mul(between.mul(up).inverse() orelse break);
+                between = between.mul(now[at]);
+            }
+        }
+        return null;
+    }
+};
 
 /// A Transform in a skeleton, and its GameObject's id.
 const Node = struct { transform: Handle, id: u64, object: u64, parent: ?u32 };
@@ -99,15 +196,15 @@ const Local = struct {
     scale: Vec3d,
 
     fn read(t: Handle) Local {
-        const at = Scene.ptr(U.Transform, t);
-        return .{ .position = U.Transform.get_localPosition(at).cast(f64), .rotation = U.Transform.get_localRotation(at).cast(f64), .scale = U.Transform.get_localScale(at).cast(f64) };
+        const at = t.as(U.Transform);
+        return .{ .position = at.get_localPosition().cast(f64), .rotation = at.get_localRotation().cast(f64), .scale = at.get_localScale().cast(f64) };
     }
 
     fn write(l: Local, t: Handle) void {
-        const at = Scene.ptr(U.Transform, t);
-        U.Transform.set_localPosition(at, l.position.cast(f32));
-        U.Transform.set_localRotation(at, l.rotation.cast(f32));
-        U.Transform.set_localScale(at, l.scale.cast(f32));
+        const at = t.as(U.Transform);
+        at.set_localPosition(l.position.cast(f32));
+        at.set_localRotation(l.rotation.cast(f32));
+        at.set_localScale(l.scale.cast(f32));
     }
 
     fn matrix(l: Local) Mat4d {
@@ -128,7 +225,7 @@ const Local = struct {
 /// After Scene's started.
 pub fn start(given: W.Api) void {
     if (!Scene.following()) return;
-    if (U.SkinnedMeshRenderer.get_bones_find() == null) return log.write(.info, "This Unity can't list a mesh's bones, so nothing can be posed", .{});
+    if (U.SkinnedMeshRenderer.get_bones_find() == null) return sdk.log.write(.info, "This Unity can't list a mesh's bones, so nothing can be posed", .{});
     api = given;
     scene = given.scene();
     const poses = scene.components(W.Pose).map(.from(readPose));
@@ -138,29 +235,26 @@ pub fn start(given: W.Api) void {
         poses.asOwned(),
         scene.components(W.BlendShapes).map(.from(readShapes)).asOwned(),
         weights.asOwned(),
-        scene.components(W.Character).map(.from(readCharacter)).asOwned(),
-        scene.components(W.BoundsFromChildren).map(.from(readWhole)).asOwned(),
         scene.components(W.AnimationClips).map(.from(readClips)).asOwned(),
     };
-    finding = given.phases().queue(W.Update, .after);
+    finding = given.phases().whenAsked(W.Update, .after, .from(findAgain));
     const t = U.Transform;
     if (t.get_localPosition_find() != null and t.set_localPosition_find() != null and t.get_localRotation_find() != null and t.set_localRotation_find() != null and
         t.get_localScale_find() != null and t.set_localScale_find() != null and t.get_localToWorldMatrix_find() != null)
     {
         writeIn(poses, writePose);
-    } else log.write(.info, "This Unity can't set a transform's own position, rotation and scale, so nothing can be posed", .{});
+    } else sdk.log.write(.info, "This Unity can't set a transform's own position, rotation and scale, so nothing can be posed", .{});
     const r = U.SkinnedMeshRenderer;
     if (r.get_sharedMesh_find() != null and r.GetBlendShapeWeight_find() != null and r.SetBlendShapeWeight_find() != null and
         U.Mesh.get_blendShapeCount_find() != null and U.Mesh.GetBlendShapeName_find() != null)
     {
         writeIn(weights, writeWeights);
-    } else log.write(.info, "This Unity can't read blend shapes, so they can't be set", .{});
+    } else sdk.log.write(.info, "This Unity can't read blend shapes, so they can't be set", .{});
     if (canAnimate()) {
         applied = scene.components(W.AnimationOverride).apply(.from(animate));
-    } else log.write(.info, "This Unity can't list or sample an Animator's clips, so they can't be played", .{});
+    } else sdk.log.write(.info, "This Unity can't list or sample an Animator's clips, so they can't be played", .{});
     // Scene may have found its skinned meshes already
-    var nothing: u8 = 0;
-    onMain(&nothing, regroupNow) catch |err| log.write(.info, "Characters weren't found yet, as {s}", .{Listing.whyNot(err)});
+    given.tasks().within(W.Update, .after, .from(regroup)) catch |err| sdk.log.write(.info, "Characters weren't found yet, as {s}", .{Listing.whyNot(err)});
 }
 
 /// Over what's animated, and off before the next update.
@@ -170,31 +264,16 @@ fn writeIn(map: anytype, comptime work: anytype) void {
     map.rollback(W.Update, .before, .from(work)) catch {};
 }
 
-/// Through its own `api`, as Listing's may not have started.
-fn onMain(ctx: *u8, comptime work: fn (*u8) void) W.PhaseError.Error!void {
-    return api.tasks().within(W.Update, .after, .init(ctx, work));
-}
-
-fn regroupNow(_: *u8) void {
-    regroup();
-}
-
 /// Before Scene stops.
 pub fn stop() void {
-    if (applied.table != null) applied.drop();
-    applied = .none;
+    sdk.drop(&applied);
     {
         holding.lockUncancelable(io);
         defer holding.unlock(io);
-        if (each_update.table != null) each_update.drop();
-        each_update = .none;
+        sdk.drop(&each_update);
     }
-    for (&maps) |*x| {
-        if (x.table != null) x.drop();
-        x.* = .none;
-    }
-    if (finding.table != null) finding.drop();
-    finding = .none;
+    for (&maps) |*x| sdk.drop(x);
+    sdk.drop(&finding);
     for (characters.values()) |c| c.destroy();
     characters.deinit(gpa);
     characters = .empty;
@@ -217,30 +296,28 @@ fn animate(entity: W.EntityId, to: ?W.AnimationOverride) W.SceneError.Error!void
     const any = any: {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
-        if (to != null) animated.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to animate entity {d}", .{@backingInt(entity)}) else _ = animated.swapRemove(entity);
+        if (to != null) animated.put(gpa, entity, {}) catch sdk.log.write(.warn, "Out of memory to animate entity {d}", .{@backingInt(entity)}) else _ = animated.swapRemove(entity);
         break :any animated.count() > 0;
     };
     holding.lockUncancelable(io);
     defer holding.unlock(io);
-    if (any and each_update.table == null) each_update = api.phases().before(U.WriteBones, .from(animateAll)) else if (!any and each_update.table != null) {
-        each_update.drop();
-        each_update = .none;
-    }
+    if (any and each_update.table == null) each_update = api.phases().before(U.WriteBones, .from(animateAll)) else if (!any) sdk.drop(&each_update);
 }
 
 /// It's found again once no edits are on.
 fn lost() void {
     if (stale or finding.table == null) return;
-    stale = finding.post(.init(&finding, findAgain));
+    stale = true;
+    finding.ask();
 }
 
-fn findAgain(_: *Skry.Queue) void {
+fn findAgain() void {
     if (stale) regroup();
 }
 
 /// Once the game's animated, so posing goes on top. What the game animates puts it back.
 fn animateAll() void {
-    if (std.Thread.getCurrentId() != Scene.main_id) return;
+    if (!Scene.isMain()) return;
     entities.clearRetainingCapacity();
     {
         lock.lockUncancelable(io);
@@ -255,24 +332,7 @@ fn animateAll() void {
     for (entities.items) |e| {
         const c = characters.get(e) orelse continue;
         const o = overrides.read(v, e) orelse continue;
-        for (o.plays.slice()) |play| animateOne(c, play);
-    }
-}
-
-/// Unity's clips play on the whole body, without blending.
-fn animateOne(c: *Character, play: W.AnimationPlay) void {
-    const object = c.animator orelse return;
-    if (!Engine.stillIs(object.handle, object.id)) {
-        lost();
-        return;
-    }
-    for (c.clips, c.clip_objects) |clip, x| {
-        if (clip.id != play.clip) continue;
-        if (!Engine.stillIs(x.handle, x.id)) {
-            lost();
-            return;
-        }
-        return U.AnimationClip.SampleAnimation(Scene.ptr(U.GameObject, object.handle), Scene.ptr(U.AnimationClip, x.handle), @floatCast(scene.played(c.entity, play)), 0);
+        for (o.plays.slice()) |play| c.sample(play);
     }
 }
 
@@ -283,18 +343,18 @@ fn canAnimate() bool {
 
 /// What a root is under, which isn't in its skeleton, worked out from how the root is. Null if it's scaled to nothing.
 fn over(root: Node) ?Mat4d {
-    const world = U.Transform.get_localToWorldMatrix(Scene.ptr(U.Transform, root.transform)).cast(f64);
+    const world = root.transform.as(U.Transform).get_localToWorldMatrix().cast(f64);
     return (Local.read(root.transform).matrix().inverse() orelse return null).mul(world);
 }
 
 /// Puts each bone that isn't there where `to` has it.
 fn writePose(entity: W.EntityId, to: W.Pose) W.SceneError.Error!void {
-    if (std.Thread.getCurrentId() != Scene.main_id) return error.Failed;
+    if (!Scene.isMain()) return error.Failed;
     const c = characters.get(entity) orelse return;
     const worlds = to.bones.items();
     if (worlds.len != c.nodes.len) return;
     for (c.nodes, worlds) |node, world| {
-        if (!Engine.stillIs(node.transform, node.id)) return lost();
+        if (!node.transform.stillIs(node.id)) return lost();
         const parent = if (node.parent) |p| worlds[p] else over(node) orelse continue;
         const want: Local = .of(world.mul(parent.inverse() orelse continue));
         // Under a posed bone, but not posed itself
@@ -303,35 +363,21 @@ fn writePose(entity: W.EntityId, to: W.Pose) W.SceneError.Error!void {
 }
 
 fn writeWeights(entity: W.EntityId, to: W.BlendWeights) W.SceneError.Error!void {
-    if (std.Thread.getCurrentId() != Scene.main_id) return error.Failed;
+    if (!Scene.isMain()) return error.Failed;
     const c = characters.get(entity) orelse return;
     const weights = to.weights.items();
     if (weights.len != c.shapes.len) return;
     for (c.renderers) |r| {
-        if (!Engine.stillIs(r.component, r.id)) return lost();
-        const at = Scene.ptr(U.SkinnedMeshRenderer, r.component);
+        if (!r.component.stillIs(r.id)) return lost();
+        const at = r.component.as(U.SkinnedMeshRenderer);
         for (0..r.count) |j| {
             const want: f32 = @floatCast(weights[r.first + j] * unity_weight);
-            if (@abs(want - U.SkinnedMeshRenderer.GetBlendShapeWeight(at, @intCast(j))) > 1e-4) U.SkinnedMeshRenderer.SetBlendShapeWeight(at, @intCast(j), want);
+            if (@abs(want - at.GetBlendShapeWeight(@intCast(j))) > 1e-4) at.SetBlendShapeWeight(@intCast(j), want);
         }
     }
 }
 
 // Reading
-
-/// Whatever's skinned is a character.
-fn readCharacter(entity: W.EntityId, _: *W.Character) bool {
-    lock.lockUncancelable(io);
-    defer lock.unlock(io);
-    return characters.contains(entity);
-}
-
-/// A character's meshes are its children, with bounds of their own.
-fn readWhole(entity: W.EntityId, _: *W.BoundsFromChildren) bool {
-    lock.lockUncancelable(io);
-    defer lock.unlock(io);
-    return characters.contains(entity);
-}
 
 fn readClips(entity: W.EntityId, into: *W.AnimationClips) bool {
     lock.lockUncancelable(io);
@@ -361,16 +407,16 @@ fn readShapes(entity: W.EntityId, into: *W.BlendShapes) bool {
 
 /// Each bone in the world. Only on the main thread.
 fn readPose(entity: W.EntityId, into: *W.Pose) bool {
-    if (std.Thread.getCurrentId() != Scene.main_id) return false;
+    if (!Scene.isMain()) return false;
     const c = characters.get(entity) orelse return false;
     const to_world = U.Transform.get_localToWorldMatrix_find() orelse return false;
     if (!into.bones.resize(c.nodes.len)) return false;
     for (c.nodes, into.bones.items()) |node, *m| {
-        if (!Engine.stillIs(node.transform, node.id)) {
+        if (!node.transform.stillIs(node.id)) {
             lost();
             return false;
         }
-        m.* = to_world(Scene.ptr(U.Transform, node.transform)).cast(f64);
+        m.* = to_world(node.transform.as(U.Transform)).cast(f64);
     }
     if (c.nodes.len > 0 and U.Transform.get_localPosition_find() != null and U.Transform.get_localRotation_find() != null and U.Transform.get_localScale_find() != null) {
         if (over(c.nodes[0])) |m| into.model = m;
@@ -380,14 +426,14 @@ fn readPose(entity: W.EntityId, into: *W.Pose) bool {
 
 /// Only on the main thread.
 fn readWeights(entity: W.EntityId, into: *W.BlendWeights) bool {
-    if (std.Thread.getCurrentId() != Scene.main_id) return false;
+    if (!Scene.isMain()) return false;
     const c = characters.get(entity) orelse return false;
     if (c.shapes.len == 0 or !into.weights.resize(c.shapes.len)) return false;
     const to = into.weights.items();
     for (c.renderers) |r| {
-        if (!Engine.stillIs(r.component, r.id)) return false;
-        const at = Scene.ptr(U.SkinnedMeshRenderer, r.component);
-        for (0..r.count) |j| to[r.first + j] = U.SkinnedMeshRenderer.GetBlendShapeWeight(at, @intCast(j)) / unity_weight;
+        if (!r.component.stillIs(r.id)) return false;
+        const at = r.component.as(U.SkinnedMeshRenderer);
+        for (0..r.count) |j| to[r.first + j] = at.GetBlendShapeWeight(@intCast(j)) / unity_weight;
     }
     return true;
 }
@@ -418,7 +464,7 @@ pub fn regroup() void {
     var made: std.array_hash_map.Auto(W.EntityId, *Character) = .empty;
     var now_used: std.AutoHashMapUnmanaged(u64, void) = .empty;
     find(a, &made, &now_used) catch |err| {
-        log.write(.warn, "Can't find who to pose: {t}", .{err});
+        sdk.log.write(.warn, "Can't find who to pose: {t}", .{err});
         for (made.values()) |c| c.destroy();
         made.deinit(gpa);
         now_used.deinit(gpa);
@@ -445,7 +491,7 @@ fn find(a: std.mem.Allocator, made: *std.array_hash_map.Auto(W.EntityId, *Charac
     for (try Scene.allSkins(a)) |skin| if (try meshOf(a, skin)) |m| try meshes.append(a, m);
     for (try groupMeshes(a, meshes.items)) |g| {
         const model = modelOf(g.root.root, g.root.transform);
-        const object = Scene.objectOf(Engine.idOf(model)) orelse continue;
+        const object = Scene.objectOf(model.id()) orelse continue;
         const entity = scene.fromHandle(.of(.{ .number = object }));
         if (@backingInt(entity) == 0 or made.contains(entity)) continue;
         const c = try build(entity, g);
@@ -453,17 +499,17 @@ fn find(a: std.mem.Allocator, made: *std.array_hash_map.Auto(W.EntityId, *Charac
         try made.put(gpa, entity, c);
         for (c.nodes) |node| try now_used.put(gpa, node.object, {});
         for (g.meshes) |m| try now_used.put(gpa, m.skin.object, {});
-        for (try above(a, model)) |t| if (Scene.objectOf(Engine.idOf(t))) |up| try now_used.put(gpa, up, {});
+        for (try above(a, model)) |t| if (Scene.objectOf(t.id())) |up| try now_used.put(gpa, up, {});
     }
 }
 
 /// Its bones, without those gone. Null if it has none.
 fn meshOf(a: std.mem.Allocator, skin: Scene.Skin) !?Mesh {
-    if (!Engine.stillIs(skin.component, skin.id)) return null;
-    const at = Scene.ptr(U.SkinnedMeshRenderer, skin.component);
+    if (!skin.component.stillIs(skin.id)) return null;
+    const at = skin.component.as(U.SkinnedMeshRenderer);
     var bones: std.ArrayList(Handle) = .empty;
     for (U.SkinnedMeshRenderer.get_bones(at).slice()) |b| {
-        const h = Scene.handle(b);
+        const h = Handle.of(b);
         if (h != .none and std.mem.findScalar(Handle, bones.items, h) == null) try bones.append(a, h);
     }
     if (bones.items.len == 0) return null;
@@ -474,11 +520,11 @@ fn meshOf(a: std.mem.Allocator, skin: Scene.Skin) !?Mesh {
         if (parent != .none and std.mem.findScalar(Handle, bones.items, parent) != null) continue;
         top = if (top) |t| commonAbove(t, b) orelse t else b;
     }
-    return .{ .skin = skin, .transform = Scene.handle(U.Component.get_transform(Scene.ptr(U.Component, skin.component))), .bones = bones.items, .root = top orelse bones.items[0] };
+    return .{ .skin = skin, .transform = Handle.of(skin.component.as(U.Component).get_transform()), .bones = bones.items, .root = top orelse bones.items[0] };
 }
 
 fn parentOf(t: Handle) Handle {
-    return Scene.handle(U.Transform.get_parent(Scene.ptr(U.Transform, t)));
+    return Handle.of(t.as(U.Transform).get_parent());
 }
 
 /// `t` and what's above it.
@@ -509,21 +555,8 @@ fn commonAbove(x: Handle, y: Handle) ?Handle {
 
 /// What both the skeleton and its mesh are under, like `mdlCommando`. Else what the skeleton's under, or its root.
 fn modelOf(root: Handle, mesh: Handle) Handle {
-    var mesh_up: [most_climbed]Handle = undefined;
-    var n: usize = 0;
-    var at = mesh;
-    while (at != .none and n < mesh_up.len) : (at = parentOf(at)) {
-        mesh_up[n] = at;
-        n += 1;
-    }
-    at = parentOf(root);
-    var climbed: usize = 0;
-    while (at != .none and climbed < most_climbed) : (at = parentOf(at)) {
-        if (std.mem.findScalar(Handle, mesh_up[0..n], at) != null) return at;
-        climbed += 1;
-    }
     const up = parentOf(root);
-    return if (up != .none) up else root;
+    return commonAbove(mesh, up) orelse if (up != .none) up else root;
 }
 
 /// Meshes that are one character, with the one whose root is the skeleton's.
@@ -616,7 +649,7 @@ fn build(entity: W.EntityId, g: Group) !*Character {
     };
     c.nodes = nodes.items;
     const skeletons = scene.components(W.Skeleton);
-    const rest = try restOf(a, c, g.meshes);
+    const rest = try c.restOf(a, g.meshes);
     c.bones = try a.alloc(W.Bone, c.nodes.len);
     for (c.bones, c.nodes, 0..) |*b, node, i| b.* = .{
         .id = skeletons.addPart(entity, .of(.{ .number = node.object })),
@@ -625,44 +658,14 @@ fn build(entity: W.EntityId, g: Group) !*Character {
         .rest = if (rest[i]) |r| .from(r) else .none,
         .entity = .from(scene.fromHandle(.of(.{ .number = node.object }))),
     };
-    try shapesOf(c, g.meshes);
-    try clipsOf(c);
+    try c.findShapes(g.meshes);
+    try c.findClips();
     return c;
-}
-
-/// Its Animator's, each once.
-fn clipsOf(c: *Character) !void {
-    if (!canAnimate()) return;
-    const found = Scene.animatorOf(c.entity) orelse return;
-    if (!Engine.stillIs(found.animator, found.id)) return;
-    const controller = U.Animator.get_runtimeAnimatorController(Scene.ptr(U.Animator, found.animator)) orelse return;
-    const a = c.arena.allocator();
-    const parts = scene.components(W.AnimationClips);
-    var clips: std.ArrayList(W.AnimationClip) = .empty;
-    var objects: std.ArrayList(Object) = .empty;
-    for (U.RuntimeAnimatorController.get_animationClips(controller).slice()) |clip| {
-        const name = try a.dupe(u8, U.Object.get_name(@ptrCast(clip)).slice());
-        const seen = for (clips.items) |x| {
-            if (std.mem.eql(u8, x.name.slice(), name)) break true;
-        } else false;
-        if (seen or name.len == 0) continue;
-        const h = Scene.handle(clip);
-        try clips.append(a, .{
-            .id = parts.addPart(c.entity, .of(.{ .text = .from(name) })),
-            .name = .from(name),
-            .length = U.AnimationClip.get_length(clip),
-            .loops = if (U.Motion.get_isLooping_find() != null) U.Motion.get_isLooping(@ptrCast(clip)) else false,
-        });
-        try objects.append(a, .{ .handle = h, .id = Engine.idOf(h) });
-    }
-    c.animator = .{ .handle = found.object, .id = Engine.idOf(found.object) };
-    c.clips = clips.items;
-    c.clip_objects = objects.items;
 }
 
 /// Adds a node, unless its GameObject isn't known.
 fn add(a: std.mem.Allocator, nodes: *std.ArrayList(Node), index: *std.hash_map.Auto(u64, u32), t: Handle, parent: ?u32) !?u32 {
-    const id = Engine.idOf(t);
+    const id = t.id();
     const object = Scene.objectOf(id) orelse return null;
     const i: u32 = @intCast(nodes.items.len);
     try nodes.append(a, .{ .transform = t, .id = id, .object = object, .parent = parent });
@@ -672,7 +675,7 @@ fn add(a: std.mem.Allocator, nodes: *std.ArrayList(Node), index: *std.hash_map.A
 
 /// Adds a bone and what's between it and what's in already, so each has its real parent.
 fn join(a: std.mem.Allocator, nodes: *std.ArrayList(Node), index: *std.hash_map.Auto(u64, u32), bone: Handle) !?u32 {
-    if (index.get(Engine.idOf(bone))) |i| return i;
+    if (index.get(bone.id())) |i| return i;
     var chain: [most_climbed]Handle = undefined;
     var len: usize = 0;
     var at = bone;
@@ -681,7 +684,7 @@ fn join(a: std.mem.Allocator, nodes: *std.ArrayList(Node), index: *std.hash_map.
         len += 1;
         at = parentOf(at);
         if (at == .none) return null;
-        if (index.get(Engine.idOf(at))) |i| break i;
+        if (index.get(at.id())) |i| break i;
     } else return null;
     // From the top down, so parents come first
     var parent: u32 = top;
@@ -692,79 +695,23 @@ fn join(a: std.mem.Allocator, nodes: *std.ArrayList(Node), index: *std.hash_map.
     return parent;
 }
 
-/// Each node at rest relative to its parent, from its meshes' bind poses.
-fn restOf(a: std.mem.Allocator, c: *const Character, meshes: []const *const Mesh) ![]?Mat4d {
-    const out = try a.alloc(?Mat4d, c.nodes.len);
-    @memset(out, null);
-    if (U.SkinnedMeshRenderer.get_sharedMesh_find() == null or U.Mesh.get_bindposes_find() == null or U.Transform.get_localPosition_find() == null) return out;
-    var bound: std.ArrayList(Bound) = .empty;
-    for (meshes) |m| if (try boundOf(a, m.skin)) |b| try bound.append(a, b);
-    if (bound.items.len == 0) return out;
-    const now = try a.alloc(Mat4d, c.nodes.len);
-    for (c.nodes, now) |node, *m| m.* = Local.read(node.transform).matrix();
-    for (out, 0..) |*r, i| r.* = restAt(c, bound.items, now, i);
-    return out;
-}
-
 /// Each of a mesh's bones where it was bound, in the mesh's space, by its Transform's id.
 const Bound = std.hash_map.Auto(u64, Mat4d);
 
 fn boundOf(a: std.mem.Allocator, skin: Scene.Skin) !?Bound {
-    if (!Engine.stillIs(skin.component, skin.id)) return null;
-    const at = Scene.ptr(U.SkinnedMeshRenderer, skin.component);
+    if (!skin.component.stillIs(skin.id)) return null;
+    const at = skin.component.as(U.SkinnedMeshRenderer);
     const mesh = U.SkinnedMeshRenderer.get_sharedMesh(at) orelse return null;
     // Nulls and all, as the bind poses line up with it. Copied, as the next call reuses it
     const bones = try a.dupe(?*U.Transform, U.SkinnedMeshRenderer.get_bones(at).slice());
     const binds = U.Mesh.get_bindposes(mesh).slice();
     var out: Bound = .empty;
     for (bones[0..@min(bones.len, binds.len)], binds[0..@min(bones.len, binds.len)]) |b, bind| {
-        const t = Scene.handle(b);
+        const t = Handle.of(b);
         if (t == .none) continue;
-        try out.put(a, Engine.idOf(t), bind.cast(f64).inverse() orelse continue);
+        try out.put(a, t.id(), bind.cast(f64).inverse() orelse continue);
     }
     return out;
-}
-
-/// Node `i` at rest relative to its parent, if a mesh has it and something skinned above it.
-fn restAt(c: *const Character, bound: []const Bound, now: []const Mat4d, i: usize) ?Mat4d {
-    for (bound) |b| {
-        const bind = b.get(c.nodes[i].id) orelse continue;
-        // What's between it and the skinned one above, as it is now
-        var between: Mat4d = .identity;
-        var k = c.nodes[i].parent;
-        while (k) |at| : (k = c.nodes[at].parent) {
-            if (b.get(c.nodes[at].id)) |up| return bind.mul(between.mul(up).inverse() orelse break);
-            between = between.mul(now[at]);
-        }
-    }
-    return null;
-}
-
-/// Its meshes' blend shapes, each mesh's in a row.
-fn shapesOf(c: *Character, meshes: []const *const Mesh) !void {
-    if (U.SkinnedMeshRenderer.get_sharedMesh_find() == null or U.Mesh.get_blendShapeCount_find() == null or U.Mesh.GetBlendShapeName_find() == null) return;
-    const a = c.arena.allocator();
-    const parts = scene.components(W.BlendShapes);
-    var renderers: std.ArrayList(Renderer) = .empty;
-    var shapes: std.ArrayList(W.BlendShape) = .empty;
-    for (meshes) |m| {
-        if (!Engine.stillIs(m.skin.component, m.skin.id)) continue;
-        const mesh = U.SkinnedMeshRenderer.get_sharedMesh(Scene.ptr(U.SkinnedMeshRenderer, m.skin.component)) orelse continue;
-        const count: u32 = @intCast(@max(U.Mesh.get_blendShapeCount(mesh), 0));
-        if (count == 0) continue;
-        const name = try Scene.nameById(a, m.skin.object);
-        try renderers.append(a, .{ .component = m.skin.component, .id = m.skin.id, .first = @intCast(shapes.items.len), .count = count });
-        for (0..count) |j| {
-            const key = try std.fmt.allocPrint(a, "{d}/{d}", .{ m.skin.id, j });
-            try shapes.append(a, .{
-                .id = parts.addPart(c.entity, .of(.{ .text = .from(key) })),
-                .name = .from(try a.dupe(u8, U.Mesh.GetBlendShapeName(mesh, @intCast(j)).slice())),
-                .mesh = .from(name),
-            });
-        }
-    }
-    c.renderers = renderers.items;
-    c.shapes = shapes.items;
 }
 
 /// Puts `made` in place of what there was, telling the scene what changed.
@@ -790,8 +737,8 @@ fn swap(made: *std.array_hash_map.Auto(W.EntityId, *Character)) void {
         const now = characters.get(was.entity);
         // Parts it no longer has
         for (was.bones) |b| if (now == null or !hasPart(now.?.bones, b.id)) scene.removePart(b.id);
-        for (was.shapes) |x| if (now == null or !hasShape(now.?.shapes, x.id)) scene.removePart(x.id);
-        for (was.clips) |x| if (now == null or !hasClip(now.?.clips, x.id)) scene.removePart(x.id);
+        for (was.shapes) |x| if (now == null or !hasPart(now.?.shapes, x.id)) scene.removePart(x.id);
+        for (was.clips) |x| if (now == null or !hasPart(now.?.clips, x.id)) scene.removePart(x.id);
         if (was.clips.len > 0 and (now == null or now.?.clips.len == 0)) listed.remove(was.entity) catch {};
         if (now == null) {
             tags.remove(was.entity) catch {};
@@ -808,8 +755,9 @@ fn swap(made: *std.array_hash_map.Auto(W.EntityId, *Character)) void {
     for (characters.values()) |c| {
         const was = old.get(c.entity);
         if (was == null) {
-            tags.add(c.entity, .{}) catch {};
-            wholes.add(c.entity, .{}) catch {};
+            // Whatever's skinned is one, and its meshes are its children, with bounds of their own
+            tags.give(c.entity, .{}) catch {};
+            wholes.give(c.entity, .{}) catch {};
             skeletons.add(c.entity, .{}) catch {};
             poses.add(c.entity, .{}) catch {};
         } else skeletons.reread(c.entity);
@@ -823,17 +771,8 @@ fn swap(made: *std.array_hash_map.Auto(W.EntityId, *Character)) void {
     }
 }
 
-fn hasClip(clips: []const W.AnimationClip, id: W.PartId) bool {
-    for (clips) |x| if (x.id == id) return true;
-    return false;
-}
-
-fn hasPart(bones: []const W.Bone, id: W.PartId) bool {
-    for (bones) |b| if (b.id == id) return true;
-    return false;
-}
-
-fn hasShape(shapes: []const W.BlendShape, id: W.PartId) bool {
-    for (shapes) |x| if (x.id == id) return true;
+/// Whether `list`, of anything with an id, has part `id`.
+fn hasPart(list: anytype, id: W.PartId) bool {
+    for (list) |x| if (x.id == id) return true;
     return false;
 }

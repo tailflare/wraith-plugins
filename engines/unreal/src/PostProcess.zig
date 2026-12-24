@@ -1,8 +1,7 @@
-//! A camera's post-processing: `PostProcessSettings` as the engine blends them, and what's changed there put on by our camera modifier while it's drawn.
+//! A camera's post-processing as the engine blends it, with edits put on by our camera modifier while it's drawn.
 
 const std = @import("std");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
+const sdk = @import("wraith_sdk");
 const Reflection = @import("Reflection.zig");
 const Loop = @import("Loop.zig");
 const Scene = @import("Scene.zig");
@@ -12,7 +11,7 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = @import("skry").skry;
 
-const gpa = memory.allocator;
+const gpa = sdk.allocator;
 const Vec3d = @import("wraith_math").Wraith.Math.Vec3d;
 const Settings = U.PostProcessSettings;
 const View = U.MinimalViewInfo;
@@ -127,13 +126,13 @@ pub fn start(api: W.Api, reflection: *const Reflection, modifier_class: usize) v
     var found: [3]usize = undefined;
     ue.findIn("/Script/Engine", &.{ "PostProcessSettings", "PostProcessVolume", "PostProcessComponent" }, &found);
     volume_classes = found[1..].*;
-    if (modify != 0 and found[0] != 0) listProps(found[0]) catch return log.write(.warn, "Out of memory for the camera's post-processing", .{});
-    if (props.items.len == 0) return log.write(.info, "Unreal's camera has no post-processing to change", .{});
-    log.write(.info, "Unreal's post-processing has {d} settings to change", .{props.items.len});
+    if (modify != 0 and found[0] != 0) listProps(found[0]) catch return sdk.log.write(.warn, "Out of memory for the camera's post-processing", .{});
+    if (props.items.len == 0) return sdk.log.write(.info, "Unreal's camera has no post-processing to change", .{});
+    sdk.log.write(.info, "Unreal's post-processing has {d} settings to change", .{props.items.len});
     const scene = api.scene();
     finding = scene.objects(Settings).find(.from(settingsOf));
     map = scene.components(U.CameraLook).map(.none);
-    if (map.table != null) follow() catch |err| log.write(.warn, "The camera's post-processing can't be changed: {s}", .{log.explain(err)});
+    if (map.table != null) follow() catch |err| sdk.log.write(.warn, "The camera's post-processing can't be changed: {s}", .{sdk.log.explain(err)});
     @atomicStore(bool, &ready, true, .release);
 }
 
@@ -187,13 +186,10 @@ fn canSetQuality() bool {
 /// Before `Camera.stop`, as the game's own goes back on the game thread.
 pub fn stop(api: W.Api) void {
     @atomicStore(bool, &ready, false, .release);
-    if (map.table != null) map.drop();
-    map = .none;
-    if (finding.table != null) finding.drop();
-    finding = .none;
-    var nothing: u8 = 0;
-    api.tasks().within(W.Update, .after, .init(&nothing, leave)) catch |err| if (quality_was != null)
-        log.write(.warn, "The game's depth of field is left off, as {t}", .{err});
+    sdk.drop(&map);
+    sdk.drop(&finding);
+    api.tasks().within(W.Update, .after, .from(leave)) catch |err| if (quality_was != null)
+        sdk.log.write(.warn, "The game's depth of field is left off, as {t}", .{err});
     var each = copies.valueIterator();
     while (each.next()) |x| gpa.free(x.bytes);
     copies.clearAndFree(gpa);
@@ -211,7 +207,7 @@ pub fn stop(api: W.Api) void {
     quality_was = null;
 }
 
-fn leave(_: *u8) void {
+fn leave() void {
     setQuality(Scene.worldNow(), false);
 }
 
@@ -278,23 +274,23 @@ fn putChanged(settings: *Settings, from: *Copy) bool {
 }
 
 /// After the scene's look, game thread.
-pub fn step(world: usize) void {
-    if (world != 0) setQuality(world, if (copyNow()) |x| x.is_off else false);
+pub fn step(world: *U.World) void {
+    setQuality(world, if (copyNow()) |x| x.is_off else false);
 }
 
-fn setQuality(world: usize, off: bool) void {
+fn setQuality(world: ?*U.World, off: bool) void {
     if (off == (quality_was != null) or !canSetQuality()) return;
     var buffer: [64]u8 = undefined;
     const to: i32 = if (off) 0 else quality_was.?;
     const was = if (off) variableOf(dof_quality) orelse dof_quality_default else 0;
     const command = std.fmt.bufPrint(&buffer, "{s} {d}", .{ dof_quality, to }) catch return;
-    U.KismetSystemLibrary.ExecuteConsoleCommand(@ptrFromInt(world), .from(command), null).check() catch return;
+    U.KismetSystemLibrary.ExecuteConsoleCommand(@ptrCast(world), .from(command), null).check() catch return;
     quality_was = if (off) was else null;
 }
 
 // What the engine blends
 
-/// The game's, as the engine works it out for the view: its volumes by priority, then the camera's own. False till it's drawn once.
+/// The game's, as the engine blends it for the view: volumes by priority, then the camera's. False till it's drawn once.
 fn blendNow() bool {
     const from = defaults orelse return false;
     const view = @import("Camera.zig").viewNow() orelse return false;

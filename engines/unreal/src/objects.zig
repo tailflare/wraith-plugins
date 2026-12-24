@@ -17,6 +17,9 @@ pub const object = struct {
     pub const slot_mask: u32 = 0x7fff_ffff;
 };
 
+/// An object and its slot, to tell it's still there.
+pub const Live = struct { object: usize, slot: u32 };
+
 /// The slot `p` says it's in, read carefully.
 pub fn slotAt(mem: *const Mem, p: usize) ?u32 {
     const word = mem.read(u32, p + object.index) orelse return null;
@@ -184,6 +187,16 @@ pub const Objects = struct {
         return @as(u32, @bitCast(plain32(p + object.index))) & object.slot_mask;
     }
 
+    /// A live object with its slot. Game thread only.
+    pub fn liveOf(self: *const Objects, p: usize) Live {
+        return .{ .object = p, .slot = self.slotOf(p) };
+    }
+
+    /// Whether `x` is still there. Game thread only.
+    pub fn has(self: *const Objects, x: Live) bool {
+        return self.isAt(x.object, x.slot);
+    }
+
     /// Whether `p` is still in `slot`, safe for a freed `p`. Game thread only.
     pub fn isAt(self: *const Objects, p: usize, slot: u32) bool {
         return p != 0 and slot < self.countPlain() and self.getPlain(slot) == p;
@@ -348,6 +361,7 @@ const tests = struct {
         // Its slot says so without reading it at all
         try std.testing.expectEqual(1, objects.slotOf(@intFromPtr(&objs[1])));
         try std.testing.expect(objects.isAt(@intFromPtr(&objs[1]), 1));
+        try std.testing.expect(objects.has(objects.liveOf(@intFromPtr(&objs[1]))));
         try std.testing.expect(!objects.isAt(gone, 1));
         try std.testing.expect(!objects.isAt(@intFromPtr(&objs[1]), 2));
         try std.testing.expect(!objects.isAt(@intFromPtr(&objs[1]), 4));

@@ -1,5 +1,4 @@
---- Types of the table's own, from its Lua or its scripts, by name in lower case.
---- Each is `{ size, is_float, read(address, bytes...), write(value, address) }`, and `write` gives bytes.
+--- The table's own types, by name in lower case: `{ size, is_float, read(address, bytes...), write(value, address) }`, where `write` gives bytes.
 
 local define = require("./define")
 local assembler = require("./assembler")

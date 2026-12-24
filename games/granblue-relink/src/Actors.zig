@@ -49,10 +49,10 @@ fn failed(wraith_: W.Api, err: anyerror) void {
 }
 
 pub fn stop(x: *Actors) void {
-    for ([_]W.Hook{ created.hook, freed.hook }) |hook| if (hook.table != null) hook.drop();
+    for ([_]W.Hook{ created.hook, freed.hook }) |hook| hook.drop();
     created.hook = .none;
     freed.hook = .none;
-    if (x.listing.table != null) x.listing.drop();
+    x.listing.drop();
     x.* = .{};
 }
 
@@ -64,8 +64,6 @@ fn onCreate(system: *u8, name: *skry.String, resource: *u8, info: ?*u8) callconv
 
 fn onFree(actor: *Relink.Actor) callconv(.c) void {
     posing.remove(actor);
-    parents.remove(actor);
-    skeletons.remove(actor);
     scene.removeEntity(.of(.{ .pointer = actor }));
     freed.original(actor);
 }
@@ -82,7 +80,7 @@ fn add(actor: *Relink.Actor) void {
     scene.components(W.Name).add(entity, .{}) catch {};
     scene.components(W.Transform).add(entity, .{}) catch {};
     scene.components(W.Bounds).add(entity, .{}) catch {};
-    if (Places.isCharacter(actor)) scene.components(W.Character).add(entity, .{}) catch {};
+    if (Places.isCharacter(actor)) scene.components(W.Character).give(entity, .{}) catch {};
     skeletons.add(entity);
-    parents.add(actor);
+    parents.add(entity, actor);
 }

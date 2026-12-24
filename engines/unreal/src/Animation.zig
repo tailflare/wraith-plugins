@@ -1,8 +1,7 @@
-//! Each character's clips and slots, played as dynamic montages. Ported from wraith1's.
+//! Each character's clips and slots, played as dynamic montages.
 
 const std = @import("std");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
+const sdk = @import("wraith_sdk");
 const Posing = @import("Posing.zig");
 const Reflection = @import("Reflection.zig");
 const wraith = @import("wraith");
@@ -11,15 +10,14 @@ const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
-const gpa = memory.allocator;
-const io = @import("io.zig").io;
+const gpa = sdk.allocator;
+const io = sdk.io;
 
 /// Kept off a clip's end, where a montage would finish.
 const end_margin = 1e-3;
 
 const default_slot = "DefaultSlot";
 
-var api: W.Api = .none;
 var scene: W.Scene = .none;
 var ue: *const Reflection = undefined;
 var maps: [2]Skry.Owned = @splat(.none);
@@ -40,7 +38,6 @@ var active: bool = false;
 var ids: std.ArrayList(W.EntityId) = .empty;
 
 const Found = struct {
-    asset: usize = 0,
     sequence: usize = 0,
     montage: usize = 0,
 
@@ -51,7 +48,7 @@ const Found = struct {
     slot_node: usize = 0,
 };
 
-const Live = Posing.Live;
+const Live = Reflection.Live;
 
 const Entry = struct {
     /// What's listed, listed again into the other while the last is read.
@@ -93,25 +90,21 @@ const Playing = struct { anim: usize, clip: usize, slot: usize, montage: ?Live }
 
 /// From Posing's start, with where a mesh's anim instance is.
 pub fn start(given: W.Api, reflection: *const Reflection) void {
-    api = given;
     scene = given.scene();
     ue = reflection;
-    var classes: [4]usize = undefined;
-    ue.findIn("/Script/Engine", &.{ "AnimSequenceBase", "AnimMontage", "AnimationAsset", "AnimSequence" }, &classes);
-    var node: [1]usize = undefined;
-    ue.findIn("/Script/AnimGraphRuntime", &.{"AnimNode_Slot"}, &node);
-    found = .{ .sequence = classes[0], .montage = classes[1], .asset = classes[2], .slot_node = node[0] };
-    found.sequence_own = classes[3];
-    if (U.AnimSequenceBase.bLoop_place_find() == null and U.AnimSequence.bLoop_place_find() == null) log.write(.info, "Unreal's clips have no bLoop, so none shows as looping", .{});
-    if (!canList()) return log.write(.info, "Unreal's clips can't be listed, so none can be played", .{});
+    var classes: [3]usize = undefined;
+    ue.findIn("/Script/Engine", &.{ "AnimSequenceBase", "AnimMontage", "AnimSequence" }, &classes);
+    found = .{ .sequence = classes[0], .montage = classes[1], .sequence_own = classes[2], .slot_node = ue.objectIn("/Script/AnimGraphRuntime", "AnimNode_Slot") };
+    if (U.AnimSequenceBase.bLoop_place_find() == null and U.AnimSequence.bLoop_place_find() == null) sdk.log.write(.info, "Unreal's clips have no bLoop, so none shows as looping", .{});
+    if (!canList()) return sdk.log.write(.info, "Unreal's clips can't be listed, so none can be played", .{});
     maps = .{
         scene.components(W.AnimationClips).map(.from(readClips)).asOwned(),
         scene.components(W.AnimationSlots).map(.from(readSlots)).asOwned(),
     };
     if (canPlay()) {
         applied = scene.components(W.AnimationOverride).apply(.from(animate));
-    } else log.write(.info, "Unreal's montages can't be played, so clips can't be", .{});
-    if (found.slot_node == 0 or U.AnimNode_Slot.SlotName_place_find() == null) log.write(.info, "Unreal's slot nodes aren't there, so clips play in {s}", .{default_slot});
+    } else sdk.log.write(.info, "Unreal's montages can't be played, so clips can't be", .{});
+    if (found.slot_node == 0 or U.AnimNode_Slot.SlotName_place_find() == null) sdk.log.write(.info, "Unreal's slot nodes aren't there, so clips play in {s}", .{default_slot});
 }
 
 fn canList() bool {
@@ -127,12 +120,8 @@ fn canPlay() bool {
 
 /// Stops applying, before Posing puts back what it wrote.
 pub fn drop() void {
-    if (applied.table != null) applied.drop();
-    applied = .none;
-    for (&maps) |*m| {
-        if (m.table != null) m.drop();
-        m.* = .none;
-    }
+    sdk.drop(&applied);
+    for (&maps) |*m| sdk.drop(m);
 }
 
 /// Whether a montage's still ours. Game thread, or once it's stopped.
@@ -212,7 +201,7 @@ pub fn between() void {
 /// Clips made but without their skeleton yet, under `lock`.
 var made_since: std.ArrayList(Made) = .empty;
 
-const Made = struct { clip: usize, slot: u32, looks: u32 = 0 };
+const Made = struct { clip: Live, looks: u32 = 0 };
 
 /// Updates a clip's looked at before taking it has no skeleton.
 const most_looks = 600;
@@ -220,27 +209,15 @@ const most_looks = 600;
 /// From the object listener as `obj` is made, any thread.
 pub fn made(obj: usize) void {
     if (!isActive()) return;
-    if (!isA(obj, found.sequence) or isA(obj, found.montage)) return;
+    if (!ue.derives(obj, found.sequence) or ue.derives(obj, found.montage)) return;
     const slot = @import("objects.zig").slotAt(ue.mem, obj) orelse return;
     {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
         if (!isActive()) return;
-        made_since.append(gpa, .{ .clip = obj, .slot = slot }) catch return;
+        made_since.append(gpa, .{ .clip = .{ .object = obj, .slot = slot } }) catch return;
     }
     Posing.wake();
-}
-
-/// Read carefully, as it's being made on another thread.
-fn isA(obj: usize, class: usize) bool {
-    var at = ue.mem.ptr(obj + Reflection.object.class);
-    var depth: usize = 0;
-    while (at) |c| : (at = ue.mem.ptr(c + ue.layout.super)) {
-        depth += 1;
-        if (depth > 64) return false;
-        if (c == class) return true;
-    }
-    return false;
 }
 
 /// Characters on the skeletons of clips loaded since are listed again.
@@ -253,13 +230,13 @@ fn loadedSince() void {
     if (made_since.items.len == 0) return;
     var left: usize = 0;
     for (made_since.items) |m| {
-        if (!ue.objects.isAt(m.clip, m.slot)) continue;
-        if (clipAt(m.clip).Skeleton()) |skeleton| {
+        if (!ue.objects.has(m.clip)) continue;
+        if (clipAt(m.clip.object).Skeleton()) |skeleton| {
             skeletons.append(gpa, skeleton) catch {};
             continue;
         }
         if (m.looks + 1 >= most_looks) continue;
-        made_since.items[left] = .{ .clip = m.clip, .slot = m.slot, .looks = m.looks + 1 };
+        made_since.items[left] = .{ .clip = m.clip, .looks = m.looks + 1 };
         left += 1;
     }
     made_since.shrinkRetainingCapacity(left);
@@ -280,8 +257,8 @@ fn clipAt(clip: usize) *U.AnimationAsset {
 
 /// Its mesh's, or null if it's gone. Game thread only.
 fn skeletonOf(mesh: Live) ?*U.Object {
-    if (!ue.objects.isAt(mesh.component, mesh.slot)) return null;
-    const asset = U.SkinnedMeshComponent.SkinnedAsset(@ptrFromInt(mesh.component)) orelse return null;
+    if (!ue.objects.has(mesh)) return null;
+    const asset = U.SkinnedMeshComponent.SkinnedAsset(@ptrFromInt(mesh.object)) orelse return null;
     return asset.Skeleton();
 }
 
@@ -295,7 +272,7 @@ fn listAsked() void {
         while (each.next()) |e| if ((e.*.asked and !e.*.listed) or e.*.stale) asked.append(gpa, e.*) catch break;
     }
     if (asked.items.len == 0) return;
-    list(asked.items) catch |err| log.write(.warn, "Can't list clips: {t}", .{err});
+    list(asked.items) catch |err| sdk.log.write(.warn, "Can't list clips: {t}", .{err});
     for (asked.items) |e| {
         scene.components(W.AnimationClips).reread(e.entity);
         scene.components(W.AnimationSlots).reread(e.entity);
@@ -306,7 +283,7 @@ fn listAsked() void {
 fn list(asked: []const *Entry) error{OutOfMemory}!void {
     const skeletons = try gpa.alloc(?*U.Object, asked.len);
     defer gpa.free(skeletons);
-    const clips = try gpa.alloc(std.ArrayList(Clip), asked.len);
+    const clips = try gpa.alloc(std.ArrayList(Live), asked.len);
     defer gpa.free(clips);
     @memset(clips, .empty);
     defer for (clips) |*l| l.deinit(gpa);
@@ -333,7 +310,7 @@ fn list(asked: []const *Entry) error{OutOfMemory}!void {
                 .length = lengthOf(c.object),
                 .loops = loops(c.object),
             });
-            try assets.append(a, .{ .component = c.object, .slot = c.slot });
+            try assets.append(a, c);
         }
         sortByName(listed.items, assets.items);
         const slots, const whole = try slotsOf(e, a);
@@ -348,8 +325,6 @@ fn list(asked: []const *Entry) error{OutOfMemory}!void {
         e.stale = false;
     }
 }
-
-const Clip = struct { object: usize, slot: u32 };
 
 fn lengthOf(clip: usize) f64 {
     const of: *U.AnimSequenceBase = @ptrFromInt(clip);
@@ -379,11 +354,8 @@ fn slotsOf(e: *Entry, a: std.mem.Allocator) error{OutOfMemory}!struct { []const 
     const anim = Posing.animOf(e.mesh);
     if (anim != 0 and found.slot_node != 0 and U.AnimNode_Slot.SlotName_place_find() != null) {
         var buf: [Reflection.Names.text_most]u8 = undefined;
-        var class = ue.classOf(anim);
-        var depth: usize = 0;
-        while (class) |k| : (class = ue.superOf(k)) {
-            depth += 1;
-            if (depth > 64) break;
+        var supers = ue.supersOf(ue.classOf(anim));
+        while (supers.next()) |k| {
             var field = ue.firstField(k);
             while (field) |f| : (field = ue.nextField(f)) {
                 const p = ue.property(f) orelse continue;
@@ -419,14 +391,14 @@ fn animate(entity: W.EntityId, to: ?W.AnimationOverride) W.SceneError.Error!void
     {
         lock.lockUncancelable(io);
         defer lock.unlock(io);
-        if (to != null) overridden.put(gpa, entity, {}) catch log.write(.warn, "Out of memory to animate entity {d}", .{@backingInt(entity)}) else _ = overridden.swapRemove(entity);
+        if (to != null) overridden.put(gpa, entity, {}) catch sdk.log.write(.warn, "Out of memory to animate entity {d}", .{@backingInt(entity)}) else _ = overridden.swapRemove(entity);
     }
     // Woken once more after the last, to stop it
     @atomicStore(bool, &active, true, .release);
     Posing.wake();
 }
 
-/// Plays what's overridden, and stops what no longer is.
+/// Plays what's overridden, and stops the rest.
 fn drive() void {
     ids.clearRetainingCapacity();
     {
@@ -437,7 +409,7 @@ fn drive() void {
     }
     if (ids.items.len == 0) return @atomicStore(bool, &active, overriddenAny(), .release);
     const v = scene.view();
-    defer if (v.table != null) v.drop();
+    defer v.drop();
     const overrides = scene.components(W.AnimationOverride);
     for (ids.items) |id| {
         const e = entry(id) orelse continue;
@@ -467,28 +439,28 @@ fn entry(id: W.EntityId) ?*Entry {
 }
 
 fn drivePlays(e: *Entry, plays: []const W.AnimationPlay) void {
-    if (!ue.objects.isAt(e.mesh.component, e.mesh.slot)) return;
+    if (!ue.objects.has(e.mesh)) return;
     const anim = Posing.animOf(e.mesh);
     for (plays, 0..) |play, k| {
         const clip = clipIndex(e, play.clip);
         const slot = slotIndex(e, play);
         if (k == e.playing.items.len) e.playing.append(gpa, .{ .anim = 0, .clip = 0, .slot = 0, .montage = null }) catch return;
         const p = &e.playing.items[k];
-        const going = p.montage != null and p.anim == anim and ue.objects.isAt(p.montage.?.component, p.montage.?.slot) and
-            (U.AnimInstance.Montage_IsPlaying(@ptrFromInt(anim), @ptrFromInt(p.montage.?.component)).get() catch false);
+        const going = p.montage != null and p.anim == anim and ue.objects.has(p.montage.?) and
+            (U.AnimInstance.Montage_IsPlaying(@ptrFromInt(anim), @ptrFromInt(p.montage.?.object)).get() catch false);
         // One the game wouldn't play isn't asked again till the play changes
         const refused = p.montage == null and p.anim == anim and anim != 0 and clip != null and p.clip == clip.? and p.slot == slot;
         // The game can stop it with a montage of its own
         if (!refused and (!going or clip == null or p.clip != clip.? or p.slot != slot)) {
             stopOne(e, p);
             const i = clip orelse continue;
-            if (anim == 0 or !ue.objects.isAt(e.assets[i].component, e.assets[i].slot)) continue;
-            p.* = .{ .anim = anim, .clip = i, .slot = slot, .montage = startOne(anim, e.assets[i].component, e.slots[slot].name.slice(), play) };
+            if (anim == 0 or !ue.objects.has(e.assets[i])) continue;
+            p.* = .{ .anim = anim, .clip = i, .slot = slot, .montage = startOne(anim, e.assets[i].object, e.slots[slot].name.slice(), play) };
         }
         const m = p.montage orelse continue;
         const length = e.clips[p.clip].length;
         const at: f32 = @floatCast(std.math.clamp(scene.played(e.entity, play), 0, @max(0, length - end_margin)));
-        U.AnimInstance.Montage_SetPosition(@ptrFromInt(anim), @ptrFromInt(m.component), at).check() catch {};
+        U.AnimInstance.Montage_SetPosition(@ptrFromInt(anim), @ptrFromInt(m.object), at).check() catch {};
     }
     for (e.playing.items[@min(plays.len, e.playing.items.len)..]) |*p| stopOne(e, p);
     e.playing.shrinkRetainingCapacity(@min(plays.len, e.playing.items.len));
@@ -509,11 +481,11 @@ fn slotIndex(e: *const Entry, play: W.AnimationPlay) usize {
 fn startOne(anim: usize, asset: usize, slot: []const u8, play: W.AnimationPlay) ?Live {
     const got = U.AnimInstance.PlaySlotAnimationAsDynamicMontage(@ptrFromInt(anim), @ptrFromInt(asset), .from(slot), @floatCast(play.blendIn), 0, 1, 1, -1).get() catch null;
     const montage = @intFromPtr(got orelse {
-        log.write(.warn, "The game wouldn't play a clip as a montage in {s}", .{slot});
+        sdk.log.write(.warn, "The game wouldn't play a clip as a montage in {s}", .{slot});
         return null;
     });
     U.AnimInstance.Montage_SetPlayRate(@ptrFromInt(anim), @ptrFromInt(montage), 0).check() catch {};
-    return .{ .component = montage, .slot = ue.objects.slotOf(montage) };
+    return ue.objects.liveOf(montage);
 }
 
 fn stopAll(e: *Entry) void {
@@ -525,9 +497,9 @@ fn stopAll(e: *Entry) void {
 fn stopOne(e: *const Entry, p: *Playing) void {
     const m = p.montage orelse return;
     p.montage = null;
-    if (!ue.objects.isAt(e.mesh.component, e.mesh.slot) or !ue.objects.isAt(m.component, m.slot)) return;
+    if (!ue.objects.has(e.mesh) or !ue.objects.has(m)) return;
     if (Posing.animOf(e.mesh) != p.anim) return;
-    U.AnimInstance.Montage_Stop(@ptrFromInt(p.anim), 0, @ptrFromInt(m.component)).check() catch {};
+    U.AnimInstance.Montage_Stop(@ptrFromInt(p.anim), 0, @ptrFromInt(m.object)).check() catch {};
 }
 
 // Reading

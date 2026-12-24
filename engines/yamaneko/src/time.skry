@@ -1,0 +1,77 @@
+namespace YamanekoPlugin;
+use Wraith;
+
+/// The game's window and what it draws with.
+opaque Screen {
+    /// Answers the window's messages until it's time for the next frame. 0 once the game's closing.
+    [At(
+        Ys8: Sig("E8 ?? ?? ?? ?? 83 BB ?? ?? ?? ?? ?? 74 ?? 83 25", Rip),
+        Ys9 | Nayuta: Sig("48 89 5C 24 ?? 56 48 83 EC ?? 83 B9"),
+    )]
+    fn waitForFrame() i32;
+
+    /// Shows what's drawn.
+    [At(
+        Ys8: Sig("E8 ?? ?? ?? ?? 48 8B CE 44 89 AE", Rip),
+        Ys9: Sig("E8 ?? ?? ?? ?? 90 48 8B 9C 24", Rip),
+        Nayuta: Sig("48 8B C4 53 48 81 EC ?? ?? ?? ?? 83 B9"),
+    )]
+    fn show() u64;
+}
+
+/// Its times are in 30ths of a second, eased each step.
+[Only(Ys8 | Ys9)]
+struct Scene {
+    /// `time` in the game's own slow motion.
+    [Offset(Ys8: 0x185738, Ys9: 0x3EEA28)] slowedTime: f32,
+
+    /// The frame's, at `speed`.
+    [Offset(Ys8: 0x18573C, Ys9: 0x3EEA2C)] time: f32,
+
+    /// The frame's, at normal speed.
+    [Offset(Ys8: 0x185740, Ys9: 0x3EEA30)] realTime: f32,
+
+    /// The world's, 1 normally. The UI doesn't use it.
+    [Offset(Ys8: 0x18574C, Ys9: 0x3EEA3C)] speed: f32,
+
+    /// How much of the HUD is seen, 0 to 1. Eased.
+    [Offset(Ys8: 0x1857AC, Ys9: 0x3EEAA4)] hudFade: f32,
+
+    /// The same for the Nox gauge.
+    [Offset(Ys9: 0x3EEAD8)] gaugeFade: f32,
+
+    /// Works out the frame's times.
+    [Only(Ys8), At(Sig("E8 ?? ?? ?? ?? 49 8B 46 ?? 49 8D 8F", Rip))]
+    fn step() void;
+
+    /// The same, which doesn't go on while the game's paused.
+    [Only(Ys9), At(Sig("48 8B C4 55 57 48 81 EC"))]
+    fn stepUnless(paused: bool) void;
+}
+
+/// Nayuta's world is locked to frames, so it has steps in place of times.
+[Only(Nayuta)]
+struct Steps {
+    /// How many so far. The frame counts each before it runs.
+    [Offset(0x16F430)] count: u32,
+
+    /// One step of the world, camera and menus. A frame can have several.
+    [At(Sig("89 54 24 ?? 55 53 56 41 55"))]
+    fn run(last: i32, first: i32) bool;
+
+    [At(Sig("E8 ?? ?? ?? ?? 48 8B 03 8B 88", Rip))]
+    fn drawHud(a: i32, field: u64) u64;
+}
+
+/// Nayuta's map being played.
+[Only(Nayuta)]
+struct Field {
+    [Offset(0x338)] camera: Camera,
+
+    /// Places everything's model again, as only those placed since the last frame are drawn.
+    [At(Sig("E8 ?? ?? ?? ?? 4D 39 B5", Rip))]
+    fn placeObjects() u64;
+}
+
+[Only(Nayuta), At(Sig("4C 8B 15 ?? ?? ?? ?? 48 8B D9 48 8B D3", Rip))]
+static field: ?*Field;

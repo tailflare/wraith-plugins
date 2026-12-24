@@ -1,0 +1,33 @@
+namespace YamanekoPlugin;
+use Wraith;
+
+const plugin: Wraith.Plugin = {
+    title: "Falcom Yamaneko",
+    version: "0.0.1",
+    id: "yamaneko",
+    summary: "Falcom's engine for Ys VIII, Ys IX and The Legend of Nayuta.",
+    author: "Wraith",
+    native: { x64: "wraith-yamaneko_x64.dll" },
+    features: {
+        "wraith.game-loop",
+        "wraith.scene",
+        "wraith.camera",
+        "wraith.hide-hud",
+        "wraith.speed",
+        "wraith.posing",
+    },
+};
+
+targets FalcomYamaneko {
+    /// Ys VIII: Lacrimosa of DANA.
+    [Engine({ custom: "yamaneko" }), GameId("ys-viii-lacrimosa-of-dana", "steam.579180"), Exes("ys8.exe")]
+    Ys8: windows-x64,
+
+    /// Ys IX: Monstrum Nox.
+    [Engine({ custom: "yamaneko" }), GameId("ys-ix-monstrum-nox", "gog.2137711397", "steam.1351630"), Exes("ys9.exe", "ys9_JP.exe")]
+    Ys9: windows-x64,
+
+    /// The Legend of Nayuta: Boundless Trails.
+    [Engine({ custom: "yamaneko" }), GameId("the-legend-of-nayuta", "gog.2049140871", "steam.1668530"), Exes("nys.exe")]
+    Nayuta: windows-x64,
+}

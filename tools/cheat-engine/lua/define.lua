@@ -1,5 +1,4 @@
---- How Cheat Engine's names are made, in each area's file: `def` for a function, `class` for an object's members.
---- Names ignore case where Cheat Engine's do, and what isn't done raises an error that says why.
+--- Makes Cheat Engine's names: `def` for a function, `class` for an object's members. Case is ignored where it does, and what isn't done raises why.
 
 local missing = require("./missing")
 
@@ -104,8 +103,7 @@ function M.class(name, base)
         for k, v in pairs(base and base[part] or {}) do c[part][k] = v end
     end
     c.on_destroy = base and base.on_destroy
-    -- What `o[1]` and `o["a name"]` are, for ones that have them: `at(o, i)`, `set_at(o, i, v)`, `named(o, name)`
-    -- and `set_named(o, name, v)`
+    -- For `o[1]` and `o["a name"]`: `at(o, i)`, `set_at(o, i, v)`, `named(o, name)` and `set_named(o, name, v)`
     for _, k in ipairs({ "at", "set_at", "named", "set_named" }) do c[k] = base and base[k] end
     c.meta = { __name = name, __index = function(o, k) return c:read(o, k) end, __newindex = function(o, k, v) c:write(o, k, v) end }
     c.meta.__tostring = function() return name end

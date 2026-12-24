@@ -22,6 +22,6 @@ const plugin: Wraith.Plugin = {
 };
 
 targets Granblue {
-    [GameId("steam.881020"), Exes("granblue_fantasy_relink.exe")]
+    [GameId("granblue-fantasy-relink", "steam.881020"), Exes("granblue_fantasy_relink.exe")]
     Relink: windows-x64,
 }

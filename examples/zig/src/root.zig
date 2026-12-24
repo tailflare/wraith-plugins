@@ -31,8 +31,8 @@ const Example = struct {
 
     pub fn stop(x: *Example) Skry.Done {
         // The tweaks go off first, so nothing's turned on as the rest goes
-        for (x.attached) |a| if (a.table != null) a.drop();
-        for ([_]W.Hook{ x.spend.hook, x.gauge_hook }) |hook| if (hook.table != null) hook.drop();
+        for (x.attached) |a| a.drop();
+        for ([_]W.Hook{ x.spend.hook, x.gauge_hook }) |hook| hook.drop();
         const done: Skry.Done = Skry.Done.ready(x.wraith.runtime());
         x.* = .{};
         return done;
@@ -98,15 +98,14 @@ const Example = struct {
     // Or let it fill, slower, with a mid hook on the game's registers
 
     fn addSlowTailingGauge(x: *Example, tweaks: W.Tweaks) Skry.Owned {
-        x.gauge_hook = x.wraith.hooks().mid(Horizon.tailingGaugeStore_find(), .init(x, gaugeStore), .{}) catch {
+        x.gauge_hook = x.wraith.hooks().mid(Horizon.tailingGaugeStore_find(), .init(x, gaugeStore), .{ .enabled = false }) catch {
             x.wraith.log().failed("can't hook where the tailing gauge is stored");
             return .none;
         };
-        x.gauge_hook.setEnabled(false);
         return tweaks.of(Horizon.SlowTailingGauge).attach(.from(&slow_tailing_gauge));
     }
 
-    /// xmm7 has the new gauge and rdi what it goes in, so only part of the change is kept.
+    /// Stores only part of the change: xmm7 is the new gauge, and rdi the state it goes in.
     fn gaugeStore(x: *Example, cpu: *W.Cpu) void {
         const state: *Horizon.TailingState = @ptrFromInt(cpu.rdi);
         const next = cpu.xmm7.f32x4[0];

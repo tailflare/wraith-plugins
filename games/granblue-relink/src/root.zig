@@ -1,4 +1,4 @@
-//! Granblue Fantasy: Relink. Uses only its generated code and `skry_rt_zig`, as it's moving to its own repo.
+//! Granblue Fantasy: Relink.
 
 const Actors = @import("Actors.zig");
 const Assets = @import("Assets.zig");
@@ -12,23 +12,14 @@ const Skeletons = @import("Skeletons.zig");
 const Speed = @import("Speed.zig");
 const Steering = @import("Steering.zig");
 const Ticks = @import("Ticks.zig");
-const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
-/// Wraith, for panics, once it starts the plugin.
-var panics_to: W.Api = .none;
-
-pub const panic = std.debug.FullPanic(panicked);
-
-/// A crash whose report says it.
-fn panicked(message: []const u8, _: ?usize) noreturn {
-    if (panics_to.table != null) panics_to.panic(message);
-    @trap();
-}
+pub const panic = sdk.panic;
 
 const Granblue = struct {
     wraith: W.Api = .none,
@@ -49,13 +40,11 @@ const Granblue = struct {
 
     pub fn start(g: *Granblue, given: W.Api) Skry.Promise(W.StartError) {
         g.wraith = given;
-        panics_to = given;
+        sdk.start(given);
         return .ready(given.runtime(), g.open());
     }
 
     fn open(g: *Granblue) W.StartError.Error!void {
-        memory.heap = .{ .heap = g.wraith.heap() };
-        @import("io.zig").tasks = .{ .tasks = g.wraith.tasks(), .heap = g.wraith.heap() };
         g.ticks.start(g.wraith);
         // Its maps first, as what the game makes is added to them
         g.places.start(g.wraith);
@@ -72,7 +61,7 @@ const Granblue = struct {
     }
 
     pub fn stop(g: *Granblue) Skry.Done {
-        if (g.no_shapes.table != null) g.no_shapes.drop();
+        g.no_shapes.drop();
         g.no_shapes = .none;
         g.assets.stop();
         g.fade.detach();

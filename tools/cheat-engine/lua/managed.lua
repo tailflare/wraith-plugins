@@ -1,5 +1,4 @@
---- `mono_`'s functions, for the game's C# in Mono, IL2CPP and CoreCLR. Classes, methods, fields, images and types are
---- numbers that only these functions know. Addresses of code, objects and statics are real.
+--- `mono_`'s functions, for Mono, IL2CPP and CoreCLR. Classes, fields and the like are numbers only these know. Addresses of code, objects and statics are real.
 
 local define = require("./define")
 local addresses = require("./addresses")

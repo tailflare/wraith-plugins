@@ -1,0 +1,103 @@
+namespace Trails;
+use Wraith;
+
+/// A row of t_costume, or of t_attach in ED8 games.
+[Size(Kai | Kuro | Kuro2 | Sora1 | Sora2 | Cs4 | Reverie: 0x38, Cs1 | Cs2: 0x20, Cs3: 0x28)]
+struct Costume {
+    [Offset(0x00)] character: u16,
+
+    /// 0 for an outfit, or 5 in ED8 games. The rest are worn with one.
+    [Offset(Kai | Kuro | Kuro2 | Sora1 | Sora2: 0x02, Cs1 | Cs2 | Cs3 | Cs4 | Reverie: 0x04)] kind: u8,
+
+    /// 0 for one no item gives, or 9999 in ED8 games.
+    [Offset(Kai | Kuro | Kuro2 | Sora1 | Sora2: 0x04, Cs1 | Cs2 | Cs3 | Cs4 | Reverie: 0x08)] item: u16,
+
+    /// Like `chr5000_c05`, or `C_CHR000_C01`.
+    [Offset(Kai | Kuro | Kuro2 | Sora1 | Sora2: 0x10, Cs1 | Cs2 | Cs3: 0x18, Cs4 | Reverie: 0x28)] model: ?*u8,
+}
+
+/// Costumes in ED8 games.
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
+struct CostumeList {
+    [Offset(Cs1: 0x10, Cs2: 0x20, Cs3 | Cs4 | Reverie: 0x38)] count: u32,
+    [Offset(Cs1: 0x14, Cs2: 0x24, Cs3 | Cs4 | Reverie: 0x40)] rows: ?*Costume,
+}
+
+[Only(Kai | Kuro2 | Sora1 | Sora2)]
+struct CostumeTable {
+    /// What a character has on, for models and portraits alike. Null for their usual model.
+    [At(
+        Kai: Sig("E8 ?? ?? ?? ?? 48 85 C0 75 ?? 48 8B 83", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? 48 85 C0 C7 44 24", Rip),
+        Sora1: Sig("E8 ?? ?? ?? ?? 48 85 C0 74 ?? 4C 8B 40", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 48 85 C0 74 ?? 4C 8B 40", Rip),
+    )]
+    fn worn(character: u32) ?*Costume;
+}
+
+/// Anyone in the world, in Daybreak I and ED8 games.
+[Only(Kuro | Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
+struct Wearer {
+    [Offset(Kuro: 0x1B0, Cs1: 0x394, Cs2: 0x3C4, Cs3: 0x7D8, Cs4: 0x900, Reverie: 0x9E0)] id: u16,
+
+    /// Whose clothes they have on, or 0xFFFF for their own.
+    [Only(Cs3), Offset(0x1A34)] wearsAs: u16,
+
+    /// How long the model's name a script gave them is, or 0.
+    [Only(Kuro), Offset(0x208)] scripted: u32,
+
+    /// Whether a script picked their model.
+    [Only(Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs2: 0xE5B, Cs3: 0x21B5, Cs4: 0x2959, Reverie: 0x3E60)]
+    isScripted: bool,
+
+    /// For models and portraits alike.
+    [Only(Kuro), At(Sig("E8 ?? ?? ?? ?? 48 2B F8", Rip))]
+    fn model() ?*u8;
+
+    /// What they have on. `dlc` gets which its file is in.
+    [Only(Cs1 | Cs2), Thiscall, At(
+        Cs1: Sig("55 8B EC 0F B7 81 ?? ?? ?? ?? 53"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 85 F6 74 ?? 8A 4E", Rip),
+    )]
+    fn outfit(other: ?*u8, dlc: ?*u16) ?*u8;
+
+    /// The same. `kind` is a costume's.
+    [Only(Cs3), At(Sig("E8 ?? ?? ?? ?? 48 8B F8 48 85 C0 75 ?? 48 8B CE", Rip))]
+    fn costume(other: ?*u8, kind: u16, dlc: ?*u16) ?*u8;
+
+    /// The same by id.
+    [Only(Cs4 | Reverie), At(
+        Cs4: Sig("E8 ?? ?? ?? ?? 48 8B D8 EB ?? 45 0F B7 A6", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 66 44 39 74 24", Rip),
+    )]
+    static fn costumeOf(id: u16, other: ?*u8, kind: u16, dlc: ?*u16) ?*u8;
+
+    /// Swaps their model for `name`, or for what they have on.
+    [Only(Cs2 | Cs3 | Cs4 | Reverie), Thiscall, At(
+        Cs2: Sig("E8 ?? ?? ?? ?? 8B CE E8 ?? ?? ?? ?? B7", Rip),
+        Cs3: Sig("E8 ?? ?? ?? ?? 4C 8B 05 ?? ?? ?? ?? 41 8B CF", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 0F B7 B7", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 44 8B 87 ?? ?? ?? ?? 49 8B D5", Rip),
+    )]
+    fn wear(name: ?*u8, stopEffects: bool) void;
+
+    /// The same in Cold Steel I.
+    [Only(Cs1), Thiscall, At(Sig("55 8B EC 81 EC ?? ?? ?? ?? 56 57 8B 7D ?? 8B F1"))]
+    fn wearNamed(name: ?*u8) void;
+
+    /// Runs one of their model's scripts, like `ShowEquip`. The game's flag is always true.
+    [Only(Cs2 | Cs3 | Cs4), Thiscall, At(
+        Cs2: Sig("E8 ?? ?? ?? ?? EB ?? 83 F8 ?? 74", Rip),
+        Cs3: Sig("E8 ?? ?? ?? ?? 66 89 B3", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? EB ?? 33 ED", Rip),
+    )]
+    fn runScript(name: *u8, flag: bool) void;
+
+    /// The same in Reverie, whose flags are always 0.
+    [Only(Reverie), At(Sig("E8 ?? ?? ?? ?? B0 ?? C6 86", Rip))]
+    fn runScriptWith(name: *u8, flag: bool, flags: u32) void;
+
+    /// The same in Cold Steel I, in one of 4 slots.
+    [Only(Cs1), Thiscall, At(Sig("55 8B EC 53 8B 5D ?? 56 8B F1 83 BE"))]
+    fn runScriptIn(slot: i32, name: *u8, isNow: bool, flag: bool, isUpdated: bool) void;
+}

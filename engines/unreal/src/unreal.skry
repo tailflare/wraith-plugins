@@ -65,6 +65,10 @@ opaque Actor: Object {
     [Wraith.Maps(Wraith.Transform)]
     fn move(to: Wraith.Transform) UnrealError!void;
 
+    /// The box around its visible meshes, in the world.
+    [Wraith.Maps(Wraith.Bounds)]
+    fn box() ?Wraith.Bounds;
+
     [Unreal("Actor:K2_DestroyActor")]
     fn K2_DestroyActor() UnrealError!void;
 }
@@ -253,7 +257,7 @@ opaque CameraComponent: SceneComponent {
     [Unreal("CameraComponent:FieldOfView")]
     FieldOfView: f32,
 
-    /// Width over height, kept if it's constrained.
+    /// Width over height, held if it's constrained.
     [Unreal("CameraComponent:AspectRatio")]
     AspectRatio: f32,
 
@@ -469,7 +473,7 @@ opaque MinimalViewInfo {
     PostProcessBlendWeight: f32,
 }
 
-/// What a volume or a camera does to the picture. Only what's overridden counts, but in `Api.settings`, where it's all as it's drawn.
+/// What a volume or camera does to the picture. Only what's overridden counts, except in `Api.settings`, which has it all.
 opaque PostProcessSettings {
     [Unreal("PostProcessSettings:AutoExposureBias"), Wraith.Maps(CameraLook.exposure)]
     AutoExposureBias: f32,

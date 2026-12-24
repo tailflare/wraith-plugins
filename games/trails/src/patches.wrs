@@ -1,0 +1,154 @@
+namespace Trails;
+use Wraith;
+
+// Tweaks that only change the game's code
+
+[Group("Money")] namespace Money {
+    /// Shops still take Mira, but none of it.
+    [Only(Kai | Kuro2), Tweak("Free shopping")] namespace FreeShopping {
+        [Inject(Kai: Sig("E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? F3 0F 10 36", Rip), Kuro2: Sig("44 8B 81 ?? ?? ?? ?? 45 33 C9"))] code asm {
+            xor edx, edx
+        }
+    }
+}
+
+[Group("Field")] namespace Field {
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Tweak("Enemies don't notice you")] namespace UnnoticedEd8 {
+        [At(
+            Cs1: Sig("75 10 51 8B CE D9 1C 24 E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 83 F8 03 74"),
+            Cs2: Sig("75 ?? F3 0F 10 45 0C 51 8B CE F3 0F 11 04 24 E8 ?? ?? ?? ?? 5F 5E 8B E5 5D C2 08 00 83 F8 03 0F 84"),
+            Cs3 | Cs4 | Reverie: Sig("75 ?? 0F 28 CE 48 8B CB E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 8D 41"),
+        )]
+        static noticed: u8;
+
+        [Patch(noticed)] code bytes { EB }
+    }
+
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Tweak("Touching enemies doesn't start a battle")] namespace NoEncounters {
+        [At(
+            Cs1: Sig("7C ?? B8 ?? ?? ?? ?? 66 39 86"),
+            Cs2: Sig("7C ?? 8B 8F ?? ?? ?? ?? F3 0F 10 81"),
+            Cs3: Sig("78 ?? 83 F8 ?? 73"),
+            Cs4 | Reverie: Sig("74 ?? F7 83 ?? ?? ?? ?? ?? ?? ?? ?? 76"),
+        )]
+        static touched: u8;
+
+        [Patch(touched)] code bytes { EB }
+    }
+
+    [Only(Kai), Tweak("Tailing without being seen")] namespace TailingUnseen {
+        [Patch(Sig("76 ?? 48 C7 87"))] code bytes { EB }
+
+        // Past where the gauge fills
+        [Patch(Sig("F3 0F 5F FE 0F 28 B4 24"))] code bytes { EB 02 }
+    }
+
+    [Only(Kai | Kuro2), Tweak("Fio doesn't get hit by lasers")] namespace NoLasers {
+        [Patch(Str("fio_sneaking.ProcessLaserHit", Function))] code asm {
+            ret
+        }
+    }
+}
+
+[Group("Fishing")] namespace Fishing {
+    [Only(Kai | Kuro2), Tweak("Always Excellent")] namespace AlwaysExcellent {
+        [Only(Kai), At(Sig("48 8B 8B ?? ?? ?? ?? E8 ?? ?? ?? ?? 41 B0 ?? 48 8D 15 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 33 FF 89 7C 24 ?? C7 44 24 ?? ?? ?? ?? ?? 89 7C 24 ?? C7 44 24 ?? ?? ?? ?? ?? F3 44 0F 11 44 24 ?? F3 44 0F 11 4C 24 ?? 0F 57 DB 0F 57 D2 BA ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? F3 0F 10 83 ?? ?? ?? ?? 0F 28 C8 F3 0F 58 8B ?? ?? ?? ?? F3 0F 11 83 ?? ?? ?? ?? F3 0F 11 8B ?? ?? ?? ?? 48 C7 83 ?? ?? ?? ?? ?? ?? ?? ?? 89 BB ?? ?? ?? ?? E8 ?? ?? ?? ?? F3 44 0F 11 4C 24 ?? F3 44 0F 11 4C 24 ?? F3 0F 10 1D ?? ?? ?? ?? 41 0F 28 D0 F3 0F 10 0D"))]
+        static excellent: u8;
+
+        // What a miss jumps by
+        [Only(Kai), Patch(Sig("0F 86 ?? ?? ?? ?? 0F 2F D4"))] code asm {
+            jmp excellent
+        }
+
+        // The same jump, always taken
+        [Only(Kuro2), Patch(Sig("0F 86 ?? ?? ?? ?? 48 8B 93 ?? ?? ?? ?? 0F 28 DF"))] code bytes { 90 E9 }
+    }
+
+    /// Any size counts as the best.
+    [Only(Kai), Tweak("Always rank A")] namespace AlwaysRankA {
+        [Patch(Sig("83 7C 02 ?? ?? 75 ?? 83 7C F5"))] code bytes { EB 05 }
+        [Patch(Sig("83 7C F5"))] code bytes { EB 05 }
+    }
+
+    // The meter's at least 99, and a fish is caught past 100
+    [Only(Kai | Kuro2), Tweak("Catch in one hit")] namespace CatchInOne {
+        [Only(Kai), Inject(Sig("48 8B C4 48 89 58 ?? 57 48 81 EC ?? ?? ?? ?? 0F 29 70 ?? 44 0F 29 40"))] code asm {
+            cmp dword ptr [rcx + 0x328], 0x42C60000
+            jge done
+            mov dword ptr [rcx + 0x328], 0x42C60000
+        done:
+        }
+
+        [Only(Kuro2), Inject(Sig("40 55 56 41 56 48 8D 6C 24"))] code asm {
+            cmp dword ptr [rcx + 0x310], 0x42C60000
+            jge done
+            mov dword ptr [rcx + 0x310], 0x42C60000
+        done:
+        }
+    }
+
+    /// Its tension stays low, reeling or not.
+    [Only(Cs4 | Reverie), Tweak("Line never snaps")] namespace NoSnapping {
+        [Hidden] static tension: f32 = 0.3;
+
+        [At(
+            Cs4: Sig("F3 0F 58 8F 00 02 00 00 F3 0F 5D C1 F3 0F 11 87 00 02 00 00 F3 0F 10 40 40"),
+            Reverie: Sig("F3 0F 58 8B 00 02 00 00 F3 0F 11 74 24 ?? F3 0F 5D C1 F3 0F 11 83 00 02 00 00 F3 0F 10 40 40"),
+        )]
+        static slack: u8;
+
+        [Patch(slack)] code asm {
+            movss xmm1, dword ptr [tension]
+        }
+
+        [At(
+            Cs4: Sig("F3 0F 58 8F 00 02 00 00 F3 0F 5D C1 F3 0F 11 87 00 02 00 00 F3 0F 10 40 3C"),
+            Reverie: Sig("F3 0F 58 8B 00 02 00 00 F3 0F 11 74 24 ?? F3 0F 5D C1 F3 0F 11 83 00 02 00 00 F3 0F 10 40 3C"),
+        )]
+        static reeling: u8;
+
+        [Patch(reeling)] code asm {
+            movss xmm1, dword ptr [tension]
+        }
+    }
+}
+
+[Only(Kai), Group("Grim Garten")] namespace GrimGarten {
+    // Each kind of objective skips its count
+    [Tweak("Stage objectives are always met")] namespace Objectives {
+        [Patch(Sig("7C ?? 41 C6 07 ?? 41 C6 45 ?? ?? E9"))] code bytes { 90 90 }
+        [Patch(Sig("0F 8D ?? ?? ?? ?? E9 ?? ?? ?? ?? 83 F8"))] code bytes { 90 E9 }
+        [Patch(Sig("0F 8D ?? ?? ?? ?? E9 ?? ?? ?? ?? 8D 48"))] code bytes { 90 E9 }
+        [Patch(Sig("7C ?? 41 C6 07 ?? 41 C6 45 ?? ?? EB"))] code bytes { 90 90 }
+    }
+
+    // Counts all the way instead of by one
+    [Tweak("Rank missions done in one go")] namespace RankMissions {
+        [Patch(Sig("45 0F 47 CA"))] code bytes { 90 90 90 90 }
+    }
+}
+
+[Only(Reverie), Group("Minigames")] namespace Minigames {
+    [Tweak("No timer in Beryl's game")] namespace NoBerylTimer {
+        [Patch(Sig("F3 41 0F 5C C0 33 FF"))] code bytes { 90 90 90 90 90 }
+    }
+
+    [Tweak("Countdowns don't run")] namespace NoCountdowns {
+        [Patch(Sig("F2 0F 5C C8 F2 0F 2C F9"))] code bytes { 90 90 90 90 }
+    }
+
+    /// Always 99,999,999.
+    [Tweak("Magical Girl scores the most")] namespace MagicalGirl {
+        [Patch(Sig("76 ?? BA ?? ?? ?? ?? 2B D1"))] code bytes { 90 90 }
+    }
+}
+
+[Only(Kai | Kuro2), Group("Misc")] namespace Misc {
+    [Tweak("Instant hacking")] namespace InstantHacking {
+        [Patch(Sig("80 B9 ?? ?? ?? ?? ?? 74 ?? 48 8B 89 ?? ?? ?? ?? 48 63 41"))] code bytes { EB 07 }
+    }
+
+    [Only(Kai), Tweak("Unlock achievements without their requirements")] namespace Achievements {
+        [Patch(Sig("7D ?? 8B 53"))] code bytes { EB }
+    }
+}

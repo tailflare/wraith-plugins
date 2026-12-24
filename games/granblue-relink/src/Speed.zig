@@ -9,7 +9,7 @@ const skry = wraith.skry;
 
 const Speed = @This();
 
-/// The player's party, which everyone else's is inside. The camera uses the one before it, so it isn't slowed.
+/// The player's party, with everyone else's inside it. The camera uses the one before it, so it isn't slowed.
 const everyone = 1;
 
 /// Of normal, 0 while it's paused. Set from a task, and read in the game's update.
@@ -17,11 +17,10 @@ ours: f32 = 1,
 
 tasks: W.Tasks = .none,
 scene: W.Scene = .none,
-heap: W.Heap = .none,
 actors: ?*Relink.ActorList = null,
 
-/// Actors with their own speed. Game thread only, like everything below.
-paced: ?*Paced = null,
+/// Of actors with their own speed. Game thread only, like everything below.
+paces: W.EntityData(Pace) = .none,
 
 /// How many of the actors have been looked at for a rate of their own, going round.
 looked: usize = 0,
@@ -32,27 +31,7 @@ hook: W.Hook = .none,
 applied: Skry.Owned = .none,
 ranges: Skry.Owned = .none,
 
-const Paced = struct {
-    next: ?*Paced,
-    entity: W.EntityId,
-    speed: f32,
-
-    /// Where it is, once it's been found among the actors, as an entity can be anything.
-    actor: ?*Relink.Actor = null,
-
-    /// The game's rate, and ours. Null while the game's is used.
-    was: f32 = 1,
-
-    now: ?f32 = null,
-
-    /// Its own again, unless the game's given it another since.
-    fn putBack(x: *Paced) void {
-        const now = x.now orelse return;
-        x.now = null;
-        const rate = (x.actor orelse return).rate orelse return;
-        if (rate.rate == now) rate.rate = x.was;
-    }
-};
+const Pace = Relink.Pace;
 
 /// The least the game has a step be.
 const least_step = 1e-5;
@@ -64,7 +43,6 @@ const looks = 256;
 pub fn start(s: *Speed, given: W.Api) void {
     s.tasks = given.tasks();
     s.scene = given.scene();
-    s.heap = given.heap();
     s.actors = Relink.allActors_find();
     s.scene.components(Relink.SlowRateManager).add(W.game_entity, .{}) catch {};
     s.update = Relink.updateSlowRates_find() orelse return;
@@ -75,17 +53,20 @@ pub fn start(s: *Speed, given: W.Api) void {
         given.log().write(.err, rt.explanation(given.runtime(), err));
         return;
     };
+    s.paces = s.scene.entityData(Pace);
+    if (s.paces.table == null) return;
     s.applied = s.scene.components(W.Speed).apply(.init(s, apply));
     s.ranges = s.scene.components(W.SpeedRange).map(.from(readRange)).asOwned();
     s.scene.components(W.SpeedRange).add(W.game_entity, .{}) catch {};
 }
 
 pub fn stop(s: *Speed) void {
-    if (s.ranges.table != null) s.ranges.drop();
-    if (s.applied.table != null) s.applied.drop();
+    s.ranges.drop();
+    s.applied.drop();
     // Waits for the current update
-    if (s.hook.table != null) s.hook.drop();
-    while (s.paced) |x| s.forget(x.entity);
+    s.hook.drop();
+    if (s.paces.table != null) s.paces.each(.from(putBack));
+    s.paces.drop();
     s.* = .{};
 }
 
@@ -97,30 +78,12 @@ fn apply(s: *Speed, entity: W.EntityId, value: ?W.Speed) !void {
     if (entity == W.game_entity) return @atomicStore(f32, &s.ours, to, .monotonic);
     s.tasks.toPhase(W.Update, .before) catch return error.Failed;
     defer s.tasks.toWorker() catch {};
-    if (given == null) return s.forget(entity);
-    const x = s.find(entity) orelse new: {
-        const x: *Paced = @ptrCast(@alignCast(s.heap.alloc(@sizeOf(Paced), @alignOf(Paced), @returnAddress()) orelse return error.Failed));
-        x.* = .{ .next = s.paced, .entity = entity, .speed = to };
-        s.paced = x;
-        break :new x;
-    };
-    x.speed = to;
-}
-
-fn find(s: *Speed, entity: W.EntityId) ?*Paced {
-    var at = s.paced;
-    while (at) |x| : (at = x.next) if (x.entity == entity) return x;
-    return null;
-}
-
-fn forget(s: *Speed, entity: W.EntityId) void {
-    var at = &s.paced;
-    while (at.*) |x| : (at = &x.next) if (x.entity == entity) {
-        s.locate(x);
-        x.putBack();
-        at.* = x.next;
-        return s.heap.free(x, @sizeOf(Paced), @alignOf(Paced), @returnAddress());
-    };
+    if (s.paces.get(entity)) |x| {
+        x.speed = to;
+        if (given != null) return;
+        putBack(entity, x);
+        s.paces.remove(entity);
+    } else if (given != null) try s.paces.add(entity, .{ .speed = to });
 }
 
 fn readRange(_: W.EntityId, into: *W.SpeedRange) bool {
@@ -129,14 +92,9 @@ fn readRange(_: W.EntityId, into: *W.SpeedRange) bool {
 }
 
 fn updating(s: *Speed, _: *W.Cpu) void {
-    var at = s.paced;
-    while (at) |x| : (at = x.next) {
-        s.locate(x);
-        x.putBack();
-    }
+    if (s.paces.table != null) s.paces.each(.from(putBack));
     s.updateWorld();
-    at = s.paced;
-    while (at) |x| : (at = x.next) pace(x);
+    if (s.paces.table != null) s.paces.each(.init(s, pace));
     s.look();
 }
 
@@ -154,28 +112,34 @@ fn updateWorld(s: *Speed) void {
 }
 
 /// Sets its rate too until the next update, as what it holds copies that.
-fn pace(x: *Paced) void {
+fn pace(s: *Speed, entity: W.EntityId, x: *Pace) void {
     if (x.speed == 1) return;
+    if (x.actor == null) x.actor = s.actorOf(entity);
     const rate = (x.actor orelse return).rate orelse return;
     x.was = rate.rate;
     rate.rate *= x.speed;
-    x.now = rate.rate;
+    x.now = .from(rate.rate);
     rate.step = @max(rate.step * x.speed, least_step);
 }
 
-/// Finds where it is now, null once it's gone or if it's no actor.
-fn locate(s: *Speed, x: *Paced) void {
-    const is: ?*Relink.Actor = if (s.scene.fromId(x.entity)) |handle| switch (handle.get() orelse return) {
+/// Its own again, unless the game's given it another since.
+fn putBack(_: W.EntityId, x: *Pace) void {
+    const now = x.now.get() orelse return;
+    x.now = .none;
+    const rate = (x.actor orelse return).rate orelse return;
+    if (rate.rate == now) rate.rate = x.was;
+}
+
+/// Null if it's something else.
+fn actorOf(s: *Speed, entity: W.EntityId) ?*Relink.Actor {
+    const handle = s.scene.fromId(entity) orelse return null;
+    const is: *Relink.Actor = switch (handle.get() orelse return null) {
         .pointer => |p| @ptrCast(@alignCast(p)),
-        else => null,
-    } else null;
-    if (is == x.actor) return;
-    x.actor = null;
-    x.now = null;
-    const one = is orelse return;
-    for (s.all()) |actor| if (actor == one) {
-        x.actor = one;
+        else => return null,
     };
+    return for (s.all()) |actor| {
+        if (actor == is) break is;
+    } else null;
 }
 
 /// It changes only in the game's update.

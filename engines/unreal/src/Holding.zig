@@ -1,17 +1,14 @@
 //! Keeps posed meshes animating at full detail, paused too. Game thread only.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Reflection = @import("Reflection.zig");
 const LaterTicks = @import("LaterTicks.zig");
 const Mem = @import("Mem.zig");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
 const U = @import("unrealplugin").UnrealPlugin;
 
-const gpa = memory.allocator;
-
-/// A component, and its slot in the object array.
-pub const Live = struct { component: usize, slot: u32 };
+const gpa = sdk.allocator;
+const Live = Reflection.Live;
 
 /// Updates a let go mesh ticks in a paused world, to drop our edits.
 const release_after = 3;
@@ -85,14 +82,14 @@ pub fn any() bool {
 pub fn hold(wanted: []const Live, paused: bool) void {
     var added = false;
     for (wanted) |m| {
-        if (!ue.objects.isAt(m.component, m.slot)) continue;
+        if (!ue.objects.has(m)) continue;
         added = holdOne(m) or added;
     }
     if (paused and (added or !was_paused)) holdFollowers();
     var i: usize = 0;
     while (i < held.items.len) {
         const h = &held.items[i];
-        if (!ue.objects.isAt(h.mesh.component, h.mesh.slot)) {
+        if (!ue.objects.has(h.mesh)) {
             forget(i);
             continue;
         }
@@ -110,7 +107,7 @@ pub fn hold(wanted: []const Live, paused: bool) void {
 
 /// Every held mesh back as it was.
 pub fn releaseAll() void {
-    for (held.items) |*h| if (ue.objects.isAt(h.mesh.component, h.mesh.slot)) release(h);
+    for (held.items) |*h| if (ue.objects.has(h.mesh)) release(h);
     for (held.items) |*h| h.later.deinit(gpa);
     held.clearRetainingCapacity();
 }
@@ -151,7 +148,7 @@ pub fn followersOf(slot: u32, out: *std.ArrayList(Live)) error{OutOfMemory}!void
         const obj = ue.objects.getPlain(i);
         if (!ue.isLive(obj, skinned)) continue;
         if (skinnedAt(obj).LeaderPoseComponent().index != @as(i32, @bitCast(slot))) continue;
-        try out.append(gpa, .{ .component = obj, .slot = @intCast(i) });
+        try out.append(gpa, .{ .object = obj, .slot = @intCast(i) });
     }
 }
 
@@ -162,11 +159,11 @@ fn isWanted(wanted: []const Live, slot: u32) bool {
 
 /// Every bone, every frame, at full detail, set each update. True if new.
 fn holdOne(m: Live) bool {
-    const c = m.component;
+    const c = m.object;
     const mesh = skinnedAt(c);
     var new = false;
     const h = for (held.items) |*h| {
-        if (h.mesh.component == c and h.leader == null) break h;
+        if (h.mesh.object == c and h.leader == null) break h;
     } else blk: {
         held.append(gpa, .{
             .mesh = m,
@@ -196,7 +193,7 @@ fn holdFollowers() void {
         followersOf(h.mesh.slot, &found) catch return;
         for (found.items) |f| {
             const known = for (held.items) |x| {
-                if (x.mesh.component == f.component) break true;
+                if (x.mesh.object == f.object) break true;
             } else false;
             if (!known) held.append(gpa, .{ .mesh = f, .leader = h.mesh.slot }) catch return;
         }
@@ -205,25 +202,25 @@ fn holdFollowers() void {
 
 fn freeze(h: *Held) void {
     if (h.frozen != null or !has.rate) return;
-    const c = h.mesh.component;
+    const c = h.mesh.object;
     const follows = h.leader != null;
     const tickable = has.tick_paused and tickOf(c).bTickEvenWhenPaused();
     h.frozen = .{ .rate = if (follows) 0 else skeletalAt(c).GlobalAnimRateScale(), .tickable = tickable };
     if (!follows) skeletalAt(c).GlobalAnimRateScale_set(0);
-    if (!tickable) U.ActorComponent.SetTickableWhenPaused(@ptrFromInt(c), true).check() catch |err| log.write(.warn, "A posed mesh can't tick while paused: {s}", .{log.explain(err)});
+    if (!tickable) U.ActorComponent.SetTickableWhenPaused(@ptrFromInt(c), true).check() catch |err| sdk.log.write(.warn, "A posed mesh can't tick while paused: {s}", .{sdk.log.explain(err)});
     if (has.tick_paused) freezeLater(h);
 }
 
 /// Some games finish a mesh's bones in a tick after its own, so that has to tick too.
 fn freezeLater(h: *Held) void {
-    const c = h.mesh.component;
+    const c = h.mesh.object;
     // A follower may not be a skeletal mesh, so may be smaller
     if (h.leader != null) return;
     const main = U.ActorComponent.PrimaryComponentTick_place_find().?.offset;
     LaterTicks.find(gpa, ue.mem, c, skeletal_size, main, exe, &h.later) catch return;
     if (!told_later) {
         told_later = true;
-        log.write(.info, "Ticks after a mesh's own, at {any}, tick while it's posed and paused", .{h.later.items});
+        sdk.log.write(.info, "Ticks after a mesh's own, at {any}, tick while it's posed and paused", .{h.later.items});
     }
     var n: usize = 0;
     for (h.later.items) |o| {
@@ -239,7 +236,7 @@ fn freezeLater(h: *Held) void {
 fn thaw(h: *Held) void {
     const was = h.frozen orelse return;
     h.frozen = null;
-    const c = h.mesh.component;
+    const c = h.mesh.object;
     if (h.leader == null) skeletalAt(c).GlobalAnimRateScale_set(was.rate);
     if (!was.tickable) U.ActorComponent.SetTickableWhenPaused(@ptrFromInt(c), false).check() catch {};
     for (h.later.items) |o| @as(*U.TickFunction, @ptrFromInt(c + o)).bTickEvenWhenPaused_set(false);
@@ -249,7 +246,7 @@ fn thaw(h: *Held) void {
 fn release(h: *Held) void {
     thaw(h);
     if (h.leader != null) return;
-    const c = h.mesh.component;
+    const c = h.mesh.object;
     const mesh = skinnedAt(c);
     if (has.uro) mesh.bEnableUpdateRateOptimizations_set(h.uro);
     if (has.interval) tickOf(c).TickInterval_set(h.interval);

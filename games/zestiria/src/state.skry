@@ -1,0 +1,29 @@
+namespace Zestiria;
+use Wraith;
+
+/// What the game's doing.
+[At(Sig("38 1D ?? ?? ?? ?? 74 02 32 C9", Abs))]
+struct GameState {
+    [Offset(0x4)] loading: bool,
+    [Offset(0x5)] loading_too: bool,
+    [Offset(0x7)] menu: bool,
+    [Offset(0x13)] cutscene: bool,
+}
+
+/// The movie that's playing, from Bink. 0 for none.
+[At(Sig("6A 01 50 A3 ?? ?? ?? ??", Add(3), Abs))]
+static movie: u32;
+
+/// A scene's Lua script.
+struct EventScript {
+    /// Ends with a zero.
+    [Offset(0x8)] name: [64]u8,
+}
+
+/// In `EventScript`'s constructor, with its name set. It's in ebx.
+[At(Sig("C7 03 ?? ?? ?? ?? 89 7B ?? 89 7B ?? 89 7B ?? 6A"))]
+static scriptMade: u8;
+
+/// In `EventScript`'s destructor. It's in ebx.
+[At(Sig("C7 03 ?? ?? ?? ?? BE", Section(".text")))]
+static scriptGone: u8;

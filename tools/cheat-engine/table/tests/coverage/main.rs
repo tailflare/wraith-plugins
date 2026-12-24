@@ -1,6 +1,4 @@
-//! `COVERAGE.md`: all that Cheat Engine has, from `coverage/cheat-engine.json`, and what of it works here, from `coverage/wraith.json`.
-//! `lua/missing.lua` has why each that doesn't isn't there, for Lua that uses it.
-//! `cargo test` checks all of it and that both are up to date. `WRITE=1 cargo test --test coverage` writes them.
+//! `COVERAGE.md`, all Cheat Engine has and what works here, and `lua/missing.lua`, why the rest doesn't. Made from `coverage/*.json` by `WRITE=1 cargo test --test coverage`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;

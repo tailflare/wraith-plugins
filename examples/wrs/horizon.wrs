@@ -5,24 +5,26 @@ use Wraith;
 
 /// Everything that goes in a save, found where the game reads it.
 [At([Sig("48 8B 0D ?? ?? ?? ?? 3D", Rip)])]
-struct GameStateManager {}
-
-[At(Sig("E8 ?? ?? ?? ?? 41 8B 47 ?? 41 89 86", Rip))]
-fn giveMira(manager: *GameStateManager, amount: u32) bool;
+struct GameStateManager {
+    [At(Sig("E8 ?? ?? ?? ?? 41 8B 47 ?? 41 89 86", Rip))]
+    fn giveMira(amount: u32) bool;
+}
 
 [Group("Money")] namespace Money {
-    /// Shops still take your Mira, just none of it: the amount `spendMira` is given is zeroed as it starts.
+    /// Zeroes the amount `spendMira` is given, so shops take none of your Mira.
     [Tweak("Free shopping")] namespace FreeShopping {
         [Inject(Sig("E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? F3 0F 10 36", Rip))] code asm {
             xor edx, edx
         }
     }
 
-    [Label("Mira to give"), Range(1, 9999999)] static amount: u32 = 10000;
+    [Label("Mira to give"), Range(1, 9999999), Step(1000), Control(stepper)] static amount: u32 = 10000;
 
     [Tweak("Give Mira", once)] namespace GiveMira {
         code lua {
-            ExampleWrs.giveMira(ExampleWrs.GameStateManager.instance, data.amount)
+            local manager = ExampleWrs.GameStateManager.instance
+            if not manager then error("Load a save first") end
+            manager:giveMira(data.amount)
         }
     }
 }
@@ -34,7 +36,7 @@ fn giveMira(manager: *GameStateManager, amount: u32) bool;
         [Patch(Sig("F3 0F 5F FE 0F 28 B4 24 ?? ?? ?? ?? F3 0F 11 BF"), expect: "F3 0F 5F FE")] code bytes { EB 02 }
     }
 
-    /// Or let it fill, slower: before the gauge is stored, from xmm7 into the state in rdi, only part of the change is kept.
+    /// Stores only part of the change: xmm7 is the new gauge, and rdi the state it goes in.
     [Tweak("Slower tailing gauge")] namespace SlowTailingGauge {
         [Label("Speed"), Range(0, 1)] static speed: f32 = 0.25;
 

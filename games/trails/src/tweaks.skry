@@ -1,0 +1,103 @@
+namespace Trails;
+use Wraith;
+
+// What's shown and changed as it is in the save
+
+[Component(live), Tweak("Money & points", live), Order(-3), Label("Money & points"), Icon("coins")]
+struct Wallet {
+    [Range(0, 9999999), Step(1000), Control(stepper)] mira: u32,
+    sepith: Sepith,
+    [Label("G-Tokens"), Range(0, 9999999), Step(100), Control(stepper)] gTokens: u32,
+    [Range(0, 9999999), Step(10), Control(stepper)] medals: u32,
+    [Range(0, 9999999), Step(100), Control(stepper)] gourmetPoints: u32,
+}
+
+struct Sepith {
+    [Range(0, 9999999), Step(100), Control(stepper)] earth: u32,
+    [Range(0, 9999999), Step(100), Control(stepper)] water: u32,
+    [Range(0, 9999999), Step(100), Control(stepper)] fire: u32,
+    [Range(0, 9999999), Step(100), Control(stepper)] wind: u32,
+    [Range(0, 9999999), Step(100), Control(stepper)] time: u32,
+    [Range(0, 9999999), Step(100), Control(stepper)] space: u32,
+    [Range(0, 9999999), Step(100), Control(stepper)] mirage: u32,
+    [Range(0, 9999999), Step(100), Control(stepper)] mass: u32,
+}
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Component(live), Tweak(mode: live), Order(-1), Label("Story"), Icon("book-open")]
+struct Story {
+    [Control(stepper)] law: i32,
+    [Control(stepper)] gray: i32,
+    [Control(stepper)] chaos: i32,
+
+    [Label("Connection events"), Control(stepper)] connect: i32,
+
+    [Control(stepper)] freeTime: i32,
+    [Label("BP"), Control(stepper)] bracerPoints: i32,
+    [Label("SP"), Control(stepper)] sp: i32,
+}
+
+// Tweaks done in the plugin's code
+
+/// Who's in it, in what order, and who leads.
+[Tweak("Party", once), Order(-2)]
+struct OpenParty {}
+
+[Group("Money")] namespace Money {
+    [Tweak("Give Mira", once)]
+    struct GiveMira { [Range(1, 9999999), Step(1000), Control(stepper)] amount: u32 = 10000 }
+}
+
+[Group("Items")] namespace Items {
+    [Tweak("Spawn item", once)]
+    struct SpawnItem {
+        [Choices({})] item: u32,
+        [Range(1, 99), Control(stepper)] count: u32 = 1,
+    }
+
+    [Tweak("Items aren't used up")]
+    struct KeepItems {}
+
+    /// Getting an item fills it up.
+    [Tweak("Full stacks")]
+    struct FullStacks {}
+}
+
+[Group("Experience")] namespace Experience {
+    [Tweak("More experience")]
+    struct MoreExp { [Range(1, 1000), Control(stepper)] times: u32 = 10 }
+
+    [Only(Kai | Kuro | Kuro2), Tweak("More hollow core experience")]
+    struct MoreHollowCoreExp { [Range(1, 1000), Control(stepper)] times: u32 = 10 }
+
+    [Only(Kai | Kuro | Kuro2), Tweak("More gourmet points")]
+    struct MoreGourmetPoints { [Range(1, 1000), Control(stepper)] times: u32 = 2 }
+}
+
+[Group("Combat")] namespace Combat {
+    [Tweak("One-hit kills")]
+    struct OneHitKills {}
+
+    [Tweak("Party takes no damage")]
+    struct NoDamage {}
+
+    [Tweak("Party can't die")]
+    struct NoDying {}
+
+    [Tweak("Restore HP, EP and CP", once)]
+    struct Restore {}
+}
+
+[Group("Field")] namespace Field {
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Tweak("Enemies don't notice you")]
+    struct Unnoticed {}
+}
+
+[Group("Fishing")] namespace Fishing {
+    [Only(Kai | Kuro2), Tweak("Pick the fish")]
+    struct PickFish {
+        [Choices({})] fish: u32,
+
+        /// As big as it gets.
+        biggest: bool,
+    }
+}

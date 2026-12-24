@@ -1,7 +1,7 @@
 //! `GUObjectArray`'s listeners for objects made and freed, learned by making and freeing an actor.
 
 const std = @import("std");
-const log = @import("log.zig");
+const sdk = @import("wraith_sdk");
 const Animation = @import("Animation.zig");
 const Assets = @import("Assets.zig");
 const Loop = @import("Loop.zig");
@@ -103,9 +103,9 @@ pub fn isLive() bool {
 }
 
 /// Learns them in `world`, a step each round after an update. Game thread only.
-pub fn step(world: usize) void {
+pub fn step(world: ?*U.World) void {
     switch (@atomicLoad(State, &state, .acquire)) {
-        .idle => if (world != 0) learn(world),
+        .idle => if (world) |x| learn(x),
         .freeing => settle(),
         else => {},
     }
@@ -165,18 +165,10 @@ fn heard(l: *Learner, slot: u5, obj: usize) void {
 /// An actor that's not a template, read carefully as it may be freed.
 fn isActor(obj: usize) bool {
     const flags = ue.mem.read(u32, obj + Reflection.object.flags) orelse return false;
-    if (flags & (Reflection.class_default | 0x20) != 0) return false;
-    var at = ue.mem.ptr(obj + Reflection.object.class);
-    var depth: usize = 0;
-    while (at) |c| : (at = ue.mem.ptr(c + ue.layout.super)) {
-        depth += 1;
-        if (depth > 64) return false;
-        if (c == actor_class) return true;
-    }
-    return false;
+    return flags & Reflection.template == 0 and ue.derives(obj, actor_class);
 }
 
-fn learn(world: usize) void {
+fn learn(world: *U.World) void {
     if (U.GameplayStatics.BeginDeferredActorSpawnFromClass_find() == null or U.GameplayStatics.FinishSpawningActor_find() == null or U.Actor.K2_DestroyActor_find() == null or
         U.KismetSystemLibrary.CollectGarbage_find() == null or U.KismetStringLibrary.LeftPad_find() == null) return fail("This Unreal can't make an actor to learn GUObjectArray's listeners from");
     const found = arrays() orelse return fail("Can't find GUObjectArray's listeners");
@@ -191,7 +183,7 @@ fn learn(world: usize) void {
     @atomicStore(State, &state, .spawning, .release);
     const actor = spawned: {
         // Spawned whatever's in the way
-        const begun = (U.GameplayStatics.BeginDeferredActorSpawnFromClass(@ptrFromInt(world), @ptrFromInt(actor_class), at, 1, null).get() catch null) orelse break :spawned null;
+        const begun = (U.GameplayStatics.BeginDeferredActorSpawnFromClass(@ptrCast(world), @ptrFromInt(actor_class), at, 1, null).get() catch null) orelse break :spawned null;
         break :spawned U.GameplayStatics.FinishSpawningActor(begun, at).get() catch null;
     };
     @atomicStore(State, &state, .waiting, .release);
@@ -210,7 +202,7 @@ fn learn(world: usize) void {
 }
 
 fn fail(why: []const u8) void {
-    log.write(.warn, "{s}, so native actors made or freed after a level loads aren't seen till the next look", .{why});
+    sdk.log.write(.warn, "{s}, so native actors made or freed after a level loads aren't seen till the next look", .{why});
     for (&learners) |*l| {
         if (l.array != 0) remove(l.array, @intFromPtr(l));
         l.array = 0;
@@ -235,7 +227,7 @@ fn settle() void {
         for (t, quiet, 0..) |*stub, q, i| if (i != learned) @atomicStore(Stub, stub, q, .release);
     }
     @atomicStore(State, &state, .live, .release);
-    log.write(.info, "Hearing of objects made through slot {d} and freed through slot {d} of GUObjectArray's listeners", .{ made_slot, freed_slot });
+    sdk.log.write(.info, "Hearing of objects made through slot {d} and freed through slot {d} of GUObjectArray's listeners", .{ made_slot, freed_slot });
 }
 
 /// The listeners' arrays, made then freed. Either may be 0, not both.

@@ -100,7 +100,7 @@ static struct : Wraith::TweakCode<Horizon::TailingStealth>::Interface {
 
 // Or let it fill, slower, with a mid hook on the game's registers
 
-// xmm7 has the new gauge and rdi what it goes in, so only part of the change is kept
+// Stores only part of the change: xmm7 is the new gauge, and rdi the state it goes in
 static void gaugeStore(Wraith::Cpu *cpu) {
     auto state = reinterpret_cast<Horizon::TailingState *>(cpu->rdi);
     float next = cpu->xmm7.f32x4[0];
@@ -123,13 +123,12 @@ static struct : Wraith::TweakCode<Horizon::SlowTailingGauge>::Interface {
 } slowTailingGauge;
 
 Skry::Own<Skry::Owned> Example::addSlowTailingGauge(Wraith::Tweaks tweaks) {
-    auto hooked = wraith.hooks().mid(Horizon::tailingGaugeStore_find(), gaugeStore, {});
+    auto hooked = wraith.hooks().mid(Horizon::tailingGaugeStore_find(), gaugeStore, { .enabled = false });
     if (!hooked) {
         wraith.log().failed("can't hook where the tailing gauge is stored");
         return {};
     }
     gauge_hook = std::move(*hooked);
-    gauge_hook->setEnabled(false);
     return tweaks.of<Horizon::SlowTailingGauge>().attach(Wraith::TweakCode<Horizon::SlowTailingGauge>::from(&slowTailingGauge));
 }
 

@@ -1,0 +1,50 @@
+namespace Trails;
+use Wraith;
+
+/// The game's loaded files, by name.
+[Only(Sora1 | Sora2)]
+struct ResourceCache {
+    /// Like `st_c5000`, the menu's portrait of Estelle. 0 without one.
+    [Only(Sora1), At(Sig("44 8B CD 41 B8 11 CB 24 B2 49 8B D6 48 8B CB E8", Function))]
+    fn texture(name: ?*u8, flags: u32) usize;
+
+    /// Sky 2nd's.
+    [Only(Sora2), At(Sig("45 8B CE 89 6C 24 ?? 41 B8 11 CB 24 B2 49 8B D7 48 8B CB E8", Function))]
+    fn textureWith(name: ?*u8, flags: u32, extra: u32) usize;
+}
+
+/// A row of t_status, which says how a character fights.
+[Only(Sora1 | Sora2), Size(Sora1: 0x1A0, Sora2: 0x1A8)]
+struct StatusRow {
+    /// Their portraits' name, like `c5000`. Empty for someone who's never in a party.
+    [Offset(0x40)] portrait: ?*u8,
+}
+
+[Only(Sora1 | Sora2)]
+struct Portraits {
+    /// Puts a portrait's whole name in `out`, like `fc_c5000`. False if there isn't one.
+    [At(
+        Sora1: Sig("48 89 5C 24 ?? 56 48 81 EC ?? ?? ?? ?? 49 8B F1"),
+        Sora2: Sig("E8 ?? ?? ?? ?? 84 C0 74 ?? 4C 8D 85", Rip),
+    )]
+    fn nameOf(out: *u8, character: u32, status: ?*StatusRow, costume: ?*u8, kind: i32) bool;
+}
+
+/// What the game's tables are loaded in, and freed from as it exits.
+[Only(Sora1 | Sora2)]
+struct GameMemory { [Offset(0x08)] heap: GameHeap }
+
+[Only(Sora1 | Sora2), At(
+    Sora1: Sig("48 8B 0D ?? ?? ?? ?? 8B 50", Rip),
+    Sora2: Sig("48 8B 0D ?? ?? ?? ?? 83 88", Rip),
+)]
+static memory: ?*GameMemory;
+
+[Only(Sora1 | Sora2), Size(0x10)]
+struct GameHeap {
+    [At(
+        Sora1: Sig("E8 ?? ?? ?? ?? 49 8B 17", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? EB ?? FF 06", Rip),
+    )]
+    fn allocate(size: usize) ?*u8;
+}

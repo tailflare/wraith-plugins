@@ -1,9 +1,8 @@
 //! Finds what plugins declare with `UnityPlugin.Unity`, called through code made at run time.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Engine = @import("Engine.zig");
-const log = @import("log.zig");
-const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
 const Scheme = @import("unityplugin").UnityPlugin.Unity;
@@ -11,7 +10,7 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
 const Handle = Engine.Handle;
-const gpa = memory.allocator;
+const gpa = sdk.allocator;
 
 const Finding = @This();
 
@@ -29,12 +28,11 @@ pub fn start(f: *Finding, given: W.Api, runtime: W.ManagedRuntime) void {
     f.api = given;
     f.runtime = runtime;
     f.held = given.plugins().locate("UnityPlugin.Unity", .from(f));
-    if (f.held.table == null) log.write(.err, "Can't find what plugins declare with UnityPlugin.Unity", .{});
+    if (f.held.table == null) sdk.log.write(.err, "Can't find what plugins declare with UnityPlugin.Unity", .{});
 }
 
 pub fn stop(f: *Finding) void {
-    if (f.held.table != null) f.held.drop();
-    f.held = .none;
+    sdk.drop(&f.held);
     var keys = f.classes.keyIterator();
     while (keys.next()) |k| gpa.free(k.*);
     f.classes.clearAndFree(gpa);
@@ -140,7 +138,7 @@ const Made = struct {
 
     stride: usize = 0,
 
-    /// What a call gives back, kept till the next.
+    /// What a call gives back, there till the next.
     text: std.ArrayList(u8) = .empty,
 
     handles: std.ArrayList(Handle) = .empty,
@@ -159,7 +157,7 @@ const Made = struct {
     }
 
     fn destroy(m: *Made) void {
-        if (m.caller.table != null) m.caller.drop();
+        m.caller.drop();
         m.text.deinit(gpa);
         m.handles.deinit(gpa);
         m.items.deinit(gpa);
@@ -175,7 +173,7 @@ pub fn locate(f: *Finding, found: W.Located, where: *const anyopaque) skry.Opt(W
     // Called as it's declared, so it's Unity's own code
     if (scheme.exact.get() orelse false) {
         for (scheme.names.slice()) |n| if (exactAt(f.runtime, n.slice())) |at| return .from(W.Found.of(.{ .address = at }));
-        log.write(.debug, "This Unity has none of {s}'s calls", .{found.decl.slice()});
+        sdk.log.write(.debug, "This Unity has none of {s}'s calls", .{found.decl.slice()});
         return .from(W.Found.of(.nowhere));
     }
     // Till it's known how this Unity takes objects
@@ -193,14 +191,14 @@ fn find(f: *Finding, b: *const Engine.Bindings, found: W.Located, scheme: *const
     const decl = found.decl.slice();
     const params = found.params.slice();
     const result = kindOf(found.result, true) orelse {
-        log.write(.err, "{s}: Unity's calls can't give a {s}", .{ decl, found.result.type.slice() });
+        sdk.log.write(.err, "{s}: Unity's calls can't give a {s}", .{ decl, found.result.type.slice() });
         return null;
     };
     var kinds: std.ArrayList(Kind) = .empty;
     defer kinds.deinit(gpa);
     for (params) |p| {
         const k = kindOf(p, false) orelse {
-            log.write(.err, "{s}: Unity's calls can't take a {s}", .{ decl, p.type.slice() });
+            sdk.log.write(.err, "{s}: Unity's calls can't take a {s}", .{ decl, p.type.slice() });
             return null;
         };
         kinds.append(gpa, k) catch return null;
@@ -208,16 +206,16 @@ fn find(f: *Finding, b: *const Engine.Bindings, found: W.Located, scheme: *const
     for (scheme.names.slice()) |n| {
         const full = n.slice();
         const split = std.mem.indexOf(u8, full, "::") orelse {
-            log.write(.err, "{s}: {s} isn't named like UnityEngine.Transform::get_position", .{ decl, full });
+            sdk.log.write(.err, "{s}: {s} isn't named like UnityEngine.Transform::get_position", .{ decl, full });
             continue;
         };
         const p = plan(b, full[0..split], full[split + 2 ..], kinds.items, result) orelse continue;
         return f.make(found, kinds.items, result, p) catch |err| {
-            log.write(.err, "{s}: can't call Unity's {s}: {t}", .{ decl, full, err });
+            sdk.log.write(.err, "{s}: can't call Unity's {s}: {t}", .{ decl, full, err });
             return null;
         };
     }
-    log.write(.debug, "This Unity has none of {s}'s calls", .{decl});
+    sdk.log.write(.debug, "This Unity has none of {s}'s calls", .{decl});
     return null;
 }
 
@@ -261,7 +259,7 @@ fn plan(b: *const Engine.Bindings, class: []const u8, name: []const u8, params: 
                 // IL2CPP strips what the game doesn't call, metadata and all, and how it gives lists back can't be told
                 if (!b.coreclr and out != .list and Engine.takesPending(b.runtime, class, method) == null)
                     return .{ .at = at, .shape = .{ .kind = .entity, .pending = n, .unsure = true } };
-                log.write(.debug, "{s} isn't laid out the way it's declared", .{full});
+                sdk.log.write(.debug, "{s} isn't laid out the way it's declared", .{full});
             }
             return null;
         },
@@ -319,7 +317,7 @@ fn make(f: *Finding, found: W.Located, kinds: []const Kind, result: Kind, p: Pla
 fn classOf(f: *Finding, name: []const u8) Engine.TypeArg {
     if (f.classes.get(name)) |t| return t;
     const t = Engine.typeArgOf(name) catch {
-        log.write(.debug, "This Unity has no class {s}", .{name});
+        sdk.log.write(.debug, "This Unity has no class {s}", .{name});
         return .none;
     };
     const key = gpa.dupe(u8, name) catch return t;
@@ -328,8 +326,7 @@ fn classOf(f: *Finding, name: []const u8) Engine.TypeArg {
 }
 
 /// A call of a declaration, on Unity's main thread.
-fn call(m: *Made, given: []const *anyopaque, result: *anyopaque) void {
-    const args = given;
+fn call(m: *Made, args: []const *anyopaque, result: *anyopaque) void {
     const s = m.plan.shape;
     const by_ref = m.byRef();
     var buffer: [32 * @sizeOf(u64)]u8 align(@alignOf(u64)) = undefined;
@@ -355,7 +352,7 @@ fn call(m: *Made, given: []const *anyopaque, result: *anyopaque) void {
         ptrs[r] = &cells[r];
         switch (m.inputs[i]) {
             .plain => |at| ptrs[r] = args[at],
-            .object => |at| cells[r] = Engine.lowerHandle(s.kind, @fromBackingInt(@as(u64, @as(*const usize, @ptrCast(@alignCast(args[at]))).*))),
+            .object => |at| cells[r] = Handle.of(@as(*const ?*anyopaque, @ptrCast(@alignCast(args[at]))).*).lower(s.kind),
             .class => |at| cells[r] = @backingInt(m.finding.classOf(@as(*const skry.String, @ptrCast(@alignCast(args[at]))).slice())),
             .by_ref => |at| cells[r] = @intFromPtr(args[at]),
             .out => cells[r] = @intFromPtr(result),

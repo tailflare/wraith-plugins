@@ -1,0 +1,187 @@
+namespace FdkPlugin;
+use Wraith;
+
+/// Anyone on the field: the party, NPCs and monsters.
+struct Character {
+    /// Its row in the name table. Daybreak's is 16 bits.
+    [Offset(Kai: 0x1A8, Kuro2: 0x1A8, Sora1: 0x190, Sora2: 0x190, YsX: 0x790)] id: u32,
+
+    [Only(Kuro), Offset(0x1B0)] shortId: u16,
+    [Offset(Kai: 0x2B8, Kuro: 0x2C0, Kuro2: 0x2B8, Sora1: 0x2B0, Sora2: 0x2E8, YsX: 0x1B0)] model: ?*Model,
+
+    /// How much of it is seen, 0 to 1, by how close the camera is.
+    [Offset(Kai: 0x1F5C, Kuro: 0x8C4, Kuro2: 0x1E48, Sora1: 0x243C, Sora2: 0x24C0)] nearFade: f32,
+
+    /// Its model's animated, right before `updateModifiers`.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+        Kai: Sig("48 83 EC ?? 83 B9 ?? ?? ?? ?? ?? 0F 29 74 24 ?? 0F 28 F1 74"),
+        Kuro: Sig("48 83 EC ?? 83 B9 ?? ?? ?? ?? ?? 0F 29 74 24 ?? 0F 28 F1"),
+        Kuro2: Sig("48 83 EC ?? 83 B9 ?? ?? ?? ?? ?? 0F 29 74 24 ?? 0F 28 F1"),
+        Sora1: Sig("48 83 EC ?? 83 B9 ?? ?? ?? ?? ?? 0F 29 74 24 ?? 0F 28 F1 74"),
+        Sora2: Sig("48 8D 05 ?? ?? ?? ?? 48 89 44 24 ?? 0F B6 44 24 ?? 88 45", Rip),
+    )]
+    fn onAnimated(dt: f32) void;
+
+    /// The same in Ys X, which says the model too.
+    [Only(YsX), At(Sig("48 8D 05 ?? ?? ?? ?? 48 89 45 ?? 0F B6 44 24 ?? 88 45 ?? 0F B6 44 24 ?? 88 45 ?? 48 89 5D ?? 48 8D 45 ?? 48 89 45 ?? 48 89 75", Rip))]
+    fn onModelAnimated(dt: f32, model: ?*Model) void;
+
+    /// Fades it out while the camera's too close, and back in by `dt`.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+        Kai: Sig("E8 ?? ?? ?? ?? F3 0F 10 06 48 8D 93", Rip),
+        Kuro: Sig("E8 ?? ?? ?? ?? F3 0F 10 8F ?? ?? ?? ?? F3 0F 59 8F", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? 90 44 89 23 48 8B 85", Rip),
+        Sora1: Sig("E8 ?? ?? ?? ?? 90 44 89 3B 48 83 BF", Rip),
+        Sora2: Sig("4C 8B DC 53 55 56 57 41 54 41 56"),
+    )]
+    fn updateNearFade(dt: f32) void;
+}
+
+/// The game's `ModelInstance`.
+struct Model {
+    /// Named after the model's file, like `chr0002_c04`. Its bones are under it.
+    [Offset(Kai: 0x48, Kuro: 0x40, Kuro2: 0x40, Sora1: 0x48, Sora2: 0x48, YsX: 0x48)] root: ?*Node,
+
+    /// Told once it's animated. Characters have one, and props don't.
+    [Offset(Kai: 0xD8, Kuro: 0xB8, Kuro2: 0xB8, Sora1: 0xD8, Sora2: 0xD8, YsX: 0xD8)] listener: u64,
+
+    /// What's on it, like weapons, placed after `updateModifiers`.
+    [Offset(Kai: 0x100, Kuro: 0xE0, Kuro2: 0xE0, Sora1: 0x100, Sora2: 0x100, YsX: 0x100)] attachments: ?*?*Attachment,
+
+    [Offset(Kai: 0x108, Kuro: 0xE8, Kuro2: 0xE8, Sora1: 0x108, Sora2: 0x108, YsX: 0x108)] attachmentCount: u64,
+
+    /// IK, then what moves by itself, like hair. A `step` under 0 leaves that to a later call.
+    [At(
+        Kai: Sig("40 53 55 56 57 41 57 48 81 EC ?? ?? ?? ?? 48 8B 99"),
+        Kuro: Sig("48 8B C4 48 89 58 ?? 48 89 70 ?? 48 89 78 ?? 41 56"),
+        Kuro2: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 56 57 41 55 48 81 EC"),
+        Sora1: Sig("E8 ?? ?? ?? ?? 48 8B B7 ?? ?? ?? ?? 48 8B 87", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 48 8B B7 ?? ?? ?? ?? 48 8B 87", Rip),
+        YsX: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 56 57 41 54 48 81 EC"),
+    )]
+    fn updateModifiers(dt: f32, context: u64, step: ?*f32) void;
+
+    /// Its destructor.
+    [At(
+        Kai: Sig("E8 ?? ?? ?? ?? BA ?? ?? ?? ?? 48 8B CB E8 ?? ?? ?? ?? 49 89 BD", Rip),
+        Kuro: Sig("E8 ?? ?? ?? ?? BA ?? ?? ?? ?? 48 8B CE E8 ?? ?? ?? ?? 48 89 BB", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? BA ?? ?? ?? ?? 48 8B CE E8 ?? ?? ?? ?? 48 89 BB", Rip),
+        Sora1: Sig("E8 ?? ?? ?? ?? BA ?? ?? ?? ?? 48 8B CF E8 ?? ?? ?? ?? 48 89 73", Rip),
+        Sora2: Sig("48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 20 48 8B E9"),
+        YsX: Sig("E8 ?? ?? ?? ?? BA ?? ?? ?? ?? 48 8B CE E8 ?? ?? ?? ?? 49 8B D6", Rip),
+    )]
+    fn free() void;
+}
+
+/// A model on one of another's bones.
+struct Attachment {
+    [Offset(0x00)] model: ?*Model,
+    [Offset(0x10)] bone: ?*Node,
+
+    /// Puts its model where its bone is. The rest of what it's given is the model update's, or 0.
+    [Only(Kai), At(Sig("E8 ?? ?? ?? ?? 48 83 C3 ?? 49 3B DF 75 ?? 48 8B 5F", Rip))]
+    fn place(dt: f32, context: u64, step: ?*f32, modifiers: bool) void;
+
+    /// The same in Daybreak, which always runs its modifiers.
+    [Only(Kuro | Kuro2), At(Sig("40 55 53 56 57 41 56 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 0F 29 B4 24"))]
+    fn update(dt: f32, context: u64, step: ?*f32) void;
+}
+
+/// One bone.
+struct Node {
+    [Offset(0x08)] parent: ?*Node,
+
+    /// Its first.
+    [Offset(0x10)] child: ?*Node,
+
+    [Offset(0x18)] sibling: ?*Node,
+
+    /// In the world.
+    [Offset(Kai: 0x68, Kuro: 0xE8, Kuro2: 0x78, Sora1: 0x68, YsX: 0x78)] world: Math.Mat4f,
+
+    [Offset(Kai: 0x138, Kuro: 0x140, Kuro2: 0x138, Sora1: 0x138, YsX: 0x138)] name: [64]u8,
+
+    // Sky 2nd's are elsewhere
+    [Only(Sora2), Offset(0x28)] place: ?*NodePlace,
+    [Only(Sora2), Offset(0x40)] text: ?*u8,
+}
+
+[Only(Sora2)]
+struct NodePlace { [Offset(0x40)] world: Math.Mat4f }
+
+// The name table, t_name.tbl
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct DataTables { [Offset(0x10)] names: ?*NameTableHolder }
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+    Kai: Sig("48 8B 0D ?? ?? ?? ?? BF", Rip),
+    Kuro: Sig("36 48 8B 15", Rip),
+    Kuro2: Sig("36 4C 8B 3D", Rip),
+    Sora1: Sig("F3 48 8B 35", Rip),
+    Sora2: Sig("F3 48 8B 35", Rip),
+)]
+static dataTables: ?*DataTables;
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct NameTableHolder { [Offset(0x08)] table: ?*NameTable }
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct NameTable {
+    [Offset(0x10)] data: ?*u8,
+    [Offset(0x20)] sections: ?*TableSection,
+    [Offset(0x28)] section: u32,
+}
+
+/// Where in the table's data its rows are.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Size(0x50)]
+struct TableSection {
+    [Offset(0x44)] offset: u32,
+    [Offset(0x48)] stride: u32,
+    [Offset(0x4C)] count: u32,
+}
+
+struct NameRow {
+    [Offset(0x00)] id: u16,
+    [Offset(0x08)] name: ?*u8,
+}
+
+/// Has Ys X's tables in it.
+[Only(YsX)]
+struct TableHolder { [Offset(0x205F0)] names: NameTables }
+
+[Only(YsX), At(Sig("F2 48 8B 15", Rip))]
+static tableHolder: ?*TableHolder;
+
+[Only(YsX)]
+struct NameTables {
+    [At(Sig("E8 ?? ?? ?? ?? 44 8B 70", Rip))]
+    fn find(id: u32) ?*NameRow;
+}
+
+// What says who a model is, to know them in the next one the game makes. Addresses are only compared
+
+/// Which character it is.
+[Component(cached), Hidden]
+struct Who {
+    /// Its name table row. 0 for none.
+    id: u32,
+
+    character: u64,
+}
+
+/// What it's on.
+[Component(cached), Hidden]
+struct Worn {
+    by: EntityId,
+
+    /// A hash of its model's name.
+    name: u64,
+
+    /// Which bone, or 0.
+    bone: u64,
+}
+
+/// Which nodes its `Skeleton` was read from, as a hash.
+[Component(cached), Hidden]
+struct SkeletonNodes { hash: u64 }

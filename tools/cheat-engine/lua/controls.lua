@@ -1,5 +1,4 @@
---- What every control on a form has, where it is, and how it's put in a panel of Wraith's.
---- What's only looked at, like labels, is drawn together behind the rest. The rest are the panel's own controls.
+--- What every control on a form has, where it is, and how it's put in a panel. What's only looked at, like labels, is drawn behind the rest.
 
 local define = require("./define")
 local graphics = require("./graphics")

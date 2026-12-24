@@ -1,23 +1,23 @@
 //! What Unity has, as assets: bundles and what's in them, Addressables' catalogs and objects.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const rt = @import("skry_rt_zig");
 const Addressables = @import("Addressables.zig");
 const Engine = @import("Engine.zig");
 const Loads = @import("Loads.zig");
 const Records = @import("Records.zig");
-const log = @import("log.zig");
 const Scene = @import("Scene.zig");
-const memory = @import("memory.zig");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
 const U = @import("unityplugin").UnityPlugin;
 const W = wraith.Wraith;
+const Skry = wraith.Skry;
 
 const Declared = U.Assets;
 const Handle = Engine.Handle;
-const gpa = memory.allocator;
-const io = @import("io.zig").io;
+const gpa = sdk.allocator;
+const io = sdk.io;
 
 const Listing = @This();
 
@@ -52,14 +52,14 @@ var want_catalogs: bool = true;
 var new_objects: std.ArrayList(New) = .empty;
 
 var asked_arena: std.heap.ArenaAllocator = .init(gpa);
-var asked_lock: u32 = 0;
+var asked_lock: std.Io.Mutex = .init;
 
 /// Bundles already listed, by name. The listing task's.
 var known: std.StringHashMapUnmanaged(void) = .empty;
 
 var known_arena: std.heap.ArenaAllocator = .init(gpa);
 
-/// What a round of listing works in, its memory kept for the next.
+/// What a round of listing works in, its memory reused.
 var round: std.heap.ArenaAllocator = .init(gpa);
 
 /// The last catalogs read, with bundle files by path and assets by path and name. Under `files_lock`.
@@ -69,7 +69,7 @@ var files: std.StringHashMapUnmanaged([]const u8) = .empty;
 var by_path: CaseIgnored.Map(Spot) = .empty;
 var by_name: CaseIgnored.Map(std.ArrayList(Spot)) = .empty;
 var files_arena: std.heap.ArenaAllocator = .init(gpa);
-var files_lock: u32 = 0;
+var files_lock: std.Io.Mutex = .init;
 
 /// A loaded object's instance id and where it came from.
 const New = struct { id: u64, origin: Origin };
@@ -100,13 +100,13 @@ const CaseIgnored = struct {
 pub fn start(l: *Listing, given: W.Api, game: W.ManagedRuntime) void {
     api = given;
     runtime = game;
-    if (Declared.loadedBundles_find() == null and Declared.allOf_find() == null) log.write(.info, "This Unity has no list of its bundles or objects, so only Addressables' are listed", .{});
-    source = given.assets().addSource("Unity", .{}, .from(readOne));
+    if (Declared.loadedBundles_find() == null and Declared.allOf_find() == null) sdk.log.write(.info, "This Unity has no list of its bundles or objects, so only Addressables' are listed", .{});
+    source = given.assets().addSource("Unity", .{}, .from(openOne));
     if (source.table == null) return;
     Records.start(gpa);
-    lock(&asked_lock);
+    asked_lock.lockUncancelable(io);
     new_objects.ensureTotalCapacity(gpa, 64) catch {};
-    unlock(&asked_lock);
+    asked_lock.unlock(io);
     l.loads.start(given, game, source);
     listing = given.tasks().group();
     kick();
@@ -114,15 +114,13 @@ pub fn start(l: *Listing, given: W.Api, game: W.ManagedRuntime) void {
 
 /// Waits for what it's listing.
 pub fn stop(l: *Listing) void {
-    if (listing.table != null) listing.drop();
-    listing = .none;
+    sdk.drop(&listing);
     working = false;
     started = false;
     l.loads.stop();
-    if (source.table != null) source.drop();
-    source = .none;
+    sdk.drop(&source);
     Records.stop();
-    lock(&asked_lock);
+    asked_lock.lockUncancelable(io);
     new_objects.deinit(gpa);
     new_objects = .empty;
     asked_arena.deinit();
@@ -130,14 +128,14 @@ pub fn stop(l: *Listing) void {
     want_objects = true;
     want_bundles = true;
     want_catalogs = true;
-    unlock(&asked_lock);
+    asked_lock.unlock(io);
     known.deinit(gpa);
     known = .empty;
     known_arena.deinit();
     known_arena = .init(gpa);
     round.deinit();
     round = .init(gpa);
-    lock(&files_lock);
+    files_lock.lockUncancelable(io);
     if (catalog) |*c| c.deinit();
     catalog = null;
     files.deinit(gpa);
@@ -148,47 +146,39 @@ pub fn stop(l: *Listing) void {
     by_name = .empty;
     files_arena.deinit();
     files_arena = .init(gpa);
-    unlock(&files_lock);
+    files_lock.unlock(io);
     l.* = .{};
-}
-
-fn lock(word: *u32) void {
-    while (@cmpxchgWeak(u32, word, 0, 1, .acquire, .monotonic) != null) {}
-}
-
-fn unlock(word: *u32) void {
-    @atomicStore(u32, word, 0, .release);
 }
 
 // What's asked, from any thread
 
 /// A scene's loaded, so there are new objects, and maybe new catalogs.
 pub fn sceneLoaded() void {
-    lock(&asked_lock);
+    asked_lock.lockUncancelable(io);
     want_objects = true;
     want_catalogs = true;
-    unlock(&asked_lock);
+    asked_lock.unlock(io);
     kick();
 }
 
 /// A bundle the game's loaded, which may come from new catalogs.
 pub fn bundleLoaded(bundle: Handle) void {
     if (bundle == .none) return;
-    lock(&asked_lock);
+    asked_lock.lockUncancelable(io);
     // Unity's own list of them is read again, where each is still there
     want_bundles = true;
     want_catalogs = true;
-    unlock(&asked_lock);
+    asked_lock.unlock(io);
     kick();
 }
 
 /// An object the game's loaded from a bundle or `Resources`.
 pub fn objectLoaded(object: Handle, origin: Origin) void {
-    const id = Engine.idOf(object);
+    const id = object.id();
     if (id == 0) return;
-    lock(&asked_lock);
+    asked_lock.lockUncancelable(io);
     if (copyOf(asked_arena.allocator(), origin)) |copy| new_objects.append(gpa, .{ .id = id, .origin = copy }) catch {} else |_| {}
-    unlock(&asked_lock);
+    asked_lock.unlock(io);
     kick();
 }
 
@@ -222,8 +212,8 @@ fn run(_: *W.TaskGroup) void {
         const a = round.allocator();
         var r: Round = .{};
         {
-            lock(&asked_lock);
-            defer unlock(&asked_lock);
+            asked_lock.lockUncancelable(io);
+            defer asked_lock.unlock(io);
             r = .{ .objects = want_objects, .bundles = want_bundles, .catalogs = want_catalogs };
             want_objects = false;
             want_bundles = false;
@@ -244,7 +234,7 @@ fn run(_: *W.TaskGroup) void {
         if (r.objects or r.new_objects.items.len > 0 or (r.catalogs and !started)) {
             if (!listOnMain(a, &r, .objects)) return @atomicStore(bool, &working, false, .release);
         }
-        if (r.catalogs and started) listCatalogs(a) catch |err| if (err == error.Canceled) return @atomicStore(bool, &working, false, .release) else if (err == error.NotRunning) log.write(.debug, "Addressables' catalogs weren't listed, as the game's exiting", .{}) else log.write(.warn, "Can't list Addressables' catalogs: {t}", .{err});
+        if (r.catalogs and started) listCatalogs(a) catch |err| if (err == error.Canceled) return @atomicStore(bool, &working, false, .release) else if (err == error.NotRunning) sdk.log.write(.debug, "Addressables' catalogs weren't listed, as the game's exiting", .{}) else sdk.log.write(.warn, "Can't list Addressables' catalogs: {t}", .{err});
         // Bundles last, so ones in a catalog are skipped
         if (r.bundles) if (!listOnMain(a, &r, .bundles)) return @atomicStore(bool, &working, false, .release);
     }
@@ -254,15 +244,15 @@ fn run(_: *W.TaskGroup) void {
 fn listOnMain(a: std.mem.Allocator, r: *const Round, part: Found.Part) bool {
     var found: Found = .{ .a = a, .round = r, .part = part };
     onMain(&found, Found.onMain) catch |err| {
-        log.write(.debug, "Can't list Unity's {t}, as {s}", .{ part, whyNot(err) });
+        sdk.log.write(.debug, "Can't list Unity's {t}, as {s}", .{ part, whyNot(err) });
         return err != error.Cancelled;
     };
     started = true;
     if (found.failed) |_| {
-        if (found.entries.items.len > 0) say(a, found.entries.items) catch |err| log.write(.warn, "Can't list Unity's {t}: {t}", .{ part, err });
+        if (found.entries.items.len > 0) say(a, found.entries.items) catch |err| sdk.log.write(.warn, "Can't list Unity's {t}: {t}", .{ part, err });
         for (found.new.items) |name| known.put(gpa, known_arena.allocator().dupe(u8, name) catch continue, {}) catch {};
-        if (part == .objects and r.objects) log.write(.debug, "Listed {d} of Unity's objects", .{found.objects});
-    } else |err| log.write(.warn, "Can't list Unity's {t}: {t}", .{ part, err });
+        if (part == .objects and r.objects) sdk.log.write(.debug, "Listed {d} of Unity's objects", .{found.objects});
+    } else |err| sdk.log.write(.warn, "Can't list Unity's {t}: {t}", .{ part, err });
     return true;
 }
 
@@ -273,11 +263,11 @@ fn listCatalogs(a: std.mem.Allocator) !void {
         .none, .same => return,
         .fresh => |c| c,
     };
-    lock(&files_lock);
+    files_lock.lockUncancelable(io);
     var old = catalog;
     catalog = fresh;
     const indexed = index(&catalog.?);
-    unlock(&files_lock);
+    files_lock.unlock(io);
     if (old) |*o| o.deinit();
     try indexed;
     const c = &catalog.?;
@@ -373,8 +363,8 @@ fn idsOf(asset: *const Addressables.Asset, from: []const u8, into: *[2]W.AssetId
 
 /// Whether a catalog has an asset at `path`, case ignored.
 fn inCatalog(path: []const u8) bool {
-    lock(&files_lock);
-    defer unlock(&files_lock);
+    files_lock.lockUncancelable(io);
+    defer files_lock.unlock(io);
     return by_path.contains(path);
 }
 
@@ -383,8 +373,8 @@ pub const Named = struct { file: []const u8, id: []const u8 };
 
 /// Catalog assets called `name`, case ignored, of `type_name` first. Only ones in local files.
 pub fn catalogNamed(a: std.mem.Allocator, name: []const u8, type_name: []const u8) error{OutOfMemory}![]const Named {
-    lock(&files_lock);
-    defer unlock(&files_lock);
+    files_lock.lockUncancelable(io);
+    defer files_lock.unlock(io);
     const c = if (catalog) |*c| c else return &.{};
     const spots = by_name.get(name) orelse return &.{};
     var out: std.ArrayList(Named) = .empty;
@@ -425,30 +415,27 @@ const Found = struct {
 
     fn add(f: *Found, r: *const Round) error{OutOfMemory}!void {
         if (f.part == .bundles) {
-            const loaded = Declared.loadedBundles_find() orelse return;
-            var all: std.ArrayList(Handle) = .empty;
-            for (loaded().slice()) |b| try all.append(f.a, Scene.handle(b));
-            for (all.items) |b| try f.bundle(b);
+            for (try loadedBundles(f.a)) |b| try f.bundle(b);
             return;
         }
         if (r.objects) {
             if (Declared.allOf_find()) |all_of| {
                 const all = all_of(.from("UnityEngine.Object")).slice();
                 try f.entries.ensureUnusedCapacity(f.a, all.len);
-                for (all) |o| try f.object(Scene.handle(o), .{});
+                for (all) |o| try f.object(Handle.of(o), .{});
                 f.objects = all.len;
             }
         }
         // Also after the full list, to add where they came from
         for (r.new_objects.items) |n| {
             const h = byId(n.id);
-            if (Engine.alive(h)) try f.object(h, n.origin);
+            if (h.isAlive()) try f.object(h, n.origin);
         }
     }
 
     /// Adds an object with its name, class, size and origin.
     fn object(f: *Found, h: Handle, origin: Origin) error{OutOfMemory}!void {
-        const id = Engine.idOf(h);
+        const id = h.id();
         if (id == 0) return;
         const name = try nameOf(f.a, h);
         var given: [3]W.AssetId = undefined;
@@ -463,7 +450,7 @@ const Found = struct {
             given[n] = .{ .kind = Loads.idKindOf(origin.path), .scope = .from(origin.scope), .text = .from(origin.path), .value = 0 };
             n += 1;
         }
-        const size: i64 = if (Declared.sizeOf_find()) |size| size(Scene.ptr(U.Object, h)) else 0;
+        const size: i64 = if (Declared.sizeOf_find()) |size| size(h.as(U.Object)) else 0;
         try f.entries.append(f.a, .{
             .kind = .object,
             .ids = try ids(f.a, given[0..n]),
@@ -505,11 +492,11 @@ const Found = struct {
             var is = false;
         };
         if (Missing.is) return &.{};
-        const got = Engine.invoke(method, bundle_, .{}) catch |err| {
+        const got = bundle_.invoke(method, .{}) catch |err| {
             if (err == error.NotFound) {
                 Missing.is = true;
-                log.write(.debug, "This Unity has no {s}", .{method});
-            } else log.write(.debug, "No {s}: {t}", .{ method, err });
+                sdk.log.write(.debug, "This Unity has no {s}", .{method});
+            } else sdk.log.write(.debug, "No {s}: {t}", .{ method, err });
             return &.{};
         };
         const array = switch (got) {
@@ -534,7 +521,7 @@ const Found = struct {
 
     /// Its class's short name, asked once a class.
     fn classOf(f: *Found, h: Handle) error{OutOfMemory}![]const u8 {
-        const object_ = Engine.objectOf(h);
+        const object_ = h.object();
         if (object_ == 0) return "";
         const class_word = @as(*const usize, @ptrFromInt(object_)).*;
         if (f.classes.get(class_word)) |n| return n;
@@ -545,22 +532,25 @@ const Found = struct {
     }
 };
 
+/// Every loaded bundle, copied, as the next call to Unity reuses the list. None if this Unity can't say. On the main thread.
+fn loadedBundles(a: std.mem.Allocator) error{OutOfMemory}![]Handle {
+    const loaded = Declared.loadedBundles_find() orelse return &.{};
+    const found = loaded().slice();
+    const all = try a.alloc(Handle, found.len);
+    for (all, found) |*to, b| to.* = Handle.of(b);
+    return all;
+}
+
 /// The loaded bundle called `name`, case ignored, as Unity names them by their files. On the main thread.
 pub fn loadedBundle(a: std.mem.Allocator, name: []const u8) error{OutOfMemory}!Handle {
-    const loaded = Declared.loadedBundles_find() orelse return .none;
-    var all: std.ArrayList(Handle) = .empty;
-    for (loaded().slice()) |b| try all.append(a, Scene.handle(b));
-    for (all.items) |b| if (std.ascii.eqlIgnoreCase(try nameOf(a, b), name)) return b;
+    for (try loadedBundles(a)) |b| if (std.ascii.eqlIgnoreCase(try nameOf(a, b), name)) return b;
     return .none;
 }
 
 /// The game's loaded bundle that has `asset`, whatever it's called. Main thread.
 pub fn bundleWith(a: std.mem.Allocator, asset: []const u8) error{OutOfMemory}!Handle {
-    const loaded = Declared.loadedBundles_find() orelse return .none;
-    var all: std.ArrayList(Handle) = .empty;
-    for (loaded().slice()) |b| try all.append(a, Scene.handle(b));
     const text: W.ManagedValue.Value = .{ .text = .from(asset) };
-    for (all.items) |b| switch (Engine.invoke("UnityEngine.AssetBundle:Contains", b, .{text}) catch continue) {
+    for (try loadedBundles(a)) |b| switch (b.invoke("UnityEngine.AssetBundle:Contains", .{text}) catch continue) {
         .flag => |has| if (has) return b,
         else => {},
     };
@@ -571,27 +561,26 @@ pub fn bundleWith(a: std.mem.Allocator, asset: []const u8) error{OutOfMemory}!Ha
 pub fn byId(id: u64) Handle {
     if (Engine.generation() == .entity) return @fromBackingInt(id);
     const f = U.Scene.fromInstanceId_find() orelse return .none;
-    return Scene.handle(f(@bitCast(@as(u32, @truncate(id)))));
+    return .of(f(@bitCast(@as(u32, @truncate(id)))));
 }
 
 /// A copy, in `a`. On the main thread.
 pub fn nameOf(a: std.mem.Allocator, h: Handle) error{OutOfMemory}![]const u8 {
     const f = U.Object.get_name_find() orelse return "";
-    return a.dupe(u8, f(Scene.ptr(U.Object, h)).slice());
+    return a.dupe(u8, f(h.as(U.Object)).slice());
 }
 
 pub const ReadError = error{ NotFound, Unsupported, Failed };
 
 /// For the `AssetSource`: a bundle's file, or a loaded TextAsset's bytes.
-fn readOne(given_ids: []const W.AssetId, offset: u64, given_into: []u8) ReadError!u64 {
+fn openOne(given_ids: []const W.AssetId) ReadError!W.ByteReader {
     const r = api.runtime();
-    const into = given_into;
     for (given_ids) |id| {
         const scope = id.scope.slice();
         if (id.kind == .path and std.mem.eql(u8, scope, addressables_scope)) {
             const file = fileOf(id.text.slice()) orelse continue;
             defer gpa.free(file);
-            return readFile(file, offset, into);
+            return openFile(file);
         }
         if (std.mem.eql(u8, scope, bundle_scope)) {
             const file = switch (id.kind) {
@@ -600,12 +589,14 @@ fn readOne(given_ids: []const W.AssetId, offset: u64, given_into: []u8) ReadErro
                 else => continue,
             };
             defer gpa.free(file);
-            return readFile(file, offset, into);
+            return openFile(file);
         }
         if (id.kind == .number and std.mem.eql(u8, scope, object_scope)) {
-            var bytes: Bytes = .{ .id = id.value, .offset = offset, .into = into };
-            onMain(&bytes, Bytes.read) catch |err| return rt.explain(r, error.Failed, "{s}", .{whyNot(err)});
-            return bytes.result catch |err| rt.explain(r, err, "{s}", .{bytes.why});
+            var text: Text = .{ .id = id.value };
+            onMain(&text, Text.read) catch |err| return rt.explain(r, error.Failed, "{s}", .{whyNot(err)});
+            const blob = text.result catch |err| return rt.explain(r, err, "{s}", .{text.why});
+            defer blob.owner.drop();
+            return api.bytes().reader(blob) catch |err| rt.explain(r, error.Failed, "{s}", .{rt.explanation(r, err)});
         }
     }
     return rt.explain(r, error.Unsupported, "only TextAssets and bundles Unity's loaded or Addressables knows can be read so far", .{});
@@ -613,8 +604,8 @@ fn readOne(given_ids: []const W.AssetId, offset: u64, given_into: []u8) ReadErro
 
 /// A copy, allocated with `gpa`, or null if it's no bundle of Addressables' or not a file.
 pub fn fileOf(path: []const u8) ?[]const u8 {
-    lock(&files_lock);
-    defer unlock(&files_lock);
+    files_lock.lockUncancelable(io);
+    defer files_lock.unlock(io);
     const file = files.get(path) orelse return null;
     if (std.mem.indexOf(u8, file, "://") != null) return null;
     return gpa.dupe(u8, file) catch null;
@@ -622,8 +613,8 @@ pub fn fileOf(path: []const u8) ?[]const u8 {
 
 /// Like `fileOf`, for a bundle Addressables knows called `name`, as Unity names loaded ones.
 pub fn fileNamed(a: std.mem.Allocator, name: []const u8) ?[]const u8 {
-    lock(&files_lock);
-    defer unlock(&files_lock);
+    files_lock.lockUncancelable(io);
+    defer files_lock.unlock(io);
     var it = files.iterator();
     while (it.next()) |e| {
         if (!std.ascii.eqlIgnoreCase(std.fs.path.basenamePosix(e.key_ptr.*), name)) continue;
@@ -633,14 +624,9 @@ pub fn fileNamed(a: std.mem.Allocator, name: []const u8) ?[]const u8 {
     return null;
 }
 
-fn readFile(path: []const u8, offset: u64, into: []u8) ReadError!u64 {
+fn openFile(path: []const u8) ReadError!W.ByteReader {
     const r = api.runtime();
-    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| return switch (err) {
-        error.FileNotFound => rt.explain(r, error.NotFound, "{s} doesn't exist", .{path}),
-        else => rt.explain(r, error.Failed, "can't open {s}: {t}", .{ path, err }),
-    };
-    defer file.close(io);
-    return file.readPositionalAll(io, into, offset) catch |err| rt.explain(r, error.Failed, "can't read {s}: {t}", .{ path, err });
+    return api.files().open(.game, path) catch |err| rt.explain(r, if (err == error.NotFound) error.NotFound else error.Failed, "can't open {s}: {s}", .{ path, rt.explanation(r, err) });
 }
 
 /// Runs `work(ctx)` on Unity's main thread after its next `Update`, and waits for it.
@@ -659,36 +645,35 @@ pub fn whyNot(err: W.PhaseError.Error) []const u8 {
 }
 
 /// A TextAsset's bytes, read on the main thread.
-const Bytes = struct {
+const Text = struct {
     /// The object's instance id.
     id: u64,
 
-    offset: u64,
-    into: []u8,
-    result: ReadError!u64 = 0,
+    /// Empty with no owner if it has none.
+    result: ReadError!Skry.Blob = Skry.Blob{ .bytes = .empty, .owner = .none },
 
     /// Why it failed, lasting as long as its error's explanation.
     why: []const u8 = "",
 
-    fn read(b: *Bytes) void {
+    fn read(b: *Text) void {
         // It may be long gone since it was listed
         const object = byId(b.id);
-        if (!Engine.alive(object)) return b.fail(error.NotFound, "Unity's let it go");
-        const class = Engine.classOf(object) orelse return b.fail(error.NotFound, "Unity's let it go");
+        if (!object.isAlive()) return b.fail(error.NotFound, "Unity's let it go");
+        const class = object.class() orelse return b.fail(error.NotFound, "Unity's let it go");
         if (!std.mem.eql(u8, class, "UnityEngine.TextAsset")) return b.fail(error.Unsupported, "only TextAssets can be read so far");
-        const got = Engine.invoke("UnityEngine.TextAsset:get_bytes", object, .{}) catch |err| return b.fail(error.Failed, log.explain(err));
+        const got = object.invoke("UnityEngine.TextAsset:get_bytes", .{}) catch |err| return b.fail(error.Failed, sdk.log.explain(err));
         const array = switch (got) {
             .object => |at| at,
             else => return,
         };
         const bytes = Engine.arrayOf(u8, array);
-        const from = bytes[@min(b.offset, bytes.len)..];
-        const n = @min(from.len, b.into.len);
-        @memcpy(b.into[0..n], from[0..n]);
-        b.result = n;
+        const blob = api.runtime().blob(bytes.len);
+        if (blob.owner.table == null) return b.fail(error.Failed, "out of memory");
+        @memcpy(@constCast(blob.bytes.slice()), bytes);
+        b.result = blob;
     }
 
-    fn fail(b: *Bytes, err: ReadError, why: []const u8) void {
+    fn fail(b: *Text, err: ReadError, why: []const u8) void {
         b.result = err;
         b.why = why;
     }

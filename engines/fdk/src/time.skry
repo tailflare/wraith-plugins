@@ -1,0 +1,77 @@
+namespace FdkPlugin;
+use Wraith;
+
+/// The High Speed Mode, which the update scales the world's time by.
+opaque HighSpeed {
+    /// How much faster the game runs, 1 with High Speed Mode off.
+    [At(
+        Kai: Sig("48 83 EC ?? 48 63 41 ?? 48 8D 14 40"),
+        Kuro: Sig("E8 ?? ?? ?? ?? 0F 2F C7 76", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? F3 0F 5E F0 F3 0F 58 B6", Rip),
+        Sora1: Sig("E8 ?? ?? ?? ?? F3 0F 5E C8", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 0F B6 8E", Rip),
+        YsX: Sig("48 8B 81 ?? ?? ?? ?? F3 0F 10 81"),
+    )]
+    fn scale() f32;
+}
+
+struct Application {
+    [Offset(Kai: 0x1E0, Kuro: 0x1B0, Kuro2: 0x190, Sora1: 0x1C8, Sora2: 0x1C8)] highSpeed: ?*HighSpeed,
+
+    /// The part of its update that runs while playing: the world, camera and UI.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+        Kai: Sig("48 8B C4 48 89 58 ?? 57 48 81 EC ?? ?? ?? ?? 0F 29 70 ?? 0F 29 78 ?? 44 0F 29 48"),
+        Kuro: Sig("40 57 48 81 EC ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 ?? 48 89 6C 24"),
+        Kuro2: Sig("4C 8B DC 53 55 48 81 EC ?? ?? ?? ?? 0F 29 7C 24"),
+        Sora1: Sig("48 89 5C 24 ?? 55 56 57 41 54 41 55 41 56 41 57 48 83 EC ?? 0F 29 74 24 ?? 0F 29 7C 24"),
+        Sora2: Sig("48 89 5C 24 ?? 55 56 57 41 54 41 55 41 56 41 57 48 83 EC ?? 0F 29 74 24 ?? 0F 29 7C 24 ?? 44 0F 29 44 24"),
+    )]
+    fn updateWorld(dt: f32) void;
+
+    /// `time` without High Speed Mode's scale.
+    [Only(Kai), At(Sig("E8 ?? ?? ?? ?? 84 DB 4C 8D B6", Rip))]
+    fn unscaled(time: f32) f32;
+}
+
+/// The application's table.
+[Virtual, At(
+    Kai | Kuro | Kuro2: Class("ed9::Application"),
+    Sora1 | Sora2: Class("sora::Application"),
+    YsX: Class("ysX::CApp"),
+)]
+trait ApplicationCalls {
+    /// The game's whole update, whatever it's doing.
+    [Slot(Kai | Kuro | Kuro2: 8, Sora1 | Sora2: 7)] fn update(dt: f32) void;
+
+    /// Only the part while playing, as Ys X's whole update isn't here.
+    [Slot(YsX: 8)] fn updateWorld(dt: f32) void;
+}
+
+/// The field, which draws nothing while it loads.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct Field {
+    /// What's left to load, like the party's models, a bit each.
+    [Only(Kai | Kuro2 | Sora1 | Sora2), Offset(Kai: 0x1B94, Kuro2: 0x1B4C, Sora1: 0x1BA0, Sora2: 0x1BC0)] loading: u32,
+
+    [Only(Kuro), Offset(0x1A00)] isLoading: bool,
+}
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+    Kai: Sig("48 8B 0D ?? ?? ?? ?? B3", Rip),
+    Kuro: Sig("64 4C 8B 05", Rip),
+    Kuro2: Sig("66 4C 8B 0D", Rip),
+    Sora1: Sig("F2 4C 8B 35", Rip),
+    Sora2: Sig("F2 4C 8B 35", Rip),
+)]
+static field: ?*Field;
+
+/// The menus and HUD.
+[Only(Kai | Kuro | Kuro2)]
+opaque UiManager {
+    [At(
+        Kai: Sig("48 89 5C 24 ?? 55 56 57 41 54 41 55 41 56 41 57 48 83 EC ?? 48 8B F9 0F 29 74 24"),
+        Kuro: Sig("E8 ?? ?? ?? ?? 4C 8B 05 ?? ?? ?? ?? 0F 28 CF", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? 4C 8B 05 ?? ?? ?? ?? 0F 28 CF", Rip),
+    )]
+    fn update(dt: f32) void;
+}

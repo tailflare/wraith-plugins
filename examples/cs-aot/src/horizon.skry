@@ -25,7 +25,7 @@ static tailingSeen: u8;
 [At(Sig("F3 0F 5F FE 0F 28 B4 24 ?? ?? ?? ?? F3 0F 11 BF"))]
 static tailingGauge: u8;
 
-/// Where the gauge is stored once it's worked out, with the new value in xmm7 and the state in rdi.
+/// Where the gauge is stored, from xmm7 into the state in rdi.
 [At(Sig("F3 0F 5F FE 0F 28 B4 24 ?? ?? ?? ?? F3 0F 11 BF", Add(12)))]
 static tailingGaugeStore: u8;
 
@@ -40,7 +40,7 @@ struct FreeShopping {}
 
 [Tweak("Give Mira", once)]
 struct GiveMira {
-    [Range(1, 9999999)] amount: u32 = 10000,
+    [Range(1, 9999999), Step(1000), Control(stepper)] amount: u32 = 10000,
 }
 
 [Tweak("Tailing without being seen")]

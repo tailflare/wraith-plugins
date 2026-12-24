@@ -25,18 +25,17 @@ pub fn Look(comptime T: type, comptime Settings: type) type {
             if (l.map.table == null) return;
             try l.map.apply(U.WriteCamera, .on, .none);
             try l.map.rollback(U.WriteCamera, .before, .none);
-            const theirs = U.CameraLook.skry_type.name.slice();
             l.hiding = scene.components(U.CameraLook).hide();
-            l.watching = scene.watch(theirs, .init(l, added), .init(l, removed));
+            l.watching = scene.watch(U.CameraLook, .init(l, added), .init(l, removed));
             // Those there already
             const view = scene.view();
             defer view.drop();
-            for (view.having(theirs)) |camera| l.added(camera);
+            for (view.having(U.CameraLook)) |camera| l.added(camera);
         }
 
         pub fn stop(l: *Self) void {
-            if (l.map.table != null) l.map.drop();
-            for ([_]Skry.Owned{ l.watching, l.finding, l.hiding }) |x| if (x.table != null) x.drop();
+            l.map.drop();
+            for ([_]Skry.Owned{ l.watching, l.finding, l.hiding }) |x| x.drop();
             l.* = .{};
         }
 

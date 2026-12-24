@@ -1,5 +1,4 @@
---- Auto Assembler scripts run as text: memory, scans and names first, then code where it goes, then writing it.
---- Imported scripts are mostly `.wrs` instead, as `table/` converts them.
+--- Runs Auto Assembler scripts as text. Most imported ones are `.wrs` instead, as `table/` converts them.
 
 local define = require("./define")
 local addresses = require("./addresses")

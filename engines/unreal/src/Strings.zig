@@ -1,12 +1,12 @@
 //! Skry strings to and from `FString`, `FName` and `FText`. Game thread only.
 
 const std = @import("std");
-const memory = @import("memory.zig");
+const sdk = @import("wraith_sdk");
 const Loop = @import("Loop.zig");
 const Reflection = @import("Reflection.zig");
 const U = @import("unrealplugin").UnrealPlugin;
 
-const gpa = memory.allocator;
+const gpa = sdk.allocator;
 const FString = U.TArray(u16);
 
 pub const Kind = enum { string, name, text };

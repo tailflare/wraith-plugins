@@ -1,9 +1,8 @@
 //! Unity's engine calls, found by name, taking objects the way this Unity does. Main thread only.
 
 const std = @import("std");
-const log = @import("log.zig");
+const sdk = @import("wraith_sdk");
 const rt = @import("skry_rt_zig");
-const memory = @import("memory.zig");
 const W = @import("wraith").Wraith;
 const Declared = @import("unityplugin").UnityPlugin.Engine;
 
@@ -15,7 +14,140 @@ const array_length = 3 * word;
 const array_items = 4 * word;
 
 /// A Unity object: its C# object before Unity 7, which doesn't move, else its `EntityId`.
-pub const Handle = enum(u64) { none = 0, _ };
+pub const Handle = enum(u64) {
+    none = 0,
+    _,
+
+    /// What a declared call gave.
+    pub fn of(p: ?*anyopaque) Handle {
+        return @fromBackingInt(@as(u64, @intFromPtr(p)));
+    }
+
+    /// For a C# object of Unity's, as the game's runtime has it right now.
+    pub fn ofObject(at: usize) Handle {
+        if (at == 0) return .none;
+        const b = bindings orelse return .none;
+        if (b.gen != .entity) return @fromBackingInt(@as(u64, at));
+        return @fromBackingInt(@as(*const u64, @ptrFromInt(at + b.offset)).*);
+    }
+
+    /// The object `invoke` or `call` gave.
+    pub fn from(got: W.ManagedValue.Value) Handle {
+        return switch (got) {
+            .object => |at| .ofObject(at),
+            else => .none,
+        };
+    }
+
+    /// As a declared call takes it, a `T` in `UnityPlugin`.
+    pub fn as(h: Handle, comptime T: type) *T {
+        return @ptrFromInt(@as(usize, @intCast(@backingInt(h))));
+    }
+
+    /// What Unity knows it by, never reused: its `EntityId` from Unity 7, else its instance id.
+    pub fn id(h: Handle) u64 {
+        const b = bindings orelse return 0;
+        if (b.gen == .entity) return @backingInt(h);
+        if (h == .none) return 0;
+        const at: usize = @intCast(@backingInt(h));
+        if (b.instance_id) |o| return readId(b, at + o);
+        return idOfNative(b.memory.readPointer(at + b.offset) catch return 0);
+    }
+
+    /// Still the object known by `known`, not destroyed and not another where it was.
+    pub fn stillIs(h: Handle, known: u64) bool {
+        return h.isAlive() and h.id() == known;
+    }
+
+    /// Not destroyed, for one that may not be held, so before Unity 7 it checks the memory's there.
+    pub fn isAlive(h: Handle) bool {
+        if (h == .none) return false;
+        const b = bindings orelse return false;
+        if (b.gen != .entity) return (b.memory.readPointer(@as(usize, @intCast(@backingInt(h))) + b.offset) catch return false) != 0;
+        if (b.exists) |exists| {
+            const raw: u64 = @backingInt(h);
+            return exists(&raw);
+        }
+        return h.object() != 0;
+    }
+
+    /// Its C# object, or 0 if it's gone. CoreCLR moves them, so `pin` it to use it for long.
+    pub fn object(h: Handle) usize {
+        if (h == .none) return 0;
+        const b = bindings orelse return 0;
+        if (b.gen != .entity) return @intCast(@backingInt(h));
+        const raw: u64 = @backingInt(h);
+        const got = b.find_object.?(&raw);
+        // IL2CPP's is the object
+        if (got == 0 or !b.coreclr) return got;
+        defer b.runtime.freeGcHandle(got) catch {};
+        return b.runtime.gcHandleTarget(got) catch 0;
+    }
+
+    /// Its C# class, like `UnityEngine.Camera`, or null if it's gone. Copy it to keep it.
+    pub fn class(h: Handle) ?[]const u8 {
+        const b = bindings orelse return null;
+        const at = h.object();
+        if (at == 0) return null;
+        const name = b.runtime.classOf(at) catch return null;
+        return name;
+    }
+
+    /// Its C# object, pinned for reading it. `at` is 0 if it's gone.
+    pub fn pin(h: Handle) Pinned {
+        if (h == .none) return .{};
+        const b = bindings orelse return .{};
+        if (b.gen != .entity) return .{ .at = @intCast(@backingInt(h)) };
+        const raw: u64 = @backingInt(h);
+        const got = b.find_object.?(&raw);
+        // IL2CPP's is the object, which doesn't move
+        if (got == 0 or !b.coreclr) return .{ .at = got };
+        defer b.runtime.freeGcHandle(got) catch {};
+        return pinGame(b, got);
+    }
+
+    /// Keeps its C# object alive and in place till the hold's dropped.
+    pub fn hold(h: Handle) W.ManagedHold {
+        const p = h.pin();
+        if (p.hold.table != null or p.at == 0) return p.hold;
+        const b = bindings orelse return .none;
+        return b.runtime.hold(p.at) catch .none;
+    }
+
+    /// C# `method` on it, through the game's runtime, like `UnityEngine.TextAsset:get_bytes`. Unity's main thread.
+    pub fn invoke(h: Handle, comptime method: []const u8, args: anytype) !W.ManagedValue.Value {
+        const b = bindings orelse return error.NotFound;
+        const p = h.pin();
+        defer p.release();
+        if (p.at == 0) return error.NotFound;
+        var all: [args.len + 1]W.ManagedValue = undefined;
+        all[0] = .of(.{ .object = p.at });
+        inline for (args, 1..) |arg, i| all[i] = .of(arg);
+        return gave(method, b.runtime.invoke(method, &all));
+    }
+
+    /// As a call of `kind` takes it.
+    pub fn lower(h: Handle, kind: @FieldType(Shape, "kind")) u64 {
+        return switch (kind) {
+            .entity, .object => @backingInt(h),
+            .native => if (h == .none) 0 else nativeOf(@intCast(@backingInt(h))),
+        };
+    }
+};
+
+/// An object and its id, so another where it was isn't taken for it.
+pub const Object = struct {
+    id: u64 = 0,
+    handle: Handle = .none,
+
+    pub fn of(h: Handle) Object {
+        return .{ .id = h.id(), .handle = h };
+    }
+
+    pub fn isThere(x: Object) bool {
+        return x.handle.stillIs(x.id);
+    }
+};
 
 /// A class as engine calls take it: its `System.Type` before Unity 7, its type handle from it.
 pub const TypeArg = enum(usize) { none = 0, _ };
@@ -105,9 +237,9 @@ pub fn init(runtime: W.ManagedRuntime, mem: W.Memory, missing: *[]const u8) !voi
     if (b.gen != .classic) {
         b.free = Declared.free_find();
         b.free_native = Declared.freeNative_find();
-        if (b.free == null) log.write(.debug, "No BindingsAllocator.Free, so text Unity hands over isn't freed", .{});
+        if (b.free == null) sdk.log.write(.debug, "No BindingsAllocator.Free, so text Unity hands over isn't freed", .{});
     }
-    log.write(.debug, "Unity's engine calls take {s}", .{switch (b.gen) {
+    sdk.log.write(.debug, "Unity's engine calls take {s}", .{switch (b.gen) {
         .classic => "C# objects",
         .native => "native objects, Unity 6's, and the rest go through C#",
         .entity => "EntityIds, Unity 7's",
@@ -291,20 +423,25 @@ pub fn arrayItems(array: usize) []align(1) const usize {
 
 /// A C# array's items as bytes, each `size` long, before anything can collect or move it.
 fn arrayBytes(array: usize, size: usize) []const u8 {
-    if (array == 0) return &.{};
-    const b = bindings orelse return &.{};
-    const len: usize = if (b.coreclr) @as(*const u32, @ptrFromInt(array + word)).* else @as(*const usize, @ptrFromInt(array + array_length)).*;
-    const items: [*]const u8 = @ptrFromInt(array + @as(usize, if (b.coreclr) 2 * word else array_items));
-    return items[0 .. len * size];
+    const len = arrayLen(array);
+    return if (len == 0) &.{} else @as([*]const u8, @ptrFromInt(itemsAt(array)))[0 .. len * size];
 }
 
 /// A C# array of plain values, like a `byte[]`, before anything can collect or move it.
 pub fn arrayOf(comptime T: type, array: usize) []align(1) const T {
-    if (array == 0) return &.{};
-    const b = bindings orelse return &.{};
-    const len: usize = if (b.coreclr) @as(*const u32, @ptrFromInt(array + word)).* else @as(*const usize, @ptrFromInt(array + array_length)).*;
-    const items: [*]align(1) const T = @ptrFromInt(array + @as(usize, if (b.coreclr) 2 * word else array_items));
-    return items[0..len];
+    const len = arrayLen(array);
+    return if (len == 0) &.{} else @as([*]align(1) const T, @ptrFromInt(itemsAt(array)))[0..len];
+}
+
+/// How many items a C# array has.
+pub fn arrayLen(array: usize) usize {
+    if (array == 0) return 0;
+    const b = bindings orelse return 0;
+    return if (b.coreclr) @as(*const u32, @ptrFromInt(array + word)).* else @as(*const usize, @ptrFromInt(array + array_length)).*;
+}
+
+fn itemsAt(array: usize) usize {
+    return array + @as(usize, if (bindings.?.coreclr) 2 * word else array_items);
 }
 
 /// A C# object that can't move till `release`d.
@@ -315,7 +452,7 @@ pub const Pinned = struct {
     hold: W.ManagedHold = .none,
 
     pub fn release(p: Pinned) void {
-        if (p.hold.table != null) p.hold.drop();
+        p.hold.drop();
     }
 };
 
@@ -332,58 +469,6 @@ fn pinGame(b: Bindings, gc: usize) Pinned {
     return .{ .at = at, .hold = held };
 }
 
-/// Keeps `h`'s C# object alive and in place till the hold's dropped.
-pub fn hold(h: Handle) W.ManagedHold {
-    const p = pin(h);
-    if (p.hold.table != null or p.at == 0) return p.hold;
-    const b = bindings orelse return .none;
-    return b.runtime.hold(p.at) catch .none;
-}
-
-/// `h`'s C# object, pinned for reading it. `at` is 0 if it's gone.
-pub fn pin(h: Handle) Pinned {
-    if (h == .none) return .{};
-    const b = bindings orelse return .{};
-    if (b.gen != .entity) return .{ .at = @intCast(@backingInt(h)) };
-    const id: u64 = @backingInt(h);
-    const got = b.find_object.?(&id);
-    // IL2CPP's is the object, which doesn't move
-    if (got == 0 or !b.coreclr) return .{ .at = got };
-    defer b.runtime.freeGcHandle(got) catch {};
-    return pinGame(b, got);
-}
-
-/// The C# object for `h`, or 0 if it's gone. CoreCLR moves them, so `pin` it to use it for long.
-pub fn objectOf(h: Handle) usize {
-    if (h == .none) return 0;
-    const b = bindings orelse return 0;
-    if (b.gen != .entity) return @intCast(@backingInt(h));
-    const id: u64 = @backingInt(h);
-    const got = b.find_object.?(&id);
-    // IL2CPP's is the object
-    if (got == 0 or !b.coreclr) return got;
-    defer b.runtime.freeGcHandle(got) catch {};
-    return b.runtime.gcHandleTarget(got) catch 0;
-}
-
-/// The handle for a C# object of Unity's, as the game's runtime has it right now.
-pub fn handleOf(object: usize) Handle {
-    if (object == 0) return .none;
-    const b = bindings orelse return .none;
-    if (b.gen != .entity) return @fromBackingInt(@as(u64, object));
-    return @fromBackingInt(@as(*const u64, @ptrFromInt(object + b.offset)).*);
-}
-
-/// What Unity knows `h` by, never reused: its `EntityId` from Unity 7, else its instance id.
-pub fn idOf(h: Handle) u64 {
-    const b = bindings orelse return 0;
-    if (b.gen == .entity) return @backingInt(h);
-    if (h == .none) return 0;
-    const object: usize = @intCast(@backingInt(h));
-    if (b.instance_id) |o| return readId(b, object + o);
-    return idOfNative(b.memory.readPointer(object + b.offset) catch return 0);
-}
-
 /// The id of a native object, as Unity 6's `_Injected` calls take them. 0 if it can't be read.
 pub fn idOfNative(native: usize) u64 {
     const b = bindings orelse return 0;
@@ -395,44 +480,6 @@ pub fn idOfNative(native: usize) u64 {
 fn readId(b: Bindings, at: usize) u64 {
     const id = b.memory.readI32(at) catch return 0;
     return @as(u32, @bitCast(id));
-}
-
-/// Still the object known by `id`, not destroyed and not another where it was.
-pub fn stillIs(h: Handle, id: u64) bool {
-    return alive(h) and idOf(h) == id;
-}
-
-/// Not destroyed, for one that may not be held, so before Unity 7 it checks the memory's there.
-pub fn alive(h: Handle) bool {
-    if (h == .none) return false;
-    const b = bindings orelse return false;
-    if (b.gen != .entity) return (b.memory.readPointer(@as(usize, @intCast(@backingInt(h))) + b.offset) catch return false) != 0;
-    if (b.exists) |exists| {
-        const id: u64 = @backingInt(h);
-        return exists(&id);
-    }
-    return objectOf(h) != 0;
-}
-
-/// The C# class of `h`'s object, like `UnityEngine.Camera`, or null if it's gone. Copy it to keep it.
-pub fn classOf(h: Handle) ?[]const u8 {
-    const b = bindings orelse return null;
-    const object = objectOf(h);
-    if (object == 0) return null;
-    const class = b.runtime.classOf(object) catch return null;
-    return class;
-}
-
-/// A C# object's native one, 0 once destroyed, or null from Unity 7.
-pub fn rawOf(h: Handle, injected: bool) ?usize {
-    const b = bindings orelse return null;
-    if (h == .none) return 0;
-    const object: usize = @intCast(@backingInt(h));
-    return switch (b.gen) {
-        .entity => null,
-        .native => if (injected) nativeOf(object) else object,
-        .classic => object,
-    };
 }
 
 fn nativeOf(object: usize) usize {
@@ -449,18 +496,18 @@ pub fn methodOf(runtime: W.ManagedRuntime, class: []const u8, name: []const u8, 
             const params = m.params.slice();
             if (!(m.isStatic and params.len == n) and !(!m.isStatic and n > 0 and params.len == n - 1)) continue;
             var text: std.ArrayList(u8) = .empty;
-            errdefer text.deinit(memory.allocator);
-            text.print(memory.allocator, "{s}:{s}(", .{ class, name }) catch return null;
+            errdefer text.deinit(sdk.allocator);
+            text.print(sdk.allocator, "{s}:{s}(", .{ class, name }) catch return null;
             for (params, 0..) |p, i| {
-                if (i > 0) text.appendSlice(memory.allocator, ", ") catch return null;
-                text.appendSlice(memory.allocator, p.type.slice()) catch return null;
+                if (i > 0) text.appendSlice(sdk.allocator, ", ") catch return null;
+                text.appendSlice(sdk.allocator, p.type.slice()) catch return null;
             }
-            text.append(memory.allocator, ')') catch return null;
-            break :signature text.toOwnedSlice(memory.allocator) catch return null;
+            text.append(sdk.allocator, ')') catch return null;
+            break :signature text.toOwnedSlice(sdk.allocator) catch return null;
         }
         return null;
     };
-    defer memory.allocator.free(signature);
+    defer sdk.allocator.free(signature);
     return runtime.entry(signature) catch null;
 }
 
@@ -540,26 +587,6 @@ pub const Shape = struct {
 /// What a call gives back: a plain value, or one the adapter makes.
 pub const Out = enum { plain, handle, text, list };
 
-/// `h` as a call of `kind` takes it.
-pub fn lowerHandle(kind: @FieldType(Shape, "kind"), h: Handle) u64 {
-    return switch (kind) {
-        .entity, .object => @backingInt(h),
-        .native => if (h == .none) 0 else nativeOf(@intCast(@backingInt(h))),
-    };
-}
-
-/// C# `method` on `h`'s object, through the game's runtime, like `UnityEngine.TextAsset:get_bytes`. Unity's main thread.
-pub fn invoke(comptime method: []const u8, h: Handle, args: anytype) !W.ManagedValue.Value {
-    const b = bindings orelse return error.NotFound;
-    const p = pin(h);
-    defer p.release();
-    if (p.at == 0) return error.NotFound;
-    var all: [args.len + 1]W.ManagedValue = undefined;
-    all[0] = .of(.{ .object = p.at });
-    inline for (args, 1..) |arg, i| all[i] = .of(arg);
-    return gave(method, b.runtime.invoke(method, &all));
-}
-
 /// A static C# `method`, through the game's runtime. Unity's main thread.
 pub fn call(comptime method: []const u8, args: anytype) !W.ManagedValue.Value {
     const b = bindings orelse return error.NotFound;
@@ -570,17 +597,9 @@ pub fn call(comptime method: []const u8, args: anytype) !W.ManagedValue.Value {
 
 /// What a call gave, or why it failed, said with its name.
 fn gave(method: []const u8, got: anytype) !W.ManagedValue.Value {
-    const r = log.api.runtime();
-    const value = got catch |err| return rt.explain(r, err, "{s} failed: {s}", .{ method, log.explain(err) });
+    const r = sdk.api.runtime();
+    const value = got catch |err| return rt.explain(r, err, "{s} failed: {s}", .{ method, sdk.log.explain(err) });
     return value.get() orelse rt.explain(r, error.Unreadable, "{s} gave nothing", .{method});
-}
-
-/// The object a call gave, as a handle.
-pub fn objectIn(got: W.ManagedValue.Value) Handle {
-    return switch (got) {
-        .object => |at| handleOf(at),
-        else => .none,
-    };
 }
 
 /// `UnityEngine.Texture2D` as `Texture2D`.
@@ -591,5 +610,5 @@ pub fn shortName(full: []const u8) []const u8 {
 var threw_said: bool = false;
 
 pub fn threwIn(what: []const u8) void {
-    if (!@atomicRmw(bool, &threw_said, .Xchg, true, .monotonic)) log.write(.debug, "Unity's {s} threw, so it gave nothing back. Only the first's said", .{what});
+    if (!@atomicRmw(bool, &threw_said, .Xchg, true, .monotonic)) sdk.log.write(.debug, "Unity's {s} threw, so it gave nothing back. Only the first's said", .{what});
 }

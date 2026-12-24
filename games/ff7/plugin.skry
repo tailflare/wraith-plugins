@@ -11,9 +11,9 @@ const plugin: Wraith.Plugin = {
 };
 
 targets FinalFantasy7 {
-    [GameId("steam.1462040", "epic.b25ba0f04dc9434f8a04a062719e7aa7"), Exes("ff7remake_.exe")]
+    [GameId("final-fantasy-vii-remake", "epic.b25ba0f04dc9434f8a04a062719e7aa7", "steam.1462040"), Exes("ff7remake_.exe")]
     Remake: windows-x64,
 
-    [GameId("steam.2909400", "epic.33e6ac38b5a14098b079fd62d71aabc6"), Exes("ff7rebirth_.exe")]
+    [GameId("final-fantasy-vii-rebirth", "epic.33e6ac38b5a14098b079fd62d71aabc6", "steam.2909400"), Exes("ff7rebirth_.exe")]
     Rebirth: windows-x64,
 }

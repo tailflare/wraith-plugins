@@ -1,4 +1,4 @@
-//! Reads Granite tile sets: textures packed in one huge one, cut into tiles stored in `.gtp` page files. Tiles are read when needed. Format from LSLib.
+//! Reads Granite tile sets: textures cut into tiles in `.gtp` page files, read when needed. Format from LSLib.
 
 const std = @import("std");
 const blocks = @import("blocks.zig");
@@ -15,11 +15,12 @@ pub const Error = error{
 
     /// An unsupported version or kind of tile.
     Unsupported,
+
     NotFound,
     Failed,
 };
 
-/// Reads `file`, a page file or the `.gts` if empty, from `offset`. Returns the bytes read, less only at its end. Called from any thread, several at once.
+/// Reads `file`, or the `.gts` if empty, from `offset`. Returns the bytes read, less only at its end. Any thread, several at once.
 pub const Read = struct {
     context: *anyopaque,
     run: *const fn (context: *anyopaque, file: []const u8, offset: u64, into: []u8) Error!usize,
@@ -63,6 +64,7 @@ const Packing = union(enum) {
 
     /// All one colour.
     flat,
+
     unknown,
 };
 
@@ -73,6 +75,7 @@ layers: []const Format,
 
 /// Its page files' names.
 files: []const []const u8,
+
 levels: []const Level,
 packings: std.hash_map.Auto(u32, Packing),
 page_size: u32,
@@ -80,6 +83,7 @@ tile_size: u32,
 
 /// The border around each tile, repeating its neighbors.
 border: u32,
+
 tiles: struct { count: u32, offset: u64 },
 ids: struct { count: u32, offset: u64 },
 
@@ -282,6 +286,7 @@ pub const Picture = struct {
 const Wanted = struct {
     /// Among all the set's.
     number: u32,
+
     tile: Tile = undefined,
 
     /// In blocks, from the picture's left and top. Negative if it starts before.

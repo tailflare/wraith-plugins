@@ -1,7 +1,7 @@
 //! Provides `Update` on the game thread, between our camera modifier's calls.
 
 const std = @import("std");
-const log = @import("log.zig");
+const sdk = @import("wraith_sdk");
 const Assets = @import("Assets.zig");
 const Camera = @import("Camera.zig");
 const Hud = @import("Hud.zig");
@@ -13,9 +13,10 @@ const U = @import("unrealplugin").UnrealPlugin;
 
 const ProcessEventFn = @import("process_event.zig").ProcessEventFn;
 
+const io = sdk.io;
+
 const Loop = @This();
 
-hook: W.Hook = .none,
 phase: W.ProvidedPhase = .none,
 
 /// Has the scene read in `ReadScene`.
@@ -28,7 +29,7 @@ var provided: W.ProvidedPhase = .none;
 var open = false;
 
 var phases: W.Phases = .none;
-var process_event_hook: W.Detour(ProcessEventFn) = undefined;
+var process_event_hook: W.Detour(ProcessEventFn) = .{ .hook = .none, .original = undefined };
 
 /// Whether `ProcessEvent`'s hooked.
 var hooked = false;
@@ -36,8 +37,10 @@ var hooked = false;
 /// The thread calling `ProcessEvent` most, 0 till it's picked.
 var game_thread: std.Thread.Id = 0;
 
+/// Under `voting`.
 var votes: Votes = .{};
-var voting: bool = false;
+
+var voting: std.Io.Mutex = .init;
 
 /// `Render`'s rounds at the last update. Game thread only.
 var last_round: u64 = 0;
@@ -63,25 +66,19 @@ pub fn start(l: *Loop, api: W.Api, process_event: usize) void {
     l.phase = phases.provide(W.Update);
     provided = l.phase;
     l.reads = api.scene().readIn(U.ReadScene, .on);
-    api.hooks().add(ProcessEventFn, @ptrFromInt(process_event), .from(detour), &process_event_hook, .{ .direct = true }) catch |err| {
-        log.write(.err, "Can't hook ProcessEvent, so Unreal's functions can't be called: {s}", .{log.explain(err)});
-        l.stop();
-        return;
-    };
-    l.hook = process_event_hook.hook;
+    if (!sdk.hooks.add(ProcessEventFn, @ptrFromInt(process_event), detour, &process_event_hook, "Unreal's functions can't be called", .{})) return l.stop();
     @atomicStore(bool, &hooked, true, .release);
-    log.write(.info, "Hooked ProcessEvent at 0x{x}", .{process_event});
+    sdk.log.write(.info, "Hooked ProcessEvent at 0x{x}", .{process_event});
 }
 
 /// Waits for the current calls.
 pub fn stop(l: *Loop) void {
-    if (l.hook.table != null) l.hook.drop();
-    if (l.reads.table != null) l.reads.drop();
-    if (l.phase.table != null) l.phase.drop();
+    sdk.drop(&process_event_hook.hook);
+    sdk.drop(&l.reads);
+    sdk.drop(&l.phase);
     provided = .none;
     began = false;
     @atomicStore(bool, &hooked, false, .release);
-    l.* = .{};
 }
 
 /// Whether `ProcessEvent`'s hooked, so calls can be made.
@@ -142,12 +139,12 @@ fn endUpdate() void {
 }
 
 fn vote(id: std.Thread.Id) void {
-    while (@cmpxchgWeak(bool, &voting, false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
-    defer @atomicStore(bool, &voting, false, .release);
+    voting.lockUncancelable(io);
+    defer voting.unlock(io);
     if (@atomicLoad(std.Thread.Id, &game_thread, .acquire) != 0) return;
     const picked = votes.add(id) orelse return;
     @atomicStore(std.Thread.Id, &game_thread, picked, .release);
-    log.write(.info, "The game thread is {d}, where plugins' updates run", .{picked});
+    sdk.log.write(.info, "The game thread is {d}, where plugins' updates run", .{picked});
 }
 
 /// Calls to vote on before picking the busiest thread.

@@ -1,0 +1,22 @@
+//! Where the game is in a frame, beyond Wraith's `Update`.
+
+namespace YamanekoPlugin;
+use Wraith;
+
+/// The scene is read, once the game's updated and drawn, and before it's shown.
+[Phase(Wraith.Game, after: Update)] struct ReadScene;
+
+/// The camera's about to be built, and edits are written over what from.
+[Phase(Wraith.Game)] struct WriteCamera;
+
+/// Places one model, on any of the game's threads, several at once.
+[Pipeline] struct Skinning { entity: EntityId }
+
+/// Its bones are just placed, so edits are written over them.
+[Phase(Skinning)] struct WriteBones;
+
+/// Goes on with each update that has objects in it, so not as the game loads.
+[Pipeline] struct Objects;
+
+/// They've all been updated.
+[Phase(Objects)] struct ObjectsUpdated;

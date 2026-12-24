@@ -1,0 +1,15 @@
+namespace Zestiria;
+use Wraith;
+
+const plugin: Wraith.Plugin = {
+    title: "Tales of Zestiria",
+    version: "0.0.0",
+    summary: "Fixes for Tales of Zestiria.",
+    author: "Wraith",
+    native: { x86: "wraith-zestiria_x86.dll" },
+};
+
+targets TalesOfZestiria {
+    [GameId("tales-of-zestiria", "steam.351970"), Exes("Tales of Zestiria.exe")]
+    Zestiria: windows-x86,
+}

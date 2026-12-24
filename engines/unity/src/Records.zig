@@ -1,8 +1,10 @@
 //! Keys for what Unity lists or uses, so one asset has one key. Paths ignore case and slash direction. Any thread.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const W = @import("wraith").Wraith;
 
+const io = sdk.io;
 const prime = 1099511628211;
 
 /// Object names repeat, so they don't identify an asset.
@@ -11,7 +13,7 @@ pub const object_scope = "Object";
 pub const Record = struct {
     kind: W.AssetKind,
 
-    /// Every id it has, kept until `stop`.
+    /// Every id it has, there until `stop`.
     ids: []const W.AssetId,
 
     type: []const u8,
@@ -26,27 +28,27 @@ pub const Record = struct {
     }
 };
 
-// Under `lock_word`. Text lives in `arena` until `stop`
+// Under `lock`. Text lives in `arena` until `stop`
 var gpa: std.mem.Allocator = undefined;
 var next: u64 = 1;
 var records: std.AutoHashMapUnmanaged(u64, Record) = .empty;
 var by_id: std.HashMapUnmanaged(W.AssetId, u64, Same, std.hash_map.default_max_load_percentage) = .empty;
 var words: std.StringHashMapUnmanaged(void) = .empty;
 var arena: ?std.heap.ArenaAllocator = null;
-var lock_word: u32 = 0;
+var lock: std.Io.Mutex = .init;
 
 /// Call before `place`. Allocates with `a` until `stop`.
 pub fn start(a: std.mem.Allocator) void {
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     gpa = a;
     arena = .init(a);
 }
 
 /// Forgets them all.
 pub fn stop() void {
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     const held = if (arena) |*x| x else return;
     records.deinit(gpa);
     records = .empty;
@@ -57,14 +59,6 @@ pub fn stop() void {
     held.deinit();
     arena = null;
     next = 1;
-}
-
-fn lock() void {
-    while (@cmpxchgWeak(u32, &lock_word, 0, 1, .acquire, .monotonic) != null) {}
-}
-
-fn unlock() void {
-    @atomicStore(u32, &lock_word, 0, .release);
 }
 
 pub const Placed = struct {
@@ -82,8 +76,8 @@ pub const Placed = struct {
 
 /// The key for `ids`, merging matches into the oldest. A use only fills in what's missing.
 pub fn place(a: std.mem.Allocator, kind: W.AssetKind, ids: []const W.AssetId, type_name: []const u8, from: []const u8, size: ?u64, listing: bool) error{OutOfMemory}!Placed {
-    lock();
-    defer unlock();
+    lock.lockUncancelable(io);
+    defer lock.unlock(io);
     if (arena == null) return error.OutOfMemory;
     var keys: std.ArrayList(u64) = .empty;
     for (ids) |id| if (tells(id)) if (by_id.get(id)) |k| if (std.mem.indexOfScalar(u64, keys.items, k) == null) try keys.append(a, k);

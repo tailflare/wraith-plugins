@@ -1,31 +1,23 @@
 //! Games made with Unity: finds what plugins declare with `UnityPlugin.Unity`, once the game's C# runtime has Unity's engine.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Added = @import("Added.zig");
 const CameraLook = @import("CameraLook.zig");
 const Engine = @import("Engine.zig");
 const Finding = @import("Finding.zig");
 const Hud = @import("Hud.zig");
-const log = @import("log.zig");
 const Listing = @import("Listing.zig");
 const Loop = @import("Loop.zig");
-const memory = @import("memory.zig");
 const Posing = @import("Posing.zig");
 const Scene = @import("Scene.zig");
 const Speed = @import("Speed.zig");
 const Textures = @import("Textures.zig");
 const wraith = @import("wraith");
-const rt = @import("skry_rt_zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
-pub const panic = std.debug.FullPanic(panicked);
-
-/// A crash whose report says it.
-fn panicked(message: []const u8, _: ?usize) noreturn {
-    if (log.api.table != null) log.api.panic(message);
-    @trap();
-}
+pub const panic = sdk.panic;
 
 const Unity = struct {
     api: W.Api = .none,
@@ -41,16 +33,14 @@ const Unity = struct {
 
     pub fn start(u: *Unity, given: W.Api) Skry.Promise(W.StartError) {
         u.api = given;
-        memory.heap = .{ .heap = given.heap() };
-        @import("io.zig").tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
-        log.api = given;
+        sdk.start(given);
         u.finding = given.tasks().group();
         if (u.finding.table != null) _ = u.finding.start(.init(u, find));
         return .ready(given.runtime(), {});
     }
 
     pub fn stop(u: *Unity) Skry.Done {
-        if (u.finding.table != null) u.finding.drop();
+        sdk.drop(&u.finding);
         u.scene.unfollow();
         u.textures.stop();
         u.listing.stop();
@@ -81,14 +71,14 @@ const Unity = struct {
         u.found.start(u.api, runtime);
         var missing: []const u8 = "";
         Engine.init(runtime, u.api.memory(), &missing) catch {
-            log.write(.err, "This Unity has no {s}, so there's nothing to do", .{missing});
+            sdk.log.write(.err, "This Unity has no {s}, so there's nothing to do", .{missing});
             // So what's declared is missing, not asked for again
             u.found.stop();
             return;
         };
         u.loop.start(u.api);
         u.scene.start(u.api, runtime);
-        Speed.start(u.api, runtime);
+        Speed.start(u.api);
         Hud.start(u.api);
         Posing.start(u.api);
         Added.start(u.api);

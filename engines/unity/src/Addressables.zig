@@ -1,7 +1,7 @@
 //! Addressables' catalogs, read through their public interfaces, with what's used across calls held.
 
 const std = @import("std");
-const log = @import("log.zig");
+const sdk = @import("wraith_sdk");
 const W = @import("wraith").Wraith;
 
 const Value = W.ManagedValue.Value;
@@ -47,11 +47,6 @@ pub const Catalog = struct {
     pub fn deinit(c: *Catalog) void {
         c.arena.deinit();
     }
-
-    pub fn bundleAt(c: *const Catalog, path: []const u8) ?*const Bundle {
-        for (c.bundles.items) |*b| if (std.mem.eql(u8, b.path, path)) return b;
-        return null;
-    }
 };
 
 pub const Read = union(enum) {
@@ -96,7 +91,7 @@ fn readHere(gpa: std.mem.Allocator, runtime: W.ManagedRuntime, tasks: W.Tasks, k
     var b: Builder = .{ .r = &r, .catalog = &next };
     defer b.deinit();
     try r.each(locators, &b, Builder.locator);
-    log.write(.debug, "Addressables: {d} bundles from {d} catalogs", .{ next.bundles.items.len, ids.count });
+    sdk.log.write(.debug, "Addressables: {d} bundles from {d} catalogs", .{ next.bundles.items.len, ids.count });
     return .{ .fresh = next };
 }
 
@@ -240,7 +235,7 @@ const Builder = struct {
         } else |_| {}
         // Before, a map of keys to the locations they find
         const class = b.r.runtime.classOf(held.address()) catch return;
-        if (!std.mem.eql(u8, class, location_map)) return log.write(.debug, "Addressables: can't list a {s}", .{class});
+        if (!std.mem.eql(u8, class, location_map)) return sdk.log.write(.debug, "Addressables: can't list a {s}", .{class});
         const map = b.r.holdValue(b.r.on(location_map ++ ":get_Locations", held) catch return) catch return;
         defer map.drop();
         const values = b.r.holdValue(b.r.on("System.Collections.IDictionary:get_Values", map) catch return) catch return;

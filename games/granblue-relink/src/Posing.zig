@@ -1,10 +1,10 @@
-//! Poses anything with a `SkeletonOverride`. Joints are only moved while the game builds its draw matrices, on several threads, so the rest of the game never sees it. Faces and weapons follow.
+//! Poses anything with a `SkeletonOverride`, only while the game builds its draw matrices, on several threads, so the rest of it never sees that. Faces and weapons follow.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
-const memory = @import("memory.zig");
 const Parents = @import("Parents.zig");
 const Places = @import("Places.zig");
 const Skeletons = @import("Skeletons.zig");
@@ -55,7 +55,7 @@ numbered: [0x1000]u16 = undefined,
 /// As many as `targets`, so most models are passed by without the lock.
 count: usize = 0,
 
-const io = @import("io.zig").io;
+const io = sdk.io;
 
 const Target = struct {
     actor: *Actor,
@@ -101,13 +101,13 @@ pub fn start(p: *Posing, given: W.Api, places: *const Places, parents: *Parents,
 
 /// Call before stopping what it was started with.
 pub fn stop(p: *Posing) void {
-    for ([_]Skry.Owned{ p.applied, p.ticking }) |x| if (x.table != null) x.drop();
-    if (p.hook.table != null) p.hook.drop();
+    for ([_]Skry.Owned{ p.applied, p.ticking }) |x| x.drop();
+    p.hook.drop();
     p.applied = .none;
     p.ticking = .none;
     p.hook = .none;
-    if (p.bones.table != null) p.bones.drop();
-    if (p.skinning.table != null) p.skinning.drop();
+    p.bones.drop();
+    p.skinning.drop();
     p.bones = .none;
     p.skinning = .none;
     // A pose can still be read, so it's left as one with nothing posed
@@ -115,7 +115,7 @@ pub fn stop(p: *Posing) void {
     defer p.lock.unlock(io);
     @atomicStore(usize, &p.count, 0, .release);
     for (p.targets.items) |t| restore(t);
-    const a = memory.allocator;
+    const a = sdk.allocator;
     p.posed.clearAndFree(a);
     p.targets.clearAndFree(a);
     p.before.clearAndFree(a);
@@ -146,10 +146,10 @@ fn changed(p: *Posing, entity: W.EntityId, to: ?W.SkeletonOverride) W.SceneError
     const at = std.mem.findScalar(W.EntityId, p.posed.items, entity);
     if (to == null) {
         if (at) |i| _ = p.posed.swapRemove(i);
-    } else if (at == null) p.posed.append(memory.allocator, entity) catch return error.Failed;
+    } else if (at == null) p.posed.append(sdk.allocator, entity) catch return error.Failed;
 }
 
-/// Finds what to pose, and what no longer is. Game thread only.
+/// Finds what to pose, and what to stop posing. Game thread only.
 fn look(p: *Posing) void {
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
@@ -168,28 +168,32 @@ fn look(p: *Posing) void {
 }
 
 fn find(p: *Posing) error{OutOfMemory}!void {
-    const a = memory.allocator;
+    const a = sdk.allocator;
     for (p.posed.items) |entity| {
         const actor = p.places.actorOf(entity) orelse continue;
         const model = Places.modelOf(actor) orelse continue;
         try p.targets.append(a, .{ .actor = actor, .model = model, .entity = entity });
         p.skeletons.check(entity, actor);
     }
-    const direct = p.targets.items.len;
+    if (p.parents.links.table == null) return;
     p.parents.lock.lockUncancelable(io);
     defer p.parents.lock.unlock(io);
-    for (p.parents.all.items) |x| {
-        const over = x.over orelse continue;
-        const on: Target.On = for (p.targets.items[0..direct]) |t| {
-            if (t.actor == over) break .{ .actor = over, .entity = t.entity.? };
-        } else continue;
-        const model = Places.modelOf(x.actor) orelse continue;
-        for (p.targets.items[0..direct]) |*t| {
-            if (t.actor != x.actor) continue;
-            t.on = on;
-            break;
-        } else try p.targets.append(a, .{ .actor = x.actor, .model = model, .on = on });
+    p.parents.links.each(.init(p, findOn));
+}
+
+/// Also a target if it's on one with an override.
+fn findOn(p: *Posing, entity: W.EntityId, x: *Relink.Link) void {
+    const over = x.over.get() orelse return;
+    const on: Target.On = for (p.targets.items) |t| {
+        if (t.entity == over) break .{ .actor = t.actor, .entity = over };
+    } else return;
+    const model = Places.modelOf(x.actor) orelse return;
+    for (p.targets.items) |*t| {
+        if (t.entity != entity) continue;
+        t.on = on;
+        return;
     }
+    p.targets.append(sdk.allocator, .{ .actor = x.actor, .model = model, .on = on }) catch {};
 }
 
 /// Unless it has another model since.
@@ -221,19 +225,19 @@ pub fn letGo(p: *Posing, held: Held) void {
 
 fn pose(p: *Posing, t: *const Target, joints: []const Node) error{OutOfMemory}!?[]const Mat4d {
     const followed = try p.onBody(t, joints);
-    if (followed == null) try copy(memory.allocator, &p.worlds, joints);
-    const is_posed = if (t.entity) |entity| p.skeletons.pose(entity, t.actor, joints, p.worlds.items) else false;
+    if (followed == null) try copy(sdk.allocator, &p.worlds, joints);
+    const is_posed = if (t.entity) |entity| p.skeletons.pose(entity, joints, p.worlds.items) else false;
     return if (is_posed or followed != null) p.worlds.items else null;
 }
 
 /// Where its joints are on the posed one it's on. Null if that doesn't move them.
 fn onBody(p: *Posing, t: *const Target, joints: []const Node) error{OutOfMemory}!?[]const Mat4d {
     const on = t.on orelse return null;
-    const a = memory.allocator;
+    const a = sdk.allocator;
     try copy(a, &p.worlds, joints);
     const theirs = Skeletons.jointsOf(on.actor);
     try copy(a, &p.body, theirs);
-    if (!p.skeletons.pose(on.entity, on.actor, theirs, p.body.items)) return null;
+    if (!p.skeletons.pose(on.entity, theirs, p.body.items)) return null;
     follow(p.worlds.items, joints, if (Places.nodeOf(t.actor)) |root| root.world.cast(f64) else null, theirs, p.body.items, &p.numbered);
     return p.worlds.items;
 }
@@ -295,10 +299,10 @@ fn skinned(skin: *Relink.SkinnedModel, frame: u32) callconv(.c) void {
     const moved = p.onBody(t, joints) catch null;
     if (moved == null and t.entity == null) return call(skin, frame);
     if (moved) |worlds| {
-        copy(memory.allocator, &p.unmoved, joints) catch return call(skin, frame);
+        copy(sdk.allocator, &p.unmoved, joints) catch return call(skin, frame);
         for (joints, worlds) |*joint, world| joint.world = world.cast(f32);
     }
-    // Back to the game's, as its parent's are no longer needed
+    // Back to the game's, as only the drawing needs its parent's
     defer if (moved != null) for (joints, p.unmoved.items) |*joint, world| {
         joint.world = world.cast(f32);
     };

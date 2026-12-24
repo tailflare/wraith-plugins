@@ -31,7 +31,7 @@ static packages: ?*Packages;
 [At(Sig("4C 8B 05 ?? ?? ?? ?? 48 8D 4D ?? E8 ?? ?? ?? ?? 48 8B D8 83 78", Rip))]
 static dataPath: ?*Text;
 
-/// Opens a loose file, one in a pak or one in memory. `out` is its number, or 0 if it failed. The low two bits of `access` are 1 for read only.
+/// Opens a file, loose, in a pak or in memory. `out` is its number, or 0 if it failed. `access & 3` is 1 for read only.
 [At(Sig("E8 ?? ?? ?? ?? 44 8B 28 44 89 6C 24 ?? 44 89 6D ?? 45 85 ED", Rip))]
 fn openFile(files: *u8, out: *i32, path: *Text, access: u32, options: u32) *i32;
 
@@ -39,6 +39,7 @@ fn openFile(files: *u8, out: *i32, path: *Text, access: u32, options: u32) *i32;
 struct StreamedFile {
     /// 0 until it's opened.
     [Offset(0x48)] state: i32,
+
     [Offset(0x50)] path: Text,
 
     /// Where it starts in its pak, or 0 for one that isn't in any.

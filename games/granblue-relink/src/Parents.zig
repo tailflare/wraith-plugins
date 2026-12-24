@@ -1,8 +1,8 @@
-//! What each actor is attached to: a face to its body, a weapon to its holder, a shot to its shooter. The game sets it after making the actor and can change it. The joint is worked out from positions.
+//! What each actor is attached to, like a weapon to its holder. The game sets it after making the actor and can change it. The joint is worked out from positions.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
-const memory = @import("memory.zig");
 const Places = @import("Places.zig");
 const Skeletons = @import("Skeletons.zig");
 const Relink = @import("granbluerelink").GranblueRelink;
@@ -10,6 +10,7 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const Mat4f = @import("wraith_math").Wraith.Math.Mat4f;
 const Actor = Relink.Actor;
+const Link = Relink.Link;
 const Node = Relink.Node;
 
 const Parents = @This();
@@ -22,13 +23,13 @@ shot: *Relink.ActorClass = undefined,
 map: Skry.Owned = .none,
 ticking: Skry.Owned = .none,
 
-/// For `all`, which changes during the game's update and is read after it.
+/// Of actors that could be attached to another.
+links: W.EntityData(Link) = .none,
+
+/// For what's in those, which changes after the game's update and can be read on any thread.
 lock: std.Io.Mutex = .init,
 
-/// Actors that could be attached to another.
-all: std.ArrayList(One) = .empty,
-
-/// Changes to report after unlocking, as that calls back into this.
+/// Changes to report after unlocking.
 moved: std.ArrayList(Moved) = .empty,
 
 const Moved = struct { entity: W.EntityId, is_new: bool = false, parent: bool = false, bones: bool = false };
@@ -39,34 +40,7 @@ pub const same = 1e-3;
 /// How many times a face is checked for joints it copies, before assuming there are none.
 const most_tries = 120;
 
-const io = @import("io.zig").io;
-
-const One = struct {
-    actor: *Actor,
-
-    /// False until it has a behavior, which says whether it can be attached.
-    known: bool = false,
-
-    /// What it was last seen under.
-    over: ?*Actor = null,
-
-    /// The joint it's attached to.
-    joint: ?u32 = null,
-
-    /// Which joint each of its own copies, or `none`, and the model this was computed for.
-    copies: []u32 = &.{},
-
-    of: ?[2][*]const Node = null,
-    tries: u8 = 0,
-
-    fn forget(x: *One) void {
-        memory.allocator.free(x.copies);
-        x.copies = &.{};
-        x.of = null;
-        x.tries = 0;
-        x.joint = null;
-    }
-};
+const io = sdk.io;
 
 pub const none = std.math.maxInt(u32);
 
@@ -77,44 +51,32 @@ pub fn start(p: *Parents, given: W.Api) void {
     p.face = Relink.faceClass_find() orelse return;
     p.weapon = Relink.weaponClass_find() orelse return;
     p.shot = Relink.shotClass_find() orelse return;
+    p.links = p.scene.entityData(Link);
+    if (p.links.table == null) return;
+    p.links.removed(.from(gone));
     p.map = p.scene.components(W.Parent).map(.init(p, read)).asOwned();
     p.ticking = given.phases().after(W.Update, .init(p, look));
 }
 
-/// Call once no more are made or freed.
 pub fn stop(p: *Parents) void {
-    for ([_]Skry.Owned{ p.ticking, p.map }) |x| if (x.table != null) x.drop();
-    for (p.all.items) |*x| x.forget();
-    p.all.deinit(memory.allocator);
-    p.moved.deinit(memory.allocator);
+    for ([_]Skry.Owned{ p.ticking, p.map }) |x| x.drop();
+    p.links.drop();
+    p.moved.deinit(sdk.allocator);
     p.* = .{};
 }
 
-/// `actor` is in the scene.
-pub fn add(p: *Parents, actor: *Actor) void {
-    if (p.ticking.table == null) return;
-    p.lock.lockUncancelable(io);
-    defer p.lock.unlock(io);
-    p.all.append(memory.allocator, .{ .actor = actor }) catch {};
+pub fn add(p: *Parents, entity: W.EntityId, actor: *Actor) void {
+    if (p.links.table != null) p.links.add(entity, .{ .actor = actor }) catch {};
 }
 
-/// It's about to be freed.
-pub fn remove(p: *Parents, actor: *Actor) void {
-    p.lock.lockUncancelable(io);
-    defer p.lock.unlock(io);
-    var i: usize = 0;
-    while (i < p.all.items.len) {
-        const x = &p.all.items[i];
-        // Its joints are gone
-        if (x.over == actor) {
-            x.forget();
-            x.over = null;
-        }
-        if (x.actor == actor) {
-            x.forget();
-            _ = p.all.swapRemove(i);
-        } else i += 1;
-    }
+fn gone(_: W.EntityId, x: *Link) void {
+    forget(x);
+}
+
+/// What it knew of what it was attached to.
+fn forget(x: *Link) void {
+    sdk.allocator.free(x.copies.slice());
+    x.* = .{ .actor = x.actor, .isKnown = x.isKnown };
 }
 
 /// Reports the ones that were attached, detached or moved to another bone.
@@ -123,7 +85,7 @@ fn look(p: *Parents) void {
     {
         p.lock.lockUncancelable(io);
         defer p.lock.unlock(io);
-        p.lookAtAll() catch {};
+        p.links.each(.init(p, lookAt));
     }
     const parents = p.scene.components(W.Parent);
     for (p.moved.items) |x| {
@@ -133,51 +95,54 @@ fn look(p: *Parents) void {
     }
 }
 
-fn lookAtAll(p: *Parents) error{OutOfMemory}!void {
-    var i: usize = 0;
-    while (i < p.all.items.len) {
-        const x = &p.all.items[i];
-        if (!x.known) {
-            if (x.actor.behavior == null) {
-                i += 1;
-                continue;
-            }
-            if (p.linkOf(x.actor) == null) {
-                _ = p.all.swapRemove(i);
-                continue;
-            }
-        }
-        i += 1;
-        var moved: Moved = .{ .entity = p.entityOf(x.actor), .is_new = !x.known };
-        const over = p.overOf(x.actor);
-        if (over != x.over) {
-            x.forget();
-            x.over = over;
-            moved.parent = true;
-        }
-        const was = x.joint;
-        if (over) |to| if (isOf(x.actor, p.face)) {
-            moved.bones = try copyOf(x, to);
-        } else if (isOf(x.actor, p.weapon)) hold(x, to);
-        if (x.joint != was) moved.parent = true;
-        if (moved.is_new or moved.parent or moved.bones) try p.moved.append(memory.allocator, moved);
-        x.known = true;
+/// Under the lock.
+fn lookAt(p: *Parents, entity: W.EntityId, x: *Link) void {
+    if (!x.isKnown) {
+        if (x.actor.behavior == null) return;
+        if (p.linkOf(x.actor) == null) return p.links.remove(entity);
     }
+    p.lookAtLinked(entity, x) catch sdk.log.write(.warn, "out of memory to say what's attached to what", .{});
+}
+
+fn lookAtLinked(p: *Parents, entity: W.EntityId, x: *Link) error{OutOfMemory}!void {
+    var moved: Moved = .{ .entity = entity, .is_new = !x.isKnown };
+    const over = p.overOf(x.actor);
+    const its = if (over) |to| p.entityOf(to) else null;
+    if (!std.meta.eql(its, x.over.get())) {
+        forget(x);
+        x.over = .from(its);
+        moved.parent = true;
+    }
+    const was = x.joint.get();
+    if (over) |to| if (isOf(x.actor, p.face)) {
+        moved.bones = try copyOf(x, to);
+    } else if (isOf(x.actor, p.weapon)) hold(x, to);
+    if (!std.meta.eql(x.joint.get(), was)) moved.parent = true;
+    if (moved.is_new or moved.parent or moved.bones) try p.moved.append(sdk.allocator, moved);
+    x.isKnown = true;
 }
 
 /// Finds which joints a face copies, once it and its body have their models. True if that changed.
-fn copyOf(x: *One, over: *Actor) error{OutOfMemory}!bool {
+fn copyOf(x: *Link, over: *Actor) error{OutOfMemory}!bool {
     const its = Skeletons.jointsOf(x.actor);
     const theirs = Skeletons.jointsOf(over);
     if (its.len == 0 or theirs.len == 0) return false;
-    if (x.of) |of| if (of[0] == its.ptr and of[1] == theirs.ptr and x.copies.len == its.len) {
-        if (x.joint != null or x.tries == most_tries) return false;
-    } else x.forget();
-    x.of = .{ its.ptr, theirs.ptr };
+    const first = @constCast(&its[0]);
+    const other = @constCast(&theirs[0]);
+    if (x.its == first and x.theirs == other and x.copies.len == its.len) {
+        if (x.joint.get() != null or x.tries == most_tries) return false;
+    } else {
+        const under = x.over;
+        forget(x);
+        x.over = under;
+        x.copies = .from(try sdk.allocator.alloc(u32, its.len));
+        x.its = first;
+        x.theirs = other;
+    }
     x.tries += 1;
-    if (x.copies.len != its.len) x.copies = try memory.allocator.alloc(u32, its.len);
-    x.joint = copy(x.copies, its, theirs);
-    return x.joint != null;
+    const joint = copy(x.copies.slice(), its, theirs);
+    x.joint = .from(joint);
+    return joint != null;
 }
 
 /// Finds which of `theirs` each of `its` copies. Returns the one most of the others are attached to.
@@ -206,11 +171,11 @@ pub fn numberOf(joint: *const Node) u12 {
 }
 
 /// On whichever of `over`'s joints it's whole on. One on its way from one to another stays on the last.
-fn hold(x: *One, over: *Actor) void {
+fn hold(x: *Link, over: *Actor) void {
     const at = (Places.nodeOf(x.actor) orelse return).world;
     const theirs = Skeletons.jointsOf(over);
-    if (x.joint) |i| if (i < theirs.len and theirs[i].world.approxEql(at, same)) return;
-    x.joint = wholeOn(at, theirs) orelse x.joint;
+    if (x.joint.get()) |i| if (i < theirs.len and theirs[i].world.approxEql(at, same)) return;
+    if (wholeOn(at, theirs)) |i| x.joint = .from(i);
 }
 
 fn wholeOn(at: Mat4f, theirs: []const Node) ?u32 {
@@ -218,14 +183,12 @@ fn wholeOn(at: Mat4f, theirs: []const Node) ?u32 {
     return null;
 }
 
-/// What `actor`'s joints copy, for as long as `lock` is held. Null for one that copies none.
-pub fn copiesOf(p: *const Parents, actor: *const Actor, joints: []const Node) ?struct { over: *Actor, copies: []const u32 } {
-    for (p.all.items) |*x| if (x.actor == actor) {
-        const of = x.of orelse return null;
-        if (x.joint == null or of[0] != joints.ptr or x.copies.len != joints.len) return null;
-        return .{ .over = x.over orelse return null, .copies = x.copies };
-    };
-    return null;
+/// What `entity`'s joints copy, for as long as `lock` is held. Null for one that copies none.
+pub fn copiesOf(p: *const Parents, entity: W.EntityId, joints: []const Node) ?struct { over: W.EntityId, copies: []const u32 } {
+    if (p.links.table == null) return null;
+    const x = p.links.get(entity) orelse return null;
+    if (x.joint.get() == null or @intFromPtr(x.its) != @intFromPtr(joints.ptr) or x.copies.len != joints.len) return null;
+    return .{ .over = x.over.get() orelse return null, .copies = x.copies.slice() };
 }
 
 fn entityOf(p: *const Parents, actor: *Actor) W.EntityId {
@@ -243,12 +206,10 @@ fn read(p: *Parents, entity: W.EntityId, into: *W.Parent) bool {
     const number = number: {
         p.lock.lockUncancelable(io);
         defer p.lock.unlock(io);
-        const x = for (p.all.items) |*x| {
-            if (x.actor == actor) break x;
-        } else break :number null;
+        const x = p.links.get(entity) orelse break :number null;
         const theirs = Skeletons.jointsOf(over);
-        const i = x.joint orelse break :number null;
-        break :number if (x.over == over and i < theirs.len) theirs[i].number else null;
+        const i = x.joint.get() orelse break :number null;
+        break :number if (x.over.get() == into.entity and i < theirs.len) theirs[i].number else null;
     };
     const id = p.scene.components(W.Skeleton).addPart(into.entity, .of(.{ .number = @as(u16, @bitCast(number orelse return true)) }));
     // It may not be in the scene yet

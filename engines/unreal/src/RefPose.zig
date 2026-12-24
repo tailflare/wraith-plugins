@@ -1,8 +1,8 @@
-//! Each bone's rest pose, from the mesh's `RefSkeleton`. Ported from wraith1's.
+//! Each bone's rest pose, from the mesh's `RefSkeleton`.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Bones = @import("Bones.zig");
-const log = @import("log.zig");
 const Reflection = @import("Reflection.zig");
 const U = @import("unrealplugin").UnrealPlugin;
 const math = @import("wraith_math").Wraith.Math;
@@ -23,9 +23,6 @@ found: ?usize = null,
 tries: u32 = 0,
 
 const max_tries = 16;
-
-/// Past `UObject`'s own fields.
-const object_size = 0x28;
 
 const max_mesh_size = 0x2000;
 
@@ -56,16 +53,16 @@ fn learn(r: *RefPose, mesh: usize, total: u32, root: []const u8) ?usize {
     r.tries += 1;
     var obj: [max_mesh_size]u8 align(8) = undefined;
     const size = r.mesh_size;
-    if (size <= object_size or !r.ue.mem.bytes(mesh, obj[0..size])) return null;
-    var o: usize = object_size;
+    if (!r.ue.mem.bytes(mesh, obj[0..size])) return null;
+    var o = r.ue.objectSize();
     while (o + 2 * @sizeOf(TArray) <= size) : (o += @alignOf(TArray)) {
         const pair = std.mem.bytesAsValue([2]TArray, obj[o..][0 .. 2 * @sizeOf(TArray)]).*;
         if (!r.isPair(pair, total, root)) continue;
         r.found = o;
-        log.write(.info, "Bones' rest poses are at +0x{x} in skeletal meshes", .{o});
+        sdk.log.write(.info, "Bones' rest poses are at +0x{x} in skeletal meshes", .{o});
         return o;
     }
-    if (r.tries == max_tries) log.write(.info, "Can't find skeletal meshes' rest poses, so posing goes without", .{});
+    if (r.tries == max_tries) sdk.log.write(.info, "Can't find skeletal meshes' rest poses, so posing goes without", .{});
     return null;
 }
 

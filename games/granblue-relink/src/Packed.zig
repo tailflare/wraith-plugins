@@ -9,11 +9,13 @@ file: u16,
 
 /// Its chunk, which is all that can be unpacked of it.
 chunk: u64,
+
 packed_size: u32,
 chunk_size: u32,
 
 /// Where it starts in its unpacked chunk.
 start: u32,
+
 size: u32,
 
 /// File `i` of `index`. Null for an empty one, which is nowhere, or one there isn't.
@@ -52,45 +54,6 @@ pub fn at32(address: usize) u32 {
     return @as(*align(1) const u32, @ptrFromInt(address)).*;
 }
 
-/// Unpacks an LZ4 block until `out` is full.
-pub fn unpack(block: []const u8, out: []u8) error{Corrupt}!void {
-    var from = block;
-    var done: usize = 0;
-    while (done < out.len) {
-        if (from.len == 0) return error.Corrupt;
-        const token = from[0];
-        from = from[1..];
-        const plain = try length(&from, token >> 4);
-        if (plain > from.len) return error.Corrupt;
-        const n = @min(plain, out.len - done);
-        @memcpy(out[done..][0..n], from[0..n]);
-        done += n;
-        if (done == out.len) return;
-        from = from[plain..];
-        if (from.len < 2) return error.Corrupt;
-        const back = std.mem.readInt(u16, from[0..2], .little);
-        from = from[2..];
-        if (back == 0 or back > done) return error.Corrupt;
-        const same = @min(try length(&from, token & 15) + 4, out.len - done);
-        // It can overlap what it's writing
-        for (out[done..][0..same], done - back..) |*to, i| to.* = out[i];
-        done += same;
-    }
-}
-
-/// 15 continues in the next bytes, until one that isn't 255.
-fn length(from: *[]const u8, first: usize) error{Corrupt}!usize {
-    var n = first;
-    if (first < 15) return n;
-    while (true) {
-        if (from.len == 0) return error.Corrupt;
-        const more = from.*[0];
-        from.* = from.*[1..];
-        n += more;
-        if (more != 255) return n;
-    }
-}
-
 const testing = std.testing;
 
 test "where one is, from the index" {
@@ -121,19 +84,4 @@ test "where one is, from the index" {
     try testing.expectEqual(is, at(@intFromPtr(&buffer), 0));
     try testing.expect(!is.isStored());
     for (1..3) |i| try testing.expectEqual(null, at(@intFromPtr(&buffer), @intCast(i)));
-}
-
-test "unpacked, as far as it's wanted" {
-    // abc, then 20 more of it, then xy
-    const block = [_]u8{ 0x3F, 'a', 'b', 'c', 3, 0, 1, 0x20, 'x', 'y' };
-    const whole = "abcabcabcabcabcabcabcabxy";
-    var out: [whole.len]u8 = undefined;
-    for (1..whole.len + 1) |n| {
-        try unpack(&block, out[0..n]);
-        try testing.expectEqualStrings(whole[0..n], out[0..n]);
-    }
-    var more: [whole.len + 1]u8 = undefined;
-    try testing.expectError(error.Corrupt, unpack(&block, &more));
-    try testing.expectError(error.Corrupt, unpack(&.{ 0x10, 'a', 2, 0 }, &more));
-    try testing.expectError(error.Corrupt, unpack(&.{0xF0}, &more));
 }

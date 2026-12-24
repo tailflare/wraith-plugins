@@ -9,7 +9,7 @@ const plugin: Wraith.Plugin = {
     native: { x64: "examplezig_x64.dll" },
 };
 
-targets Trails {
-    [GameId("steam.3316940", "gog.1501307817"), Exes("kai.exe")]
+targets TrailsExample {
+    [GameId("trails-beyond-the-horizon", "epic.4636399b6c414feaa48112aa66abf19c", "gog.1501307817", "steam.3316940"), Exes("kai.exe")]
     Horizon: windows-x64,
 }

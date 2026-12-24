@@ -103,7 +103,7 @@ static Wraith_Hook gauge_hook;
 /* Set on a task, read on the game's thread. */
 static volatile float gauge_speed = 0.25f;
 
-/* xmm7 has the new gauge and rdi what it goes in, so only part of the change is kept. */
+/* Stores only part of the change: xmm7 is the new gauge, and rdi the state it goes in. */
 static void gauge_store(void *self, Wraith_Cpu *cpu) {
     (void)self;
     ExampleC_TailingState *state = (ExampleC_TailingState *)(uintptr_t)cpu->rdi;
@@ -134,14 +134,13 @@ static const Wraith_TweakCode_Skry_AnyValue_Table slow_tailing_gauge_code = { .s
 
 static Skry_Owned add_slow_tailing_gauge(Wraith_Tweaks tweaks) {
     Skry_Fn_1pWraith_Cpuvoid callback = { NULL, &gauge_store_table };
-    Wraith_MidHookOptions options = { 0 };
+    Wraith_MidHookOptions options = { .enabled = false };
     Skry_Result_Wraith_HookError_Wraith_Hook hooked = Wraith_Hooks_mid(Wraith_Api_hooks(api), ExampleC_tailingGaugeStore_find(), callback, options);
     if (hooked.error) {
         failed("can't hook where the tailing gauge is stored");
         return (Skry_Owned){ 0 };
     }
     gauge_hook = hooked.value;
-    Wraith_Hook_setEnabled(gauge_hook, false);
     Wraith_TweakCode_Skry_AnyValue code = { NULL, &slow_tailing_gauge_code };
     return Wraith_TweakSwitch_Skry_AnyValue_attach(Wraith_Tweaks_of(tweaks, ExampleC_SlowTailingGauge_skry_type), code);
 }

@@ -1,0 +1,100 @@
+namespace FdkPlugin;
+use Wraith;
+
+/// Has the renderer, among much else.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct Graphics {
+    [Offset(Kai: 0x668, Kuro: 0x510, Kuro2: 0x5E0, Sora1: 0x698, Sora2: 0x6B0)] renderer: ?*Renderer,
+}
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+    Kai: Sig("48 8B 0D ?? ?? ?? ?? B3", Rip),
+    Kuro: Sig("64 4C 8B 05", Rip),
+    Kuro2: Sig("66 4C 8B 0D", Rip),
+    Sora1: Sig("F2 4C 8B 35", Rip),
+    Sora2: Sig("F2 4C 8B 35", Rip),
+)]
+static graphics: ?*Graphics;
+
+/// Each effect its post pass runs.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct Renderer {
+    [Offset(Kai: 0xA28, Kuro: 0xAF0, Kuro2: 0xB38, Sora1: 0x930, Sora2: 0x988)] depthOfField: ?*DepthOfField,
+    [Offset(Kai: 0xA70, Kuro: 0xB38, Kuro2: 0xB80)] monotone: ?*MonotoneFilter,
+    [Offset(Kai: 0xA78, Kuro: 0xB40, Kuro2: 0xB88, Sora1: 0x978, Sora2: 0x9D0)] negative: ?*NegativeFilter,
+}
+
+/// A value on its way from one to another over `time` seconds.
+struct Ease {
+    from: f32,
+    to: f32,
+    now: f32,
+    time: f32,
+    elapsed: f32,
+    curve: i32,
+}
+
+/// Sharp for `sharp` either side of its focus, and fully blurred by `falloff`.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct DepthOfField {
+    /// 0 focuses on what the camera looks at, 1 on `target`, and 2 on `focus`.
+    [Offset(0x18)] focusMode: i32,
+
+    [Only(Kai | Kuro2 | Sora1 | Sora2), Offset(0x1C)] blur: Ease,
+    [Only(Kai | Kuro2 | Sora1 | Sora2), Offset(0x34)] sharp: Ease,
+    [Only(Kai | Kuro2 | Sora1 | Sora2), Offset(0x4C)] falloff: Ease,
+
+    // Daybreak's don't ease
+    [Only(Kuro), Offset(0x1C)] blurNow: f32,
+    [Only(Kuro), Offset(0x20)] sharpNow: f32,
+    [Only(Kuro), Offset(0x24)] falloffNow: f32,
+
+    [Offset(Kai: 0x98, Kuro: 0x28, Kuro2: 0x98, Sora1: 0x98, Sora2: 0x98)] target: u64,
+    [Offset(Kai: 0xA0, Kuro: 0x30, Kuro2: 0xA0, Sora1: 0xA0, Sora2: 0xA0)] targetNode: u64,
+    [Only(Kai | Kuro2 | Sora1 | Sora2), Offset(0x1BC)] focusFrom: Math.Vec3f,
+    [Only(Kai | Kuro2 | Sora1 | Sora2), Offset(0x1CC)] focusTo: Math.Vec3f,
+
+    /// In the world.
+    [Offset(Kai: 0x1DC, Kuro: 0x14C, Kuro2: 0x1DC, Sora1: 0x1DC, Sora2: 0x1DC)] focus: Math.Vec3f,
+
+    [Only(Kai | Kuro2 | Sora1 | Sora2), Offset(0x1EC)] focusTime: f32,
+    [Only(Kai | Kuro2 | Sora1 | Sora2), Offset(0x1F0)] focusElapsed: f32,
+
+    /// The player's graphics setting can still keep it off.
+    [Offset(Kai: 0x1F8, Kuro: 0x15C, Kuro2: 0x1F8, Sora1: 0x1F8, Sora2: 0x1F8)] on: u8,
+}
+
+/// On while it's above 0.
+struct NegativeFilter { [Offset(0x10)] amount: Ease }
+struct MonotoneFilter { [Offset(0x30)] amount: Ease }
+
+/// What's done to the camera's picture, as the game has it or as it's changed.
+[Component(live), Needs(Wraith.Camera), Label("FDK picture"), Icon("sliders-horizontal")]
+struct CameraLook {
+    /// The game's own setting for it has to be on too.
+    depthOfField: bool,
+
+    /// What the camera looks at is sharp, whatever the distance.
+    focusOnTarget: bool,
+
+    [Range(min: 0.1), Step(0.1), Unit(" m")]
+    focusDistance: f32,
+
+    /// How deep the sharp part is.
+    [Range(min: 0), Step(0.1), Unit(" m")]
+    sharpRange: f32,
+
+    /// How far past the sharp part it's fully blurred.
+    [Range(min: 0.01), Step(0.1), Unit(" m")]
+    blurOver: f32,
+
+    /// How big the blur gets.
+    [Range(0, 10), Step(0.1)]
+    blur: f32,
+
+    [Range(0, 1), Step(0.01)]
+    blackAndWhite: f32,
+
+    [Range(0, 1), Step(0.01)]
+    negative: f32,
+}

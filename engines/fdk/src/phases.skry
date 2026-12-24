@@ -1,0 +1,22 @@
+//! Where the game is in a frame, beyond Wraith's `Update`.
+
+namespace FdkPlugin;
+use Wraith;
+
+/// The scene is read, right after the game's update.
+[Phase(Wraith.Game, after: Update)] struct ReadScene;
+
+/// The camera's just placed, and edits are written over it.
+[Phase(Wraith.Game)] struct WriteCamera;
+
+/// Animates one model, on any of the game's threads, several at once.
+[Pipeline] struct Skinning { entity: EntityId }
+
+/// Its bones are just worked out, so edits are written over them.
+[Phase(Skinning)] struct WriteBones;
+
+/// Goes on with each update that has characters in it, so not as the game loads.
+[Pipeline] struct Characters;
+
+/// They've all been updated.
+[Phase(Characters)] struct CharactersUpdated;

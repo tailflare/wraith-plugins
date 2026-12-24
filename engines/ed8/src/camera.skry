@@ -1,0 +1,86 @@
+namespace Ed8Plugin;
+use Wraith;
+
+/// ED8CameraMngr. Right-handed, Y up, looking down -Z. Cold Steel III, IV and Reverie also have where it's easing to.
+struct CameraManager {
+    /// Clip is [x y z 1] * view * projection.
+    [Offset(Cs1 | Cs2: 0x34, Cs3 | Cs4: 0x38, Reverie: 0x40)] projection: Math.Mat4f,
+
+    [Offset(Cs1 | Cs2: 0xB8, Cs3 | Cs4: 0xC0, Reverie: 0xC8)] near: f32,
+    [Offset(Cs1 | Cs2: 0xBC, Cs3 | Cs4: 0xC4, Reverie: 0xCC)] far: f32,
+
+    /// What `apply` last used, from top to bottom in radians.
+    [Offset(Cs1 | Cs2: 0xC4, Cs3 | Cs4: 0x128, Reverie: 0x140)] appliedFov: f32,
+
+    /// Not 0 while `shake` is added to the eye and target.
+    [Offset(Cs1: 0x14C, Cs2: 0x138)] shaking: f32,
+
+    [Offset(Cs1: 0x5F0, Cs2: 0x10C)] shake: Math.Vec3f,
+
+    /// Sway's and shake's, which `apply` always adds.
+    [Offset(Cs3 | Cs4: 0x1C0, Reverie: 0x1EC)] shakeRoll: f32,
+
+    /// Where `apply` put it, shaking or not.
+    [Offset(Cs3 | Cs4: 0x26C, Reverie: 0x2A0)] placedEye: Math.Vec3f,
+
+    /// Its rows are right, up and back.
+    [Offset(Cs1: 0x1D8, Cs2: 0x1C4, Cs3 | Cs4: 0x27C, Reverie: 0x2B0)] basis: Math.Mat4f,
+
+    [Offset(Cs3: 0x77C, Cs4: 0x86C, Reverie: 0x9F0)] goalTarget: Math.Vec3f,
+    [Offset(Cs3: 0x78C, Cs4: 0x87C, Reverie: 0xA00)] goalEye: Math.Vec3f,
+    [Offset(Cs3: 0x79C, Cs4: 0x88C, Reverie: 0xA10)] goalAngles: Math.Vec3f,
+    [Offset(Cs3: 0x7C4, Cs4: 0x8B4, Reverie: 0xA38)] goalFov: f32,
+
+    [Offset(Cs1: 0x5A0, Cs2: 0x5BC, Cs3: 0x84C, Cs4: 0x93C, Reverie: 0xB20)] target: Math.Vec3f,
+    [Offset(Cs1: 0x5B0, Cs2: 0x5CC, Cs3: 0x85C, Cs4: 0x94C, Reverie: 0xB30)] eye: Math.Vec3f,
+
+    /// Pitch, yaw and roll in radians. Up is -Y while pitch is in [pi/2, 3pi/2].
+    [Offset(Cs1: 0x5D0, Cs2: 0x5DC, Cs3: 0x86C, Cs4: 0x95C, Reverie: 0xB40)] angles: Math.Vec3f,
+
+    [Offset(Cs1: 0x604, Cs2: 0x600, Cs3: 0x894, Cs4: 0x984, Reverie: 0xB68)] fov: f32,
+
+    /// Goes on with a script's moves and the sway.
+    [Thiscall, At(
+        Cs1: Sig("55 8B EC 83 EC ?? 56 8B F1 8B 86 ?? ?? ?? ?? 57 85 C0"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 8D 4E ?? E8 ?? ?? ?? ?? 5F", Rip),
+        Cs3: Sig("48 8B C4 53 48 81 EC ?? ?? ?? ?? 0F 29 78 ?? 48 8B D9 0F 29 70"),
+        Cs4: Sig("E8 ?? ?? ?? ?? 0F 57 C9 48 8B CE", Rip),
+        Reverie: Sig("48 8B C4 53 48 81 EC ?? ?? ?? ?? 44 0F 29 58 ?? 48 8B D9"),
+    )]
+    fn moveScripted(dt: f32) void;
+
+    /// Works out its matrices.
+    [Only(Cs1 | Cs2), Thiscall, At(
+        Cs1: Sig("55 8B EC 81 EC ?? ?? ?? ?? 56 8B F1 8B 86"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 33 C0 5F 5E 8B E5", Rip),
+    )]
+    fn apply() void;
+
+    /// The same, from where it's eased to or where it's going.
+    [Only(Cs3 | Cs4 | Reverie), Thiscall, At(
+        Cs3: Sig("E8 ?? ?? ?? ?? 4C 8D 73 ?? 45 33 C0", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 33 C0 44 0F 28 84 24", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 0F 57 C0 0F 2E F8", Rip),
+    )]
+    fn applySet(eased: bool, shakes: bool) void;
+}
+
+/// Moves the camera round a battle by itself.
+opaque BattleCamera {
+    [Thiscall, At(
+        Cs1: Sig("55 8B EC D9 45 ?? 83 EC ?? 53 56 57 51 D9 1C 24 8B F9"),
+        Cs2: Sig("55 8B EC 83 E4 ?? F3 0F 10 45 ?? 83 EC ?? 56 57"),
+        Cs3: Sig("48 8B C4 F3 0F 11 48 ?? 55 53 56 57 41 56"),
+        Cs4: Sig("E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 48 8B CE 48 8D 43 ?? BF ?? ?? ?? ?? 48 3B D8 48 0F 47 FE 48 85 FF 74 ?? 0F B6 03", Rip),
+        Reverie: Sig("E9 ?? ?? ?? ?? 8B 82 ?? ?? ?? ?? 83 E8", Rip),
+    )]
+    fn update(dt: f32) void;
+}
+
+/// How the camera sees, as the game has it or as it's changed.
+[Component(live), Needs(Wraith.Camera), Label("ED8 camera"), Icon("aperture")]
+struct CameraLens {
+    /// How close things can be before they're cut away.
+    [Range(min: 0.001), Step(0.01), Unit(" m")]
+    nearClip: f32,
+}

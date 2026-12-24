@@ -1,0 +1,65 @@
+namespace FdkPlugin;
+use Wraith;
+
+/// Looks at a point. Right-handed, Y up, looking down -Z. Clip is [x y z 1] * viewProjection.
+struct Camera {
+    [Offset(0x08)] eye: Math.Vec3f,
+    [Offset(0x18)] target: Math.Vec3f,
+    [Offset(0x28)] up: Math.Vec3f,
+    [Offset(Kai: 0x68, Kuro: 0x38, Kuro2: 0x38, Sora1: 0x68, Sora2: 0x68, YsX: 0x68)] view: Math.Mat4f,
+    [Offset(Kai: 0xA8, Kuro: 0x78, Kuro2: 0x78, Sora1: 0xA8, Sora2: 0xA8, YsX: 0xA8)] projection: Math.Mat4f,
+
+    /// From top to bottom, in radians.
+    [Offset(Kai: 0x188, Kuro: 0x158, Kuro2: 0x158, Sora1: 0x188, Sora2: 0x188, YsX: 0x1B8)] fov: f32,
+
+    [Offset(Kai: 0x190, Kuro: 0x160, Kuro2: 0x160, Sora1: 0x190, Sora2: 0x190, YsX: 0x1C0)] near: f32,
+    [Offset(Kai: 0x194, Kuro: 0x164, Kuro2: 0x164, Sora1: 0x194, Sora2: 0x194, YsX: 0x1C4)] far: f32,
+    [Offset(Kai: 0x198, Kuro: 0x168, Kuro2: 0x168, Sora1: 0x198, Sora2: 0x198, YsX: 0x1C8)] roll: f32,
+
+    /// Across and up, in halves of the screen.
+    [Offset(Kai: 0x19C, Kuro: 0x16C, Kuro2: 0x16C)] shiftX: f32,
+
+    [Offset(Kai: 0x1A0, Kuro: 0x170, Kuro2: 0x170)] shiftY: f32,
+
+    /// Places it and works out its matrices. Other games' `CameraManager` does.
+    [Only(YsX), At(Sig("E8 ?? ?? ?? ?? 48 8B 07 48 8B 88", Rip))]
+    fn place(dt: f32) void;
+}
+
+/// What a `Camera` is too.
+[Virtual]
+trait CameraMatrices {
+    /// Works them out from its other fields.
+    [Slot(2)] fn update() void;
+}
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct CameraManager {
+    [Offset(0x690)] camera: ?*Camera,
+
+    /// Has controller `index` place the camera, and works out its matrices.
+    [At(
+        Kai: Sig("48 8B C4 55 53 57 48 8D 68 ?? 48 81 EC ?? ?? ?? ?? 0F 29 70 ?? 48 8B F9 0F 29 78"),
+        Kuro: Sig("E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 85 DB", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? F3 0F 10 0F", Rip),
+        Sora1: Sig("E8 ?? ?? ?? ?? 41 0F B6 D4 48 8B 8D", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 48 8B CE E8 ?? ?? ?? ?? 8B 8E", Rip),
+    )]
+    fn apply(dt: f32, index: i32) void;
+}
+
+/// How the camera sees, as the game has it or as it's changed.
+[Component(live), Needs(Wraith.Camera), Label("FDK camera"), Icon("aperture")]
+struct CameraLens {
+    /// How close things can be before they're cut away.
+    [Range(min: 0.001), Step(0.01), Unit(" m")]
+    nearClip: f32,
+
+    /// Slides the picture sideways without turning the camera.
+    [Range(-1, 1), Step(0.01)]
+    shiftAcross: f32,
+
+    /// Slides the picture up or down without tilting the camera.
+    [Range(-1, 1), Step(0.01)]
+    shiftUp: f32,
+}

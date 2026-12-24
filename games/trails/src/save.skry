@@ -1,0 +1,289 @@
+namespace Trails;
+use Wraith;
+
+/// Everything that goes in a save.
+struct Save {
+    /// Every character's, one after another.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Offset(Kai: 0x196EC0, Kuro: 0x9BCEC, Kuro2: 0x1771CC, Sora1: 0x1022F8, Sora2: 0x114598)]
+    roster: [100]Status,
+
+    /// By item id.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Offset(Kai: 0x1BB4C0, Kuro: 0xB7078, Kuro2: 0x196AE8, Sora1: 0x116724, Sora2: 0x128A4C)]
+    inventory: [4096]Slot,
+
+    /// What you have, in ED8 games.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x127708, Cs2: 0x1837EC, Cs3: 0x356630, Cs4: 0x9AA578, Reverie: 0x7B2AF8)]
+    owned: ItemList,
+
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xB6370, Cs2: 0x1082E8, Cs3: 0x20D960, Cs4: 0x83B250, Reverie: 0x5F8110)]
+    items: ?*ItemRows,
+
+    /// The first of every character's, in ED8 games.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x126CF4, Cs2: 0x180D9C, Cs3: 0x3566F0, Cs4: 0x9AA650, Reverie: 0x7B2C4C)]
+    stats: Stats,
+
+    [Offset(Kai: 0x297970, Kuro: 0x190188, Kuro2: 0x270CC8, Sora1: 0x1F38E0, Sora2: 0x20B628, Cs1: 0x1285B8, Cs2: 0x1851C4, Cs3: 0x356680, Cs4: 0x9AA5D8, Reverie: 0x7B2B78), Maps(Wallet.sepith)]
+    sepith: Sepith,
+
+    [Offset(Kai: 0x297990, Kuro: 0x1901A8, Kuro2: 0x270CE8, Sora1: 0x1F3900, Sora2: 0x20B648, Cs1: 0x1285F8, Cs2: 0x185204, Cs3: 0x3566E0, Cs4: 0x9AA638, Reverie: 0x7B2C18), Maps(Wallet.mira)]
+    mira: u32,
+
+    [Only(Kai), Offset(0x297994), Maps(Wallet.gTokens)]
+    gTokens: u32,
+
+    [Only(Kai), Offset(0x297998), Maps(Wallet.medals)]
+    medals: u32,
+
+    [Only(Kai | Kuro | Kuro2), Offset(Kai: 0x2979A0, Kuro: 0x1901B4, Kuro2: 0x270CF8), Maps(Wallet.gourmetPoints)]
+    gourmetPoints: u32,
+
+    /// 4 attack, `support` back them, and the rest wait.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x1276F4, Cs2: 0x18259C, Cs3: 0x34E220, Cs4: 0x9A0F28, Reverie: 0x79CF40)]
+    lineup: Lineup,
+
+    /// A copy of `lineup`'s from its 5th on.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x1276FC, Cs2: 0x1825A4, Cs3: 0x34E230, Cs4: 0x9A0F38, Reverie: 0x79CF50)]
+    support: Lineup,
+
+    /// Each character's flags. Reverie has 2 more lists right after, one for each route.
+    [Only(Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs2: 0x185410, Cs3: 0x35C4F8, Cs4: 0x9B2078, Reverie: 0x7BAC08)]
+    characterFlags: [48]u32,
+
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xB6390, Cs2: 0x108308, Cs3: 0x20D9B8, Cs4: 0x83B298, Reverie: 0x5F8158)]
+    names: ?*NameList,
+
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xB63A4, Cs2: 0x108324, Cs3: 0x20D9F0, Cs4: 0x83B2E0, Reverie: 0x5F81A0)]
+    costumes: ?*CostumeList,
+
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x7BC, Cs2: 0x9C8, Cs3: 0x1CE8, Cs4: 0x1CB8, Reverie: 0x1DA8)]
+    field: ?*FieldMap,
+
+    /// Bit 12 is set while there's no field to put the party on.
+    [Only(Cs1 | Cs2 | Cs4), Offset(Cs1: 0x170C, Cs2: 0x1DA4, Cs4: 0x3A8C)]
+    fieldFlags: u32,
+
+    /// At the back. Only Cold Steel III's and Reverie's puts them on the field too.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Thiscall, At(
+        Cs1: Sig("55 8B EC 56 8D B1 ?? ?? ?? ?? 8B 0E 81 E1 ?? ?? ?? ?? 57 B8 ?? ?? ?? ?? 76 ?? 8B 56 ?? 66 8B 7D"),
+        Cs2: Sig("55 8B EC 53 8B D9 56 8B 93"),
+        Cs3: Sig("48 89 5C 24 08 48 89 74 24 18 57 48 83 EC 20 48 8B B1 E8 1C 00 00"),
+        Cs4: Sig("E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 41 0F B7 D6 E8 ?? ?? ?? ?? 48 8B 05", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 33 DB 0F 1F 40", Rip),
+    )]
+    fn join(id: u16) void;
+
+    /// Takes them off the field too.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Thiscall, At(
+        Cs1: Sig("55 8B EC 83 EC ?? A1 ?? ?? ?? ?? 33 C5 89 45 ?? 8B 81 ?? ?? ?? ?? 53 56 57"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 56 8B 89 ?? ?? ?? ?? E8", Rip),
+        Cs3: Sig("4C 8B DC 53 56 57 48 81 EC ?? ?? ?? ?? 48 8B 05"),
+        Cs4: Sig("E8 ?? ?? ?? ?? 0F 1F 40 ?? 0F 1F 84 00 ?? ?? ?? ?? 4C 8B 0D", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 49 69 CC", Rip),
+    )]
+    fn leave(id: u16) void;
+
+    /// To `support`, which Cold Steel I's `join` doesn't do.
+    [Only(Cs1), Thiscall, At(Sig("55 8B EC 8B 81 ?? ?? ?? ?? 56 8D B1 ?? ?? ?? ?? 25 ?? ?? ?? ?? 40 03 C0 6A"))]
+    fn addSupport(id: u16) void;
+
+    [Thiscall, At(
+        Kai: Sig("E8 ?? ?? ?? ?? 41 8B 47 ?? 41 89 86", Rip),
+        Kuro: Sig("E8 ?? ?? ?? ?? 41 8B 44 24 ?? 89 86", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? 8B 46 ?? 41 89 85", Rip),
+        Sora1: Sig("48 83 EC ?? 44 8B 81 ?? ?? ?? ?? 41 B9"),
+        Sora2: Sig("48 83 EC ?? 44 8B 81 ?? ?? ?? ?? 41 B9"),
+        Cs1: Sig("55 8B EC 8B 0D ?? ?? ?? ?? 8B 81 ?? ?? ?? ?? 03 45"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 5F 89 9E", Rip),
+        Cs3: Sig("4C 8B 05 ?? ?? ?? ?? B8"),
+        Cs4: Sig("E8 ?? ?? ?? ?? EB ?? F3 48 0F 2C 99", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 89 9F ?? ?? ?? ?? EB", Rip),
+    )]
+    fn giveMira(amount: u32) bool;
+
+    /// AddItem, for Sepith and the rest too. They stop at the item's `most`.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+        Kai: Sig("E8 ?? ?? ?? ?? 8B 03 89 44 24", Rip),
+        Kuro: Sig("E8 ?? ?? ?? ?? 8B 03 89 45", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? FF C3 8B 47", Rip),
+        Sora1: Sig("E8 ?? ?? ?? ?? 8B 57 ?? 81 FA", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? FF C7 3B 7E", Rip),
+    )]
+    fn addItem(id: u32, count: u32) bool;
+
+    /// SubItem.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+        Kai: Sig("E8 ?? ?? ?? ?? FF C7 48 8B CB", Rip),
+        Kuro: Sig("E8 ?? ?? ?? ?? 8B 03 3D", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? 8B 03 3D", Rip),
+        Sora1: Sig("E8 ?? ?? ?? ?? 8B 06 48 8B 7C 24", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 8B 06 3D", Rip),
+    )]
+    fn takeItem(id: u32, count: u32) bool;
+
+    /// AddItem, up to the item's `most`. With `checkOnly` it's how many would go in.
+    [Only(Cs3 | Cs4 | Reverie), At(
+        Cs3: Sig("E8 ?? ?? ?? ?? BA ?? ?? ?? ?? 41 FF C7", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? FF C6 8B 8D", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 49 8B D4 E8", Rip),
+    )]
+    fn addTo(id: u16, count: u32, list: ?*ItemList, checkOnly: bool, refresh: bool, unknown: bool) u32;
+
+    /// The same, sorting the list after with `tidy`.
+    [Only(Cs1 | Cs2), Thiscall, At(
+        Cs1: Sig("55 8B EC 6A ?? 68 ?? ?? ?? ?? 64 A1 ?? ?? ?? ?? 50 83 EC ?? A1 ?? ?? ?? ?? 33 C5 89 45 ?? 53 56 57 50 8D 45 ?? 64 A3 ?? ?? ?? ?? 0F B7 5D ?? 8B 7D"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 5B 5E B0", Rip),
+    )]
+    fn addTidyTo(id: u16, count: u32, list: ?*ItemList, tidy: bool, refresh: bool) void;
+
+    /// SubItem. `tidy` drops what's left at 0.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Thiscall, At(
+        Cs1: Sig("55 8B EC 51 53 66 8B 5D ?? 89 4D"),
+        Cs2: Sig("55 8B EC 51 57 66 8B 7D"),
+        Cs3: Sig("E8 ?? ?? ?? ?? 49 83 C6 ?? 48 83 6D", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 8B 44 24 ?? FF C0", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 41 8B 57", Rip),
+    )]
+    fn takeFrom(id: u16, count: i32, list: ?*ItemList, tidy: bool) void;
+
+    /// From `owned`, how these mostly do it.
+    [Only(Cs3 | Cs4), At(
+        Cs3: Sig("E8 ?? ?? ?? ?? 48 83 C6 ?? 4D 2B F7", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 0F B7 C6 0F B7 D6", Rip),
+    )]
+    fn takeOwned(id: u16, count: u16, tidy: bool) void;
+
+    /// What a character gets from a battle, before bonuses.
+    [Only(Cs2 | Cs3), Thiscall, At(
+        Cs2: Sig("E8 ?? ?? ?? ?? 8B 8F ?? ?? ?? ?? 8B F0 E8", Rip),
+        Cs3: Sig("E8 ?? ?? ?? ?? 89 44 24 ?? 49 8B 8E", Rip),
+    )]
+    fn expFor(level: u16, enemies: usize, base: u16) i32;
+
+    /// The same in Cold Steel I.
+    [Only(Cs1), Thiscall, At(Sig("E8 ?? ?? ?? ?? 8B 8E ?? ?? ?? ?? 8B D8 E8 ?? ?? ?? ?? 84 C0", Rip, Follow))]
+    fn expForLevel(level: u16, enemies: usize) i32;
+
+    /// As a dish is first made, which gives its gourmet points.
+    [Only(Kai | Kuro | Kuro2), At(
+        Kai: Sig("E8 ?? ?? ?? ?? BA ?? ?? ?? ?? 49 8B 8C 24", Rip),
+        Kuro: Sig("E8 ?? ?? ?? ?? 49 8B 87 ?? ?? ?? ?? 83 88", Rip),
+        Kuro2: Sig("48 89 5C 24 ?? 57 48 83 EC ?? 8B FA 48 8B D9 E8"),
+    )]
+    fn learnRecipe(recipe: u32) bool;
+}
+
+[At(
+    Kai: Sig("3E 48 8B 1D", Rip),
+    Kuro: Sig("26 48 8B 05", Rip),
+    Kuro2: Sig("48 8B 0D ?? ?? ?? ?? BD", Rip),
+    Sora1: Sig("48 8B 15 ?? ?? ?? ?? 78", Rip),
+    Sora2: Sig("4C 39 35", Rip),
+    Cs1: Sig("26 8B 15", Rip),
+    Cs2: Sig("F3 8B 0D", Rip),
+    Cs3: Sig("48 8B 2D ?? ?? ?? ?? E8", Rip),
+    Cs4: Sig("4C 03 2D", Rip, Section(".text")),
+    Reverie: Sig("3E 4C 8B 15", Rip),
+)]
+static save: ?*Save;
+
+/// How many of an item you have.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Size(4)]
+struct Slot { count: u16 }
+
+/// In ED8 games. The top bit of `count` is a flag.
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
+struct ItemList {
+    [Offset(0x00)] count: u32,
+    [Offset(Cs1 | Cs2: 0x04, Cs3 | Cs4 | Reverie: 0x08)] entries: ?*ItemEntry,
+}
+
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Size(Cs1: 0x24, Cs2 | Cs3 | Cs4: 0x20, Reverie: 0x10)]
+struct ItemEntry {
+    [Offset(0x00)] id: u16,
+    [Offset(Cs1 | Cs2 | Cs3 | Cs4: 0x02, Reverie: 0x04)] count: u16,
+}
+
+/// A character's in the save, in ED8 games.
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Size(Cs1: 0x50, Cs2: 0x40, Cs3 | Cs4: 0x5C, Reverie: 0x50)]
+struct Stats {
+    [Offset(0x00)] hp: u32,
+    [Offset(0x04)] maxHp: u32,
+    [Offset(0x08)] ep: u16,
+    [Offset(0x0A)] maxEp: u16,
+    [Offset(0x0C)] cp: u16,
+    [Offset(0x0E)] maxCp: u16,
+}
+
+// The data tables
+
+/// By id, in ED8 games. Null where there's no such item.
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
+struct ItemRows {
+    [Offset(Cs1: 0x18, Cs2: 0x28, Cs3 | Cs4: 0x58, Reverie: 0x68)] rows: ?*Item,
+}
+
+/// A row of t_item.
+struct Item {
+    /// ED8 games find theirs by it.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Offset(0x00)] id: u32,
+
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2 | Cs4 | Reverie), Offset(Kai | Kuro | Kuro2: 0xC8, Sora1: 0xB8, Sora2: 0xCC, Cs4: 0xCC, Reverie: 0xDC)] most: u16,
+    [Only(Cs1 | Cs2 | Cs3), Offset(Cs1: 0x40, Cs2 | Cs3: 0xBC)] mostByte: u8,
+
+    [Offset(Kai | Kuro | Kuro2: 0xD8, Sora1: 0xC8, Sora2: 0xE0, Cs1: 0x20, Cs2: 0x24, Cs3: 0x28, Cs4: 0x38, Reverie: 0x30)] name: ?*u8,
+
+    /// Which DLC has its files, or 0xFFFF.
+    [Only(Cs1 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x1C, Cs3: 0x26, Cs4: 0x36, Reverie: 0x2E)] dlc: u16,
+}
+
+/// The files FDK games read as they start.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct Tables {
+    [Offset(0x10)] names: ?*TableHolder,
+    [Offset(Kai | Kuro | Kuro2: 0x38, Sora1 | Sora2: 0x40)] items: ?*TableHolder,
+
+    /// t_minigame_fishing. Its rows are `Fish`.
+    [Only(Kai | Kuro2), Offset(0x128)] fishing: ?*TableHolder,
+
+    /// ChrDataParam, where menus put each playable character's portrait.
+    [Only(Sora1 | Sora2), Offset(0xC8)] portraits: ?*TableHolder,
+
+    /// BTResultTable, for the screen after a battle.
+    [Only(Sora1 | Sora2), Offset(Sora1: 0x120, Sora2: 0x138)] results: ?*TableHolder,
+
+    /// Its rows are `Costume`.
+    [Offset(Kai: 0x188, Kuro: 0x140, Kuro2: 0x180, Sora1: 0x130, Sora2: 0x148)] costumes: ?*TableHolder,
+}
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+    Kai: Sig("48 8B 0D ?? ?? ?? ?? BF", Rip),
+    Kuro: Sig("36 48 8B 15", Rip),
+    Kuro2: Sig("36 4C 8B 3D", Rip),
+    Sora1: Sig("F3 48 8B 35", Rip),
+    Sora2: Sig("F3 48 8B 35", Rip),
+)]
+static tables: ?*Tables;
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct TableHolder { [Offset(0x08)] table: ?*Table }
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct Table {
+    [Offset(0x10)] data: ?*u8,
+
+    /// The same as `data`.
+    [Offset(0x18)] start: ?*u8,
+
+    [Offset(0x20)] sections: ?*TableSection,
+
+    /// Which of `sections` has its rows.
+    [Offset(0x28)] section: u32,
+}
+
+/// Where in a table's data the rows are.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Size(0x50)]
+struct TableSection {
+    [Offset(0x44)] offset: u32,
+    [Offset(0x48)] stride: u32,
+    [Offset(0x4C)] count: u32,
+}

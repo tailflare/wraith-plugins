@@ -40,7 +40,7 @@ fn startOf(mem: *const Mem, component: usize, o: usize, vtables: Mem.Range) ?usi
     while (at >= @sizeOf(usize) and o - at < most_before) {
         at -= @sizeOf(usize);
         const v = mem.live(usize, component + at);
-        if (v >= vtables.start and v < vtables.end) return at;
+        if (vtables.contains(v)) return at;
     }
     return null;
 }

@@ -1,0 +1,47 @@
+namespace Zestiria;
+use Wraith;
+
+enum FrameRate {
+    [Label("30")]
+    fps30,
+
+    [Label("60")]
+    fps60,
+}
+
+[Saved] struct Pacing {
+    /// The game is made for 30, so some places may misbehave at 60.
+    [Label("Frame rate"), Order(-1)]
+    rate: FrameRate = fps30,
+
+    /// The game's scenes are timed for 30. Movies always run at it.
+    [Label("In cutscenes")]
+    cutscenes: FrameRate = fps30,
+
+    /// Wraith times the frames, except while loading. The game's own limit is a little late on each.
+    [Label("Even frame pacing")]
+    even: bool = true,
+}
+
+/// How far the game moves on each frame, in sixtieths of a second. Its settings and some events set these.
+[At(Sig("A3 ?? ?? ?? ?? A3 ?? ?? ?? ?? 8B 4F 14", Abs))]
+struct GameStep {
+    [Offset(0x0)] loop: u32,
+    [Offset(0x4)] game: u32,
+}
+
+/// The same for its main loop and its limiter. The main loop's are copied from `GameStep` each frame.
+[At(Sig("8B 91 90 42 00 00 83 C4 08 89 15 ?? ?? ?? ??", Add(9), Abs))]
+struct LoopStep {
+    [Offset(0x0)] update: u32,
+    [Offset(0x14)] queued: u32,
+    [Offset(0x18)] limit: u32,
+}
+
+/// On the render thread, spins till a frame's time has passed since the last present was over.
+[At(Sig("E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 85 C0 74 ?? 8B 08", Rip))]
+static limitFrame: u8;
+
+/// On the main thread, the `Sleep(0)` it calls over and over till the render thread has its last frame.
+[At(Sig("6A ?? FF D6 EB ?? B8"))]
+static spin: u8;

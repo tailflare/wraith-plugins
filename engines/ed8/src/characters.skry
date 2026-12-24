@@ -1,0 +1,171 @@
+namespace Ed8Plugin;
+use Wraith;
+
+/// ObjectBase, anything with a model: characters, what they wear and hold, props.
+struct Object {
+    [Offset(0x00)] calls: ?*ObjectCalls,
+
+    /// Where its name starts, like C_CHR000.
+    [Offset(Cs1: 0x58, Cs2: 0x5C, Cs3: 0xA8, Cs4: 0xB0, Reverie: 0xB8)] name: u8,
+
+    [Offset(Cs1: 0x74, Cs2: 0x78, Cs3: 0xC8, Cs4: 0xD0, Reverie: 0xD8)] model: ?*Model,
+}
+
+/// The table of `Object`.
+[Virtual, Thiscall, At(Class("ObjectBase"))]
+trait ObjectCalls {
+    /// Frees its model. The destructor calls it once this is the object's table.
+    [Slot(1)] fn clear() void;
+}
+
+/// CharWork, which is an `Object` too.
+struct Character {
+    /// Its row in the name table. -1 for none.
+    [Offset(Cs1: 0x394, Cs2: 0x3C4, Cs3: 0x7D8, Cs4: 0x900, Reverie: 0x9E0)] id: i16,
+
+    /// What it wears and holds.
+    [Offset(Cs1: 0x3C8, Cs2: 0x408, Cs3: 0x828, Cs4: 0x960, Reverie: 0xA78)] childCount: u32,
+
+    [Offset(Cs1: 0x3CC, Cs2: 0x40C, Cs3: 0x830, Cs4: 0x968, Reverie: 0xA80)] children: ?*?*Object,
+
+    /// Updates its model.
+    [Only(Cs2), Thiscall, At(Sig("55 8B EC 56 8B F1 F6 86 ?? ?? ?? ?? ?? 75 ?? F3 0F 10 45"))]
+    fn updateModel(dt: f32) void;
+}
+
+/// The table of `Character`.
+[Only(Cs1 | Cs3 | Cs4 | Reverie), Virtual, Thiscall, At(Class("CharWork"))]
+trait CharacterCalls {
+    [Slot(Cs1 | Cs3: 10, Cs4 | Reverie: 18)] fn updateModel(dt: f32) void;
+}
+
+/// The table of what a character wears or holds, which is an `Object` too.
+[Only(Cs3 | Cs4 | Reverie), Virtual, Thiscall, At(Class("EquipObject"))]
+trait EquipCalls {
+    /// Its model's whole update, without `Model.update`.
+    [Slot(Cs3: 8, Cs4 | Reverie: 16)] fn update(dt: f32) void;
+}
+
+/// FDAEController. Counts can have their top bit set, as a flag.
+struct Model {
+    [Offset(Cs1 | Cs2: 0x10, Cs3 | Cs4 | Reverie: 0x20)] root: ?*Node,
+
+    [Offset(Cs1 | Cs2: 0x14, Cs3: 0x38, Cs4 | Reverie: 0x50)] skinCount: u32,
+    [Offset(Cs1 | Cs2: 0x18, Cs3: 0x40, Cs4 | Reverie: 0x58)] skins: ?*?*Skin,
+
+    /// Where other models hang off it.
+    [Offset(Cs1 | Cs2: 0x2C, Cs3: 0x88, Cs4 | Reverie: 0xA0)] pointCount: u32,
+
+    [Offset(Cs1 | Cs2: 0x30, Cs3: 0x90, Cs4 | Reverie: 0xA8)] points: ?*?*AttachPoint,
+
+    /// Animates it, moves its hair and such, and places what's on it.
+    [Thiscall, At(
+        Cs1: Sig("55 8B EC 83 EC ?? 53 56 8B D9 E8"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 8B 45 ?? 43 83 C6", Rip),
+        Cs3: Sig("F3 0F 11 4C 24 ?? 53 55"),
+        Cs4: Sig("E8 ?? ?? ?? ?? FF C3 41 3B 9E", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 80 BD ?? ?? ?? ?? ?? 41 0F 28 C7", Rip),
+    )]
+    fn update(dt: f32) void;
+}
+
+/// A mesh with joints.
+struct Skin {
+    [Offset(0x00)] skeleton: ?*Skeleton,
+
+    /// Its node's `world`.
+    [Offset(Cs1 | Cs2: 0x04, Cs3 | Cs4 | Reverie: 0x08)] world: ?*u8,
+
+    /// Each joint's, under its parent.
+    [Offset(Cs1 | Cs2: 0x0C, Cs3 | Cs4 | Reverie: 0x18)] locals: ?*Math.Mat4f,
+}
+
+struct Skeleton {
+    [Offset(Cs1 | Cs2: 0x18, Cs3 | Cs4 | Reverie: 0x30)] jointCount: u32,
+
+    /// Each with its lowest bit as a flag.
+    [Offset(Cs1 | Cs2: 0x24, Cs3 | Cs4 | Reverie: 0x48)] names: ?*?*u8,
+
+    /// -1 for none.
+    [Offset(Cs1 | Cs2: 0x2C, Cs3 | Cs4 | Reverie: 0x58)] parents: ?*i32,
+}
+
+/// A part of a model. Its top ones are the root and those beside it.
+struct Node {
+    [Offset(0x00)] sibling: ?*Node,
+    [Offset(Cs1 | Cs2: 0x04, Cs3 | Cs4 | Reverie: 0x08)] parent: ?*Node,
+
+    /// Its first.
+    [Offset(Cs1 | Cs2: 0x08, Cs3 | Cs4 | Reverie: 0x10)] child: ?*Node,
+
+    /// Worked out from the locals. Null when nothing uses it, like a camera or light in the model's file.
+    [Offset(Cs1 | Cs2: 0x0C, Cs3 | Cs4 | Reverie: 0x18)] world: ?*u8,
+
+    [Offset(Cs1 | Cs2: 0x10, Cs3 | Cs4 | Reverie: 0x20)] local: Math.Mat4f,
+
+    /// With its lowest bit as a flag.
+    [Offset(Cs1 | Cs2: 0x50, Cs3 | Cs4 | Reverie: 0x60)] name: ?*u8,
+
+    /// Works out the worlds of it, those beside it and all under them.
+    [Cdecl, At(
+        Cs1: Sig("55 8B EC 83 EC ?? 56 8B 75 ?? 57 8B 7D ?? 8D 46 ?? 50 8D 4D ?? 51 8B CF E8 ?? ?? ?? ?? 8B 4E"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 83 C4 ?? 8B 06 5E", Rip),
+        Cs3: Sig("E8 ?? ?? ?? ?? 48 8B CE E8 ?? ?? ?? ?? 40 38 AE", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 48 8B 0B 48 8B 9C 24", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 40 84 FF 74 ?? 48 8B 8B", Rip),
+    )]
+    fn updateWorlds(under: *Math.Mat4f) void;
+}
+
+/// Where another model's node hangs, on a joint or a node of this one.
+struct AttachPoint {
+    /// When it isn't on a joint.
+    [Offset(0x00)] node: ?*Node,
+
+    [Offset(Cs1 | Cs2: 0x04, Cs3 | Cs4 | Reverie: 0x08)] skin: ?*Skin,
+    [Offset(Cs1 | Cs2: 0x08, Cs3 | Cs4 | Reverie: 0x10)] joint: u32,
+
+    /// The other model's node.
+    [Offset(Cs1 | Cs2: 0x14, Cs3 | Cs4 | Reverie: 0x28)] target: ?*Node,
+
+    /// From the joint.
+    [Offset(Cs1 | Cs2: 0x18, Cs3 | Cs4 | Reverie: 0x30)] offset: Math.Mat4f,
+}
+
+/// t_name.
+struct NameTable {
+    [Offset(Cs1: 0x10, Cs2: 0x20, Cs3 | Cs4 | Reverie: 0x38)] count: u32,
+    [Offset(Cs1: 0x14, Cs2: 0x24, Cs3 | Cs4 | Reverie: 0x40)] rows: ?*NameRow,
+}
+
+[Size(Cs1: 0x1C, Cs2: 0x34, Cs3 | Cs4 | Reverie: 0x50)]
+struct NameRow {
+    [Offset(0x00)] id: i16,
+
+    /// With its lowest bit as a flag.
+    [Offset(Cs1 | Cs2: 0x04, Cs3 | Cs4 | Reverie: 0x08)] name: ?*u8,
+}
+
+// What says who something is, to know it in the next object the game makes. Addresses are only compared
+
+/// Which character it is.
+[Component(cached), Hidden]
+struct Who {
+    /// Its row in the name table.
+    id: i16,
+}
+
+/// What it's on.
+[Component(cached), Hidden]
+struct Worn {
+    by: EntityId,
+
+    /// A hash of its object's name.
+    name: u64,
+
+    /// Where it hangs, or 0.
+    point: u64,
+
+    /// What `point` places.
+    target: u64,
+}

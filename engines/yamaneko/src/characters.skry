@@ -1,0 +1,137 @@
+namespace YamanekoPlugin;
+use Wraith;
+
+/// CBasicObj: anyone on the map, and its props.
+struct Object {
+    /// Its name in scripts, like ADOL.
+    [Offset(0x18)] id: [16]u8,
+
+    [Offset(Ys8: 0x790, Ys9: 0x950, Nayuta: 0x458)] model: ?*Model,
+
+    /// How much of it is seen, 0 to 1.
+    [Offset(Ys8: 0xCDC, Ys9: 0x188C)] opacity: f32,
+
+    /// Animates its model and places it on `base`.
+    [Only(Ys9), At(Sig("E8 ?? ?? ?? ?? 44 8B CE F3 0F 10 25", Rip))]
+    fn updateModel(base: ?*Math.Mat4f, a: u64, b: u64, c: i32) u64;
+}
+
+/// Its table.
+[Only(Ys8 | Nayuta), Virtual, At(Class("CBasicObj"))]
+trait ObjectCalls {
+    /// Its update in Ys VIII, and only placing its model in Nayuta.
+    [Slot(Ys8: 4, Nayuta: 3)] fn update() u64;
+}
+
+/// A party member's table.
+[Only(Ys8 | Ys9), Virtual, At(Class("CPlayer"))]
+trait PlayerCalls {
+    /// Fades it out while it's in the way of the camera, and back in.
+    [Slot(Ys8: 33, Ys9: 46)] fn fadeForCamera() u64;
+}
+
+/// A bone, mesh or locator.
+struct Node {
+    /// In the world.
+    [Offset(Ys8: 0x40, Ys9 | Nayuta: 0x80)] world: Math.Mat4f,
+
+    [Offset(Ys8: 0xC0, Ys9 | Nayuta: 0x100)] name: [40]u8,
+
+    [Offset(Ys8: 0x14C, Ys9: 0x390, Nayuta: 0x370)] flags: NodeFlags,
+
+    /// What it moves, if it has a mesh.
+    [Offset(Ys8: 0x448, Ys9: 0x6B8, Nayuta: 0x668)] skin: ?*Skin,
+
+    [Offset(Ys8: 0x4A8, Ys9: 0x718, Nayuta: 0x6E0)] parent: ?*Node,
+
+    /// Works out its mesh's bones from where they are.
+    [At(
+        Ys8: Sig("E8 ?? ?? ?? ?? 4D 8B C5 49 8B D6", Rip),
+        Ys9: Sig("E8 ?? ?? ?? ?? EB ?? 4C 8B 65", Rip),
+        Nayuta: Sig("48 8B C4 48 89 48 ?? 53 55"),
+    )]
+    fn updateSkin(context: *SkinContext) u64;
+}
+
+bitfield NodeFlags: u32 {
+    [Bit(0)] placed: bool,
+
+    /// Not placed or drawn, like a mouth on the map.
+    [Bit(13)] leftOut: bool,
+}
+
+/// The game's drawing.
+struct Graphics {
+    /// Meshes move with their bones while it isn't 0.
+    [Offset(Ys8: 0x280, Ys9 | Nayuta: 0x268)] skins: i32,
+}
+
+[At(
+    Ys8: Sig("48 8B 05 ?? ?? ?? ?? FE 88", Rip),
+    Ys9: Sig("48 8B 05 ?? ?? ?? ?? 39 B0 68 02 00 00 74 ?? 41 0F B6 C7", Rip),
+    Nayuta: Sig("48 8B 05 ?? ?? ?? ?? 39 B0 68 02 00 00 74 ?? 48 8B 45", Rip),
+)]
+static graphics: ?*Graphics;
+
+struct Skin {
+    [Offset(Ys8 | Ys9: 0x70, Nayuta: 0x60)] isOff: bool,
+    [Offset(Ys8 | Ys9: 0x78, Nayuta: 0x68)] boneCount: u16,
+}
+
+/// What a model's placed with.
+struct SkinContext {
+    base: ?*Math.Mat4f,
+    view: ?*Math.Mat4f,
+    a: u64,
+    isOfModel: bool,
+
+    /// Only in Ys.
+    isWhole: bool,
+
+    model: ?*Model,
+    rest: [4]u64,
+}
+
+/// Its own root node, then all its nodes, flat.
+struct Model {
+    /// Its file, like c0005.
+    [Offset(Ys8: 0xEC, Ys9: 0x144, Nayuta: 0x12C)] file: [16]u8,
+
+    [Offset(Ys8: 0x140, Ys9: 0x384, Nayuta: 0x364)] nodeCount: i32,
+    [Offset(Ys8: 0x4D0, Ys9: 0x740, Nayuta: 0x708)] nodes: ?*?*Node,
+
+    /// Places the nodes that aren't yet, from how they're animated.
+    [Only(Ys8 | Ys9), At(
+        Ys8: Sig("E8 ?? ?? ?? ?? 41 B1 ?? 49 8B 95", Rip),
+        Ys9: Sig("4C 8B DC 53 55 41 57"),
+    )]
+    fn place(base: ?*Math.Mat4f, view: ?*Math.Mat4f, a: u64, b: i32) i32;
+
+    /// The same, animating it too. Places all of them again unless `keep` is set.
+    [Only(Nayuta), At(Sig("E8 ?? ?? ?? ?? 41 83 7F", Rip))]
+    fn animate(base: ?*Math.Mat4f, view: ?*Math.Mat4f, a: u64, time: f32, b: u64, keep: i32) u64;
+
+    /// Its destructor.
+    [At(
+        Ys8: Sig("E8 ?? ?? ?? ?? 90 49 8B 0F", Rip),
+        Ys9: Sig("E8 ?? ?? ?? ?? 48 63 8C BB", Rip),
+        Nayuta: Sig("48 8B C4 89 50 ?? 55 41 54"),
+    )]
+    fn free(whole: i32) u64;
+}
+
+// What says who a model is, to know them in the next one the game makes
+
+/// Whose model it is.
+[Component(cached), Hidden]
+struct Who {
+    /// In scripts, with 0s after it.
+    name: [16]u8,
+
+    /// Its `Object`, only to compare.
+    object: u64,
+}
+
+/// All its bones, with those the game leaves out, so edits last till they're back.
+[Component(cached), Hidden]
+struct SkeletonParts { all: []const PartId }

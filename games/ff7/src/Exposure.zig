@@ -1,9 +1,9 @@
 //! Exposure as stops brighter or darker than the game has it, as its own differs by scene. Game thread only.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const FF7 = @import("ff7").FF7;
 const skry = @import("skry").skry;
-const memory = @import("memory.zig");
 
 const Change = struct {
     /// The game's bias, and what it's been set to.
@@ -21,7 +21,7 @@ const Higher = enum { brighter, darker };
 var changed: std.AutoHashMapUnmanaged(*f32, Change) = .empty;
 
 pub fn stop() void {
-    changed.deinit(memory.allocator);
+    changed.deinit(sdk.allocator);
     changed = .empty;
 }
 
@@ -57,7 +57,7 @@ fn Of(comptime Settings: type, comptime field: []const u8, comptime higher: High
         }
 
         fn set(s: *Settings, to: f32) void {
-            brighten(memory.allocator, at(s) orelse return, higher, to);
+            brighten(sdk.allocator, at(s) orelse return, higher, to);
         }
     };
 }

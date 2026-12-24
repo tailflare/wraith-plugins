@@ -1,5 +1,4 @@
---- What an imported file calls, as the importer writes it: `cheatTable.open`, `on`, `off`, `assemble`, `disassemble`
---- and `close`.
+--- What an imported file calls: `cheatTable.open`, `on`, `off`, `assemble`, `disassemble` and `close`.
 
 local addresses = require("./addresses")
 local assembler = require("./assembler")

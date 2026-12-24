@@ -1,7 +1,7 @@
-//! The game's streamed textures: 18 Granite tile sets, as `granite/2k/gts/3/3.gts` and again in `4k`. All are packed, so only their names are needed.
+//! The game's 18 Granite tile sets, like `granite/2k/gts/3/3.gts`, each again in `4k`. All are packed, so only their names are needed.
 
 const std = @import("std");
-const memory = @import("memory.zig");
+const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const Granite = @import("granite").Granite;
 const Assets = @import("Assets.zig");
@@ -15,7 +15,7 @@ tasks: W.Tasks = .none,
 granite: Granite.TileSets = .none,
 shown: Skry.Owned = .none,
 
-const a = memory.allocator;
+const a = sdk.allocator;
 
 /// More than there are of each.
 const most_sets = 64;
@@ -24,19 +24,19 @@ pub fn start(t: *Tiles, given: W.Api) void {
     t.tasks = given.tasks();
     t.granite = given.plugins().get(Granite.TileSets);
     if (t.granite.table == null) return;
-    t.shown = t.granite.show(.folder, .from(read));
+    t.shown = t.granite.show(.folder, .from(open));
 }
 
 pub fn stop(t: *Tiles) void {
-    if (t.shown.table != null) t.shown.drop();
+    t.shown.drop();
     t.* = .{};
 }
 
 /// A file by its path, as the game hashes it.
-fn read(path: []const u8, offset: u64, into: []u8) Granite.TileError.Error!u64 {
+fn open(path: []const u8) Granite.TileError.Error!W.ByteReader {
     const lower = std.ascii.allocLowerString(a, path) catch return Assets.noMemory();
     defer a.free(lower);
-    return Assets.readOne(&[_]W.AssetId{.{ .kind = .hash, .scope = .empty, .text = .empty, .value = Assets.hashOf(lower) }}, offset, into);
+    return Assets.openOne(&[_]W.AssetId{.{ .kind = .hash, .scope = .empty, .text = .empty, .value = Assets.hashOf(lower) }});
 }
 
 /// Names each texture file, in `arena`. Runs as a task, and stops early if cancelled.
@@ -66,7 +66,7 @@ const Naming = struct {
     names: []const []const u8 = &.{},
 
     fn run(n: *Naming) void {
-        const set = n.granite.open(.init(n, readSet)) catch return;
+        const set = n.granite.open(.init(n, openIn)) catch return;
         defer set.drop();
         const files = set.files();
         const names = n.arena.alloc([]const u8, files.len) catch return;
@@ -78,10 +78,10 @@ const Naming = struct {
         n.names = names;
     }
 
-    fn readSet(n: *Naming, file: []const u8, offset: u64, into: []u8) Granite.TileError.Error!u64 {
-        if (file.len == 0) return read(n.path, offset, into);
+    fn openIn(n: *Naming, file: []const u8) Granite.TileError.Error!W.ByteReader {
+        if (file.len == 0) return open(n.path);
         const path = std.fmt.allocPrint(a, "{s}/{s}", .{ n.folder, file }) catch return Assets.noMemory();
         defer a.free(path);
-        return read(path, offset, into);
+        return open(path);
     }
 };

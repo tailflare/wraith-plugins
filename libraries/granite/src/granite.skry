@@ -50,9 +50,9 @@ enum TileLayout {
 
 /// Graphine's Granite texture streaming, used by Unreal and other games. Game plugins `get` this and give it their files.
 trait TileSets {
-    /// `read` fills `into` from `offset` in page file `file`, or the `.gts` if empty, and returns the bytes read. Called from any thread, several at once, until the result is dropped.
-    fn open(read: fn(file: string, offset: u64, into: []u8) TileError!u64) TileError!TileSet;
+    /// `open` opens page file `file`, or the `.gts` if empty. Called from any thread, until the result is dropped.
+    fn open(open: fn(file: string) TileError!ByteReader) TileError!TileSet;
 
-    /// Shows the game's tile sets as assets. `read` reads a game file by path. Dropping it stops.
-    fn show(layout: TileLayout, read: fn(path: string, offset: u64, into: []u8) TileError!u64) ?Skry.Owned;
+    /// Shows the game's tile sets as assets. `open` opens a game file by path. Dropping it stops.
+    fn show(layout: TileLayout, open: fn(path: string) TileError!ByteReader) ?Skry.Owned;
 }

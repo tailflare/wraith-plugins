@@ -1,0 +1,50 @@
+namespace GranblueRelink;
+use Wraith;
+
+// What the plugin has to know about each actor, as `Scene.entityData`
+
+/// The joints its `Skeleton` was read from.
+struct Joints {
+    first: ?*Node = null,
+    count: u32 = 0,
+
+    /// Which joint each bone is. Empty if they're in the same order.
+    order: []const u32 = {},
+
+    bones: []const PartId = {},
+}
+
+/// What it's attached to, as last looked at.
+struct Link {
+    actor: *Actor,
+
+    /// False until it has a behavior, which says whether it can be attached.
+    isKnown: bool = false,
+
+    over: ?EntityId = null,
+
+    /// The joint of `over` it's attached to.
+    joint: ?u32 = null,
+
+    /// Which of `over`'s joints each of its own copies, or `Parents.none`.
+    copies: []u32 = {},
+
+    /// The first joints of both, when that was worked out.
+    its: ?*Node = null,
+
+    theirs: ?*Node = null,
+    tries: u8 = 0,
+}
+
+/// Its own speed.
+struct Pace {
+    speed: f32,
+
+    /// Null until it's found among the actors, as an entity can be anything.
+    actor: ?*Actor = null,
+
+    /// The game's rate, and ours. Null while the game's is used.
+    was: f32 = 1,
+
+    now: ?f32 = null,
+}

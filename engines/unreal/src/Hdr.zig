@@ -1,6 +1,6 @@
-//! Tells Wraith whether the game draws HDR, from its settings. Ported from wraith1's.
+//! Tells Wraith whether the game draws HDR, from its settings.
 
-const log = @import("log.zig");
+const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const U = @import("unrealplugin").UnrealPlugin;
 const W = wraith.Wraith;
@@ -18,7 +18,7 @@ var told: ?bool = null;
 /// After the loop's started.
 pub fn start(given: W.Api) void {
     if (U.GameUserSettings.GetGameUserSettings_find() == null or U.GameUserSettings.IsHDREnabled_find() == null)
-        return log.write(.info, "Unreal's IsHDREnabled isn't there, so Wraith goes by the swap chain for HDR", .{});
+        return sdk.log.write(.info, "Unreal's IsHDREnabled isn't there, so Wraith goes by the swap chain for HDR", .{});
     api = given;
     graphics = given.graphics();
 }
@@ -26,14 +26,12 @@ pub fn start(given: W.Api) void {
 /// Before the loop stops, on the game thread, as it asks there.
 pub fn stop() void {
     if (api.table == null) return;
-    var nothing: u8 = 0;
-    api.tasks().within(W.Update, .after, .init(&nothing, leave)) catch leave(&nothing);
+    api.tasks().within(W.Update, .after, .from(leave)) catch leave();
     api = .none;
 }
 
-fn leave(_: *u8) void {
-    if (hinted.table != null) hinted.drop();
-    hinted = .none;
+fn leave() void {
+    sdk.drop(&hinted);
     told = null;
     graphics = .none;
 }
@@ -46,7 +44,7 @@ pub fn step() void {
     if (told == on) return;
     told = on;
     const now = graphics.hint(if (on) .hdr10 else .srgb);
-    if (hinted.table != null) hinted.drop();
+    sdk.drop(&hinted);
     hinted = now;
-    log.write(.info, "The game's HDR is {s}", .{if (on) "on" else "off"});
+    sdk.log.write(.info, "The game's HDR is {s}", .{if (on) "on" else "off"});
 }

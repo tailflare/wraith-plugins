@@ -1,0 +1,107 @@
+namespace Trails;
+use Wraith;
+
+/// A character's level, HP and the rest, in battle or the save.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Size(Kai: 0x4E4, Kuro: 0x3E8, Kuro2: 0x46C, Sora1: 0x298, Sora2: 0x2A0)]
+struct Status {
+    [Offset(0x00)] id: u32,
+    [Offset(0x0C)] hp: i32,
+    [Offset(0x10)] maxHp: i32,
+    [Offset(Kai: 0x18, Kuro | Kuro2 | Sora1 | Sora2: 0x14)] ep: i32,
+    [Offset(Kai: 0x1C, Kuro | Kuro2 | Sora1 | Sora2: 0x18)] maxEp: i32,
+    [Offset(Kai: 0x20, Kuro | Kuro2 | Sora1 | Sora2: 0x1C)] cp: i32,
+    [Offset(Kai: 0x24, Kuro | Kuro2 | Sora1 | Sora2: 0x20)] maxCp: i32,
+
+    /// Sky 2nd's party fights as the save's own.
+    [Only(Kai | Kuro | Kuro2 | Sora1), Offset(Kai: 0x358, Kuro: 0x260, Kuro2: 0x2E0, Sora1: 0x250)] side: Side,
+
+    /// All damage goes through it, clamped to the limits.
+    [At(
+        Kai: Sig("E8 ?? ?? ?? ?? 45 85 F6 79", Rip),
+        Kuro: Sig("45 8B D8 4C 8B D1"),
+        Kuro2: Sig("45 8B D8 4C 8B D1"),
+        Sora1: Sig("E8 ?? ?? ?? ?? 44 8B C7 BA", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 44 8B C7 BA", Rip),
+    )]
+    fn change(what: Change, by: i32) void;
+}
+
+enum Side: u32 { party = 1 }
+
+enum Change: u32 {
+    /// Only Sky 2nd's battles use it.
+    setHp = 7,
+
+    addHp = 8,
+}
+
+/// Someone in a battle, in ED8 games.
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
+struct Fighter {
+    [Offset(Cs1: 0x1C8, Cs2: 0x27C, Cs3: 0x360, Cs4: 0x3A8, Reverie: 0x420)] flags: FighterFlags,
+    [Offset(Cs1: 0x1CC, Cs2: 0x280, Cs3: 0x364, Cs4: 0x3AC, Reverie: 0x424)] hp: i32,
+
+    /// Negative heals.
+    [Thiscall, At(
+        Cs1: Sig("55 8B EC 56 8B F1 F7 86 ?? ?? ?? ?? ?? ?? ?? ?? 74 ?? 0F B7 86 ?? ?? ?? ?? 8B 4E ?? 50 E8 ?? ?? ?? ?? 85 C0 74 ?? F7 80 ?? ?? ?? ?? ?? ?? ?? ?? 8B F0 75 ?? 8B 86"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 6A ?? 53 8B CF", Rip),
+        Cs3: Sig("E8 ?? ?? ?? ?? 49 8B 5E ?? E8", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 45 84 E5", Rip),
+        Reverie: Sig("40 55 56 41 56 48 8B EC 48 81 EC"),
+    )]
+    fn damage(amount: i32) u64;
+}
+
+bitfield FighterFlags: u32 { [Bit(0)] enemy: bool }
+
+/// The screen after a battle, in FDK games.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+opaque ResultMenu {
+    /// What a character gets.
+    [At(
+        Kai: Str("ed9::battle::ResultMenu::CalcGetExp", Function),
+        Kuro: Str("ed9::battle::ResultMenu::CalcGetExp", Function),
+        Kuro2: Str("ed9::battle::ResultMenu::CalcGetExp", Function),
+        Sora1: Sig("E8 ?? ?? ?? ?? 8B D8 89 45", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 8B D8 89 45", Rip),
+    )]
+    fn expFor(who: usize, label: usize) i32;
+
+    /// What their hollow core gets.
+    [Only(Kai | Kuro | Kuro2), At(Str("ed9::battle::ResultMenu::CalcGetHollowCoreExp", Function))]
+    fn hollowCoreExpFor(who: usize) i32;
+}
+
+/// BattleProc, which runs ED8 games' battles.
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
+struct BattleProc {
+    /// 0 outside a battle. Cold Steel I and II only make one for a battle.
+    [Only(Cs3 | Cs4 | Reverie), Offset(Cs3 | Cs4: 0x0C, Reverie: 0x14)] state: u32,
+}
+
+/// ed9::battle::Manager, which runs FDK games' battles.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct BattleManager {
+    /// Set in a turn battle.
+    [Offset(Kai: 0x3B98, Kuro: 0x3638, Kuro2: 0x3AB8, Sora1: 0x2D24, Sora2: 0x2D30)] isInBattle: bool,
+}
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+    Kai: Sig("48 8B 2D ?? ?? ?? ?? E8", Rip),
+    Kuro: Sig("48 8B 1D ?? ?? ?? ?? 75", Rip),
+    Kuro2: Sig("64 48 8B 2D", Rip),
+    Sora1: Sig("4C 8B 25 ?? ?? ?? ?? B8", Rip),
+    Sora2: Sig("64 48 8B 15", Rip),
+)]
+static battles: ?*BattleManager;
+
+/// A battle in Cold Steel IV and Reverie.
+[Only(Cs4 | Reverie)]
+opaque Battle {
+    /// Gives everyone what they earned, times `rate`.
+    [At(
+        Cs4: Sig("40 55 41 56 48 83 EC ?? 33 ED"),
+        Reverie: Sig("48 8B C4 48 89 48 ?? 41 54"),
+    )]
+    fn giveExp(rate: f32) void;
+}

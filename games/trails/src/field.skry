@@ -1,0 +1,98 @@
+namespace Trails;
+use Wraith;
+
+/// An enemy on the field, in FDK games. It goes after the party once it notices them.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct FieldEnemy {
+    [Offset(Kai: 0x4708, Kuro: 0xA8, Kuro2: 0xB0, Sora1: 0x120, Sora2: 0x138)] senses: [4]Sense,
+
+    /// Which of `senses` is in use.
+    [Offset(Kai: 0x473C, Kuro: 0xD8, Kuro2: 0xE0, Sora1: 0x150, Sora2: 0x168)] sense: i32,
+
+    /// Each frame. It notices the party at the end.
+    [Only(Kai), At(Sig("40 53 48 83 EC ?? 48 8B D9 48 8B 49 ?? E8 ?? ?? ?? ?? 84 C0 0F 84"))]
+    fn update() void;
+
+    /// Only its senses, in the others.
+    [Only(Kuro | Kuro2 | Sora1 | Sora2), At(
+        Kuro: Sig("E8 ?? ?? ?? ?? 80 7B ?? ?? 48 8B 7C 24", Rip),
+        Kuro2: Sig("E9 ?? ?? ?? ?? 48 8B 41 ?? 48 8B 89", Rip),
+        Sora1: Sig("48 89 5C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 48 63 81 50 01 00 00 48 8B D9 89 81 54 01 00 00 0F 29 74 24 ?? 0F 28 F1 48 8D 3C 40 44 8B 84 B9 20 01 00 00 48 8D 34 B9 44 39 84 B9 24 01 00 00 74 ?? 33 C0 89 81 68 01 00 00 44 8B 84 B9 24 01 00 00 44 89 84 B9 20 01 00 00 89 86 28 01 00 00 8B 91 6C 01 00 00 44 3B C2 74 ?? 48 8B 81 58 01 00 00 48 85 C0 74 ?? 48 8B 49 08"),
+        Sora2: Sig("48 89 5C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? 48 63 81 68 01 00 00 48 8B D9 89 81 6C 01 00 00"),
+    )]
+    fn updateSenses(dt: f32) void;
+}
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct Sense {
+    kind: u32,
+    state: SenseState,
+    extra: u32,
+}
+
+enum SenseState: u32 {
+    wary = 1,
+    noticed = 2,
+
+    /// Sky's chasing and attacking are from this one to the next.
+    skyChase = 0xE,
+
+    skyAttack = 0x12,
+}
+
+/// Where the line's landed.
+[Only(Kai | Kuro2)]
+opaque FishingSpot {
+    /// Rolls what bites, as its item id, and how big it is. 0 is nothing.
+    [At(
+        Kai: Sig("E8 ?? ?? ?? ?? 44 8B E0 89 86", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? 44 8B D0 89 87", Rip),
+    )]
+    fn roll(size: ?*f32) u32;
+}
+
+/// A row of t_minigame_fishing.
+[Only(Kai | Kuro2)]
+struct Fish {
+    /// Its item's.
+    [Offset(0x00)] id: u16,
+
+    /// In cm, as is the next.
+    [Offset(0x88)] biggest: f32,
+
+    [Offset(0x8C)] smallest: f32,
+}
+
+/// Runs the scripts, in FDK games.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct Scripts {
+    [Offset(Kai: 0x12110, Kuro: 0x11108, Kuro2: 0x11110, Sora1 | Sora2: 0x11100)] variables: Variables,
+}
+
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+    Kai: Sig("48 8B 1D ?? ?? ?? ?? B8", Rip),
+    Kuro: Sig("2E 48 8B 05", Rip),
+    Kuro2: Sig("64 4C 8B 35", Rip),
+    Sora1: Sig("4C 03 15", Rip),
+    Sora2: Sig("4C 03 15", Rip),
+)]
+static scripts: ?*Scripts;
+
+/// What scripts remember between them.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct Variables {
+    [Only(Kai | Kuro | Kuro2), Offset(0x38), Maps(Story.law, read: fromScript, write: toScript)] law: ScriptValue,
+    [Only(Kai | Kuro | Kuro2), Offset(0x3C), Maps(Story.gray, read: fromScript, write: toScript)] gray: ScriptValue,
+    [Only(Kai | Kuro | Kuro2), Offset(0x40), Maps(Story.chaos, read: fromScript, write: toScript)] chaos: ScriptValue,
+    [Only(Kai | Kuro2), Offset(0x44), Maps(Story.connect, read: fromScript, write: toScript)] connect: ScriptValue,
+    [Only(Kuro), Offset(0x44), Maps(Story.freeTime, read: fromScript, write: toScript)] freeTime: ScriptValue,
+    [Only(Sora1 | Sora2), Offset(0x48), Maps(Story.bracerPoints, read: fromScript, write: toScript)] bracerPoints: ScriptValue,
+    [Only(Kai | Kuro | Kuro2), Offset(0x68), Maps(Story.sp, read: fromScript, write: toScript)] sp: ScriptValue,
+}
+
+/// 1 in the top two bits is a whole number in the rest, and 0 is nothing yet.
+type ScriptValue: u32;
+
+fn fromScript(value: ScriptValue) ?i32;
+
+fn toScript(number: i32) ScriptValue;

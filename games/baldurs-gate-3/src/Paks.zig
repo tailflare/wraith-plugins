@@ -1,6 +1,7 @@
-//! Finds which pak or loose file the game uses for a path. When several have it, like patches, the first one the game checks wins.
+//! Finds which pak or loose file the game uses for a path. Several can have it, like patches, and the first it checks wins.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Pak = @import("Pak.zig");
 
 const Paks = @This();
@@ -15,7 +16,7 @@ sources: std.ArrayList(Source) = .empty,
 /// By `keyOf` its path.
 files: std.hash_map.Auto(u64, File) = .empty,
 
-const io = @import("io.zig").io;
+const io = sdk.io;
 
 const Source = struct {
     /// The pak, or the folder loose files are in, with a slash on its end.

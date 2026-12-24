@@ -1,11 +1,15 @@
-//! `UAnimInstance::PostEvaluateAnimation`, for Unreals like 4.18, found by its caller. Ported from wraith1's.
+//! `UAnimInstance::PostEvaluateAnimation`, for Unreals like 4.18, found by its caller.
 
 const std = @import("std");
+const Natives = @import("Natives.zig");
 const Reflection = @import("Reflection.zig");
 const P = @import("Mem.zig").ptr_size;
 
 /// Components have a few hundred virtuals.
 const most_slots = 0x300;
+
+/// The least code read of a function, if it ends with its memory.
+const least_code = 0x80;
 
 /// Calls looked into for the flip, when it isn't inlined.
 const most_supers = 3;
@@ -15,33 +19,13 @@ pub fn find(ue: *const Reflection, component: usize, anim_at: usize) ?usize {
     const vtable = ue.mem.ptr(component) orelse return null;
     var code: [0x400]u8 = undefined;
     for (0..most_slots) |i| {
-        const f = follow(ue, ue.mem.read(usize, vtable + i * P) orelse return null) orelse continue;
-        const len = readCode(ue, f, &code) orelse continue;
-        const c = code[0..len];
+        const f = Natives.past(ue, ue.mem.read(usize, vtable + i * P) orelse return null) orelse continue;
+        const c = Natives.read(ue, f, &code, least_code) orelse continue;
         const call = callOnInstance(c, anim_at) orelse continue;
         if (!flips(c[0..call.at]) and !superFlips(ue, f, c[0..call.at])) continue;
-        return absolute(f, call.at, call.rel);
+        return Natives.targetOf(f + call.at, call.rel);
     }
     return null;
-}
-
-/// Past a jump, which some builds go through first.
-fn follow(ue: *const Reflection, f: usize) ?usize {
-    if (ue.mem.read(u8, f) != 0xE9) return f;
-    return absolute(f, 0, ue.mem.read(i32, f + 1) orelse return null);
-}
-
-fn readCode(ue: *const Reflection, at: usize, buf: []u8) ?usize {
-    var len = buf.len;
-    while (len >= 0x80) : (len /= 2) {
-        if (ue.mem.bytes(at, buf[0..len])) return len;
-    }
-    return null;
-}
-
-/// Where a `call rel32` at `at` in code starting at `f` goes.
-fn absolute(f: usize, at: usize, rel: i32) usize {
-    return @intCast(@as(isize, @intCast(f + at + 5)) + rel);
 }
 
 const Call = struct { at: usize, rel: i32 };
@@ -95,9 +79,8 @@ fn superFlips(ue: *const Reflection, f: usize, code: []const u8) bool {
     while (i + 5 <= code.len and seen < most_supers) : (i += 1) {
         if (code[i] != 0xE8) continue;
         seen += 1;
-        const target = follow(ue, absolute(f, i, std.mem.readInt(i32, code[i + 1 ..][0..4], .little))) orelse continue;
-        const len = readCode(ue, target, &buf) orelse continue;
-        if (flips(buf[0..len])) return true;
+        const target = Natives.past(ue, Natives.targetOf(f + i, std.mem.readInt(i32, code[i + 1 ..][0..4], .little))) orelse continue;
+        if (flips(Natives.read(ue, target, &buf, least_code) orelse continue)) return true;
     }
     return false;
 }

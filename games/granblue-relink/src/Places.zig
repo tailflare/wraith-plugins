@@ -25,7 +25,7 @@ count: *i32 = undefined,
 /// The entity of the drawn camera, whichever that is.
 camera: ?W.EntityId = null,
 
-maps: [4]Skry.Owned = @splat(.none),
+maps: [2]Skry.Owned = @splat(.none),
 active: Skry.Owned = .none,
 
 /// Where a whole thing is, within what its node's in.
@@ -34,12 +34,10 @@ const Place = struct { position: Vec3d, rotation: Quatd, scale: Vec3d };
 pub fn start(p: *Places, wraith_: W.Api) void {
     p.scene = wraith_.scene();
     p.maps = .{
-        p.scene.components(W.World).map(.from(readWorld)).asOwned(),
         p.scene.components(W.Name).map(.init(p, readName)).asOwned(),
-        p.scene.components(W.Character).map(.init(p, readCharacter)).asOwned(),
         p.scene.objects(Relink.Actor).find(.init(p, actorOf)),
     };
-    p.scene.components(W.World).add(W.game_entity, .{}) catch {};
+    p.scene.components(W.World).give(W.game_entity, .{ .up = .y, .forward = .minusZ, .leftHanded = false, .unitsPerMetre = 1 }) catch {};
     p.all = Relink.renderCameras_find() orelse return;
     p.count = Relink.renderCameraCount_find() orelse return;
     p.drawn = Relink.drawnCamera_find() orelse return;
@@ -50,8 +48,8 @@ pub fn start(p: *Places, wraith_: W.Api) void {
 }
 
 pub fn stop(p: *Places) void {
-    if (p.active.table != null) p.active.drop();
-    for (p.maps) |x| if (x.table != null) x.drop();
+    p.active.drop();
+    for (p.maps) |x| x.drop();
     p.* = .{};
 }
 
@@ -101,11 +99,6 @@ pub fn nodeOf(actor: *const Relink.Actor) ?*Relink.Node {
     return node;
 }
 
-fn readWorld(_: W.EntityId, into: *W.World) bool {
-    into.* = .{ .up = .y, .forward = .minusZ, .leftHanded = false, .unitsPerMetre = 1 };
-    return true;
-}
-
 fn readName(p: *Places, entity: W.EntityId, into: *W.Name) bool {
     if (p.isCamera(entity)) {
         into.text = .from("Camera");
@@ -120,10 +113,6 @@ fn readName(p: *Places, entity: W.EntityId, into: *W.Name) bool {
 pub fn isCharacter(actor: *const Relink.Actor) bool {
     const kind: Relink.ObjectKind = @fromBackingInt(@as(u16, @intCast((actor.resource orelse return false).id() >> 16)));
     return kind == .player or kind == .enemy or kind == .npc;
-}
-
-fn readCharacter(p: *Places, entity: W.EntityId, _: *W.Character) bool {
-    return isCharacter(p.actorOf(entity) orelse return false);
 }
 
 comptime {
@@ -184,7 +173,7 @@ fn placeOf(m: Mat4d) Place {
     return .{
         .position = m.getTranslation(),
         .rotation = m.rotation(),
-        .scale = .init(m.row(0).xyz().length(), m.row(1).xyz().length(), m.row(2).xyz().length()),
+        .scale = m.scale(),
     };
 }
 

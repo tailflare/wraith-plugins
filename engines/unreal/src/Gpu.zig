@@ -1,4 +1,4 @@
-//! A texture's D3D texture, found by following vtable pointers. From wraith1's.
+//! A texture's D3D texture, found by following vtable pointers.
 
 const std = @import("std");
 const Mem = @import("Mem.zig");
@@ -6,6 +6,7 @@ const wraith = @import("wraith");
 const W = wraith.Wraith;
 
 const P = Mem.ptr_size;
+const Range = Mem.Range;
 
 const Guid = extern struct { a: u32, b: u16, c: u16, d: [8]u8 };
 const iid_d3d11_texture2d: Guid = .{ .a = 0x6f15aaf2, .b = 0xd208, .c = 0x4e89, .d = .{ 0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c } };
@@ -59,7 +60,7 @@ pub const Modules = struct {
     pub fn find(memory: W.Memory) Modules {
         const main = memory.main();
         return .{
-            .exe = .{ .start = main.base, .len = main.size },
+            .exe = .{ .start = main.base, .end = main.base + main.size },
             .d3d11 = named(memory, "d3d11.dll"),
             .d3d12 = .{ named(memory, "d3d12.dll"), named(memory, "d3d12core.dll") },
         };
@@ -72,18 +73,9 @@ pub const Modules = struct {
     }
 };
 
-const Range = struct {
-    start: usize,
-    len: usize,
-
-    fn contains(r: Range, at: usize) bool {
-        return at >= r.start and at - r.start < r.len;
-    }
-};
-
 fn named(memory: W.Memory, name: []const u8) ?Range {
     const m = memory.module(name) catch return null;
-    return .{ .start = m.base, .len = m.size };
+    return .{ .start = m.base, .end = m.base + m.size };
 }
 
 /// With a reference taken, which `release` gives back.

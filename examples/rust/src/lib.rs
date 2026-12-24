@@ -150,7 +150,7 @@ impl TweakCodeInterface<Horizon::TailingStealth> for TailingStealth {
 
 // Or let it fill, slower, with a mid hook on the game's registers
 
-/// xmm7 has the new gauge and rdi what it goes in, so only part of the change is kept.
+/// Stores only part of the change: xmm7 is the new gauge, and rdi the state it goes in.
 fn gauge_store(cpu: *mut Cpu) {
     let speed = f32::from_bits(EXAMPLE.gauge_speed.load(Ordering::Relaxed));
     unsafe {
@@ -165,14 +165,16 @@ fn add_slow_tailing_gauge(tweaks: Tweaks) -> Option<Own<Owned>> {
     let Ok(hook) = wraith.hooks().mid(
         Horizon::tailingGaugeStore_find(),
         gauge_store,
-        MidHookOptions::default(),
+        MidHookOptions {
+            enabled: false,
+            ..Default::default()
+        },
     ) else {
         wraith
             .log()
             .failed("can't hook where the tailing gauge is stored");
         return None;
     };
-    hook.setEnabled(false);
     *EXAMPLE.gauge_hook.lock() = Some(hook);
     tweaks
         .of::<Horizon::SlowTailingGauge>()

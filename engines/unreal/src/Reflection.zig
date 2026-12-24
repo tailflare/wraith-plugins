@@ -10,6 +10,7 @@ pub const Names = names_.Names;
 pub const FName = names_.FName;
 pub const Objects = objects_.Objects;
 pub const object = objects_.object;
+pub const Live = objects_.Live;
 pub const TArray = Mem.TArray;
 
 const P = Mem.ptr_size;
@@ -158,13 +159,6 @@ pub fn nameFrom(self: *const Reflection, bytes: []const u8) FName {
         .index = std.mem.readInt(u32, bytes[0..4], .little),
         .number = std.mem.readInt(u32, bytes[self.name_size - 4 ..][0..4], .little),
     };
-}
-
-/// `name` into `out`, `name_size` of it.
-pub fn putName(self: *const Reflection, out: []u8, name: FName) void {
-    std.mem.writeInt(u32, out[0..4], name.index, .little);
-    if (self.name_size > @sizeOf(FName)) std.mem.writeInt(u32, out[4..8], name.index, .little);
-    std.mem.writeInt(u32, out[self.name_size - 4 ..][0..4], name.number, .little);
 }
 
 /// The text of the FName at `at`, with its number.
@@ -390,6 +384,34 @@ pub fn superOf(self: *const Reflection, strct: usize) ?usize {
     return self.mem.ptr(strct + self.layout.super);
 }
 
+/// A struct or class, then each of its supers.
+pub const Supers = struct {
+    ue: *const Reflection,
+    at: ?usize,
+
+    /// Supers that loop aren't a struct's.
+    left: usize = 64,
+
+    pub fn next(s: *Supers) ?usize {
+        const now = s.at orelse return null;
+        if (s.left == 0) return null;
+        s.left -= 1;
+        s.at = s.ue.superOf(now);
+        return now;
+    }
+};
+
+pub fn supersOf(self: *const Reflection, strct: ?usize) Supers {
+    return .{ .ue = self, .at = strct };
+}
+
+/// Whether `obj` is a `class`, or a subclass of it. Read carefully, so on any thread.
+pub fn derives(self: *const Reflection, obj: usize, class: usize) bool {
+    var supers = self.supersOf(self.classOf(obj));
+    while (supers.next()) |c| if (c == class) return true;
+    return false;
+}
+
 pub fn structSize(self: *const Reflection, strct: usize) ?i32 {
     return self.mem.read(i32, strct + self.layout.struct_size);
 }
@@ -451,6 +473,9 @@ pub fn pathOf(self: *const Reflection, a: std.mem.Allocator, obj: usize) error{O
 /// `RF_ClassDefaultObject`, the object a class keeps its defaults in.
 pub const class_default = 0x10;
 
+/// That or `RF_ArchetypeObject`, which others are made from.
+pub const template = class_default | 0x20;
+
 pub fn flagsOf(self: *const Reflection, obj: usize) u32 {
     return self.mem.read(u32, obj + object.flags) orelse 0;
 }
@@ -466,41 +491,29 @@ pub fn defaultOf(self: *const Reflection, class: usize) ?usize {
 
 /// Whether `obj` is a class, as its class is `Class` or comes from it.
 pub fn isClass(self: *const Reflection, obj: usize) bool {
-    var at = self.classOf(obj);
-    var depth: usize = 0;
-    while (at) |c| : (at = self.superOf(c)) {
-        depth += 1;
-        if (depth > 64) return false;
-        if (c == self.core.class) return true;
-    }
-    return false;
+    return self.derives(obj, self.core.class);
 }
 
 /// Whether `obj` is a struct's type, like `Vector`.
 pub fn isScriptStruct(self: *const Reflection, obj: usize) bool {
-    var at = self.classOf(obj);
-    var depth: usize = 0;
-    while (at) |c| : (at = self.superOf(c)) {
-        depth += 1;
-        if (depth > 64) return false;
-        if (c == self.core.script_struct) return true;
-    }
-    return false;
+    return self.derives(obj, self.core.script_struct);
 }
 
 /// If the object's class is `class_name` or comes from it.
 pub fn isA(self: *const Reflection, obj: usize, class_name: []const u8) bool {
-    var at = self.classOf(obj);
-    var depth: usize = 0;
-    while (at) |c| : (at = self.superOf(c)) {
-        depth += 1;
-        if (depth > 64) return false;
-        if (self.nameIs(c, class_name)) return true;
-    }
+    var supers = self.supersOf(self.classOf(obj));
+    while (supers.next()) |c| if (self.nameIs(c, class_name)) return true;
     return false;
 }
 
-/// The objects in `package` named `names`, in one pass.
+/// The object in `package` named `name`, like a class, or 0. Walks every object.
+pub fn objectIn(self: *const Reflection, package: []const u8, name: []const u8) usize {
+    var out: [1]usize = undefined;
+    self.findIn(package, &.{name}, &out);
+    return out[0];
+}
+
+/// The objects in `package` named `names`, 0 for each that isn't there, in one pass.
 pub fn findIn(self: *const Reflection, package: []const u8, names: []const []const u8, out: []usize) void {
     @memset(out, 0);
     var pkg: usize = 0;
@@ -533,23 +546,6 @@ pub fn findInstance(self: *const Reflection, class_name: []const u8) ?usize {
     return null;
 }
 
-/// `liveInstance`'s object. Game thread only.
-pub fn liveInstanceOf(self: *const Reflection, class: usize) ?usize {
-    return if (self.liveInstance(class)) |l| l.object else null;
-}
-
-/// An object and its slot, to tell it's still there.
-pub const Live = struct { object: usize, slot: u32 };
-
-/// Like `liveInstanceOf`, with its slot. Game thread only.
-pub fn liveInstance(self: *const Reflection, class: usize) ?Live {
-    for (0..self.objects.countPlain()) |i| {
-        const obj = self.objects.getPlain(i);
-        if (self.isLive(obj, class)) return .{ .object = obj, .slot = @intCast(i) };
-    }
-    return null;
-}
-
 /// Whether `obj` is in its index's slot, so not freed. Game thread only.
 pub fn isListed(self: *const Reflection, obj: usize) bool {
     const slot = objects_.slotAt(self.mem, obj) orelse return false;
@@ -558,8 +554,7 @@ pub fn isListed(self: *const Reflection, obj: usize) bool {
 
 /// A live instance of `class` or a subclass, not a template. Game thread only.
 pub fn isLive(self: *const Reflection, obj: usize, class: usize) bool {
-    const templates = class_default | 0x20;
-    if (obj == 0 or @as(*align(1) const u32, @ptrFromInt(obj + object.flags)).* & templates != 0) return false;
+    if (obj == 0 or @as(*align(1) const u32, @ptrFromInt(obj + object.flags)).* & template != 0) return false;
     // Its class and their supers are alive too, so they're read plainly as well
     var at = @as(*align(1) const usize, @ptrFromInt(obj + object.class)).*;
     var depth: usize = 0;
@@ -573,11 +568,8 @@ pub fn isLive(self: *const Reflection, obj: usize, class: usize) bool {
 
 /// Where a property sits in a `class`'s objects, looking through its supers too.
 pub fn offsetOf(self: *const Reflection, class: usize, name: []const u8) ?usize {
-    var at: ?usize = class;
-    var depth: usize = 0;
-    while (at) |c| : (at = self.superOf(c)) {
-        depth += 1;
-        if (depth > 64) return null;
+    var supers = self.supersOf(class);
+    while (supers.next()) |c| {
         if (self.fieldNamed(c, name)) |f| {
             const p = self.property(f) orelse return null;
             return if (p.offset >= 0) @intCast(p.offset) else null;
@@ -591,11 +583,8 @@ pub const Bit = struct { offset: usize, mask: u8 };
 
 /// A bool property's bit in `class`'s objects, through its supers.
 pub fn bitOf(self: *const Reflection, class: usize, name: []const u8) ?Bit {
-    var at: ?usize = class;
-    var depth: usize = 0;
-    while (at) |c| : (at = self.superOf(c)) {
-        depth += 1;
-        if (depth > 64) return null;
+    var supers = self.supersOf(class);
+    while (supers.next()) |c| {
         const field = self.fieldNamed(c, name) orelse continue;
         var kind: [Names.text_most]u8 = undefined;
         if (!std.mem.eql(u8, self.fieldKind(field, &kind) orelse return null, "BoolProperty")) return null;
@@ -609,11 +598,8 @@ pub fn bitOf(self: *const Reflection, class: usize, name: []const u8) ?Bit {
 
 /// A class's UFunction, looking through its supers too.
 pub fn functionNamed(self: *const Reflection, class: usize, name: []const u8) ?usize {
-    var at: ?usize = class;
-    var depth: usize = 0;
-    while (at) |c| : (at = self.superOf(c)) {
-        depth += 1;
-        if (depth > 64) return null;
+    var supers = self.supersOf(class);
+    while (supers.next()) |c| {
         var func = self.firstFunction(c);
         var n: usize = 0;
         while (func) |f| : (func = self.mem.ptr(f + self.layout.field_next)) {

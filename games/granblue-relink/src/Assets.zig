@@ -1,11 +1,12 @@
-//! Lists the files in the game's archives and beside them, and logs which ones it asks for. Changes nothing.
+//! Lists the files in the game's archives and beside them, logs which ones it asks for, and replaces them.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const Packed = @import("Packed.zig");
 const Tiles = @import("Tiles.zig");
 const textures = @import("textures.zig");
 const rt = @import("skry_rt_zig");
-const memory = @import("memory.zig");
+const io = sdk.io;
 const wraith = @import("wraith");
 const Relink = @import("granbluerelink").GranblueRelink;
 const W = wraith.Wraith;
@@ -17,7 +18,7 @@ const vector = Packed.vector;
 
 const Assets = @This();
 
-hooks: [6]W.Hook = @splat(.none),
+hooks: [8]W.Hook = @splat(.none),
 tasks: W.Tasks = .none,
 
 /// Opens its textures, including those streamed in tiles.
@@ -28,15 +29,14 @@ tiles: Tiles = .{},
 /// What says all there is.
 listing: W.TaskGroup = .none,
 
-/// For finished work.
-const io = @import("io.zig").io;
-
 /// There before the detours' first calls.
 var said: W.AssetSource = .none;
 
 // Reads still running when it stops use these
 var files: W.Files = .none;
 pub var images: W.Images = .none;
+var compression: W.Compression = .none;
+pub var readers: W.Bytes = .none;
 pub var runtime: rt.Runtime = undefined;
 
 var archives: *Relink.Archives = undefined;
@@ -47,6 +47,11 @@ var size: W.Detour(Child(Relink.assetSize_fn)) = undefined;
 var load: W.Detour(Child(Relink.loadAsset_fn)) = undefined;
 var read: W.Detour(Child(Relink.readAsset_fn)) = undefined;
 var open: W.Detour(Child(Relink.openAsset_fn)) = undefined;
+var loose: W.Detour(Child(Relink.findLoose_fn)) = undefined;
+var in_archives: W.Detour(Child(Relink.findPacked_fn)) = undefined;
+
+/// What the game was last given in place of assets, by their hash.
+var replaced: Replaced = .{};
 
 fn Child(comptime P: type) type {
     return @typeInfo(P).pointer.child;
@@ -56,6 +61,8 @@ fn Child(comptime P: type) type {
 pub fn start(x: *Assets, given: W.Api) void {
     files = given.files();
     images = given.images();
+    compression = given.compression();
+    readers = given.bytes();
     runtime = given.runtime();
     archives = Relink.archives_find() orelse return;
     findLoose = Relink.findLoose_find() orelse return;
@@ -66,26 +73,34 @@ pub fn start(x: *Assets, given: W.Api) void {
     const at_read = Relink.readAsset_find() orelse return;
     const at_open = Relink.openAsset_find() orelse return;
     const listed = Relink.listedAsset_find() orelse return;
-    said = given.assets().addSource("Archives", .{ .savesNames = true }, .from(readOne));
+    said = given.assets().addSource("Archives", .{ .savesNames = true }, .from(openOne));
     if (said.table == null) return;
     x.pictures = given.assets().handle(&[_]W.AssetType{
         .{ .name = .from("wtb"), .label = .from("Textures"), .icon = .from("image") },
         .{ .name = .from("texture"), .label = .from("Textures"), .icon = .from("image") },
-    }, .from(textures.open), .none);
+    }, .from(textures.picture), .none, .none);
     x.tiles.start(given);
     x.tasks = given.tasks();
-    x.listing = x.tasks.group();
-    if (x.listing.table != null) _ = x.listing.start(.init(x, list));
     x.hook(given, .{
         .{ at_exists, onExists, &exists },
         .{ at_size, onSize, &size },
         .{ at_load, onLoad, &load },
         .{ at_read, onRead, &read },
         .{ at_open, onOpen, &open },
+        .{ findLoose, onFindLoose, &loose },
+        .{ findPacked, onFindPacked, &in_archives },
     }, listed) catch |err| {
-        given.log().write(.err, "can't hook how the game loads assets, so some won't be listed");
+        given.log().write(.err, "can't hook how the game loads assets, so some won't be listed or replaced");
         given.log().write(.err, rt.explanation(given.runtime(), err));
     };
+    if (x.hooks[5].table != null) findLoose = loose.original;
+    if (x.hooks[6].table != null) {
+        findPacked = in_archives.original;
+        said.asFiles(.{ .folder = .from("data"), .saysUsed = false });
+        replaced.is_on = true;
+    }
+    x.listing = x.tasks.group();
+    if (x.listing.table != null) _ = x.listing.start(.init(x, list));
 }
 
 /// Direct, as the game asks for many at a time.
@@ -99,21 +114,98 @@ fn hook(x: *Assets, given: W.Api, each: anytype, listed: *u8) !void {
 }
 
 pub fn stop(x: *Assets) void {
-    for (x.hooks) |one| if (one.table != null) one.drop();
-    if (x.listing.table != null) x.listing.drop();
-    if (x.pictures.table != null) x.pictures.drop();
+    for (x.hooks, 0..) |one, i| if (one.table != null and !isLookup(i)) one.drop();
+    x.listing.drop();
+    x.pictures.drop();
     x.tiles.stop();
-    if (said.table != null) said.drop();
+    said.drop();
     said = .none;
+    // Reads use what these call, so they're after the last one
+    for (x.hooks, 0..) |one, i| if (one.table != null and isLookup(i)) one.drop();
+    replaced.deinit();
     x.* = .{};
+}
+
+/// Whether it's `loose` or `in_archives` in `hooks`.
+fn isLookup(i: usize) bool {
+    return i == 5 or i == 6;
+}
+
+/// The game's told one's loose, so it opens a file, which Wraith replaces.
+const Replaced = struct {
+    /// Whether the hooks it needs are there.
+    is_on: bool = false,
+
+    lock: std.Io.Mutex = .init,
+
+    /// Null for one that's missing.
+    sizes: std.hash_map.Auto(u64, ?u64) = .empty,
+
+    count: u32 = 0,
+
+    const What = union(enum) { nothing, missing, size: u64 };
+
+    fn deinit(r: *Replaced) void {
+        r.sizes.deinit(sdk.allocator);
+        r.* = .{};
+    }
+
+    /// Asks plugins for one, before the game looks for it. The plugin's id is empty if none gives it.
+    fn ask(r: *Replaced, ids: []const W.AssetId) skry.String {
+        if (!r.is_on) return .empty;
+        const hash = ids[0].value;
+        const given = said.replacement(ids) orelse {
+            if (@atomicLoad(u32, &r.count, .acquire) != 0) _ = r.set(hash, .nothing);
+            return .empty;
+        };
+        const blob = given.data.get();
+        defer if (blob) |b| b.owner.drop();
+        return if (r.set(hash, if (blob) |b| .{ .size = b.bytes.len } else .missing)) given.plugin else .empty;
+    }
+
+    /// False if there's no memory.
+    fn set(r: *Replaced, hash: u64, what: What) bool {
+        r.lock.lockUncancelable(io);
+        defer r.lock.unlock(io);
+        switch (what) {
+            .nothing => _ = r.sizes.remove(hash),
+            .missing => r.sizes.put(sdk.allocator, hash, null) catch return false,
+            .size => |n| r.sizes.put(sdk.allocator, hash, n) catch return false,
+        }
+        @atomicStore(u32, &r.count, r.sizes.count(), .release);
+        return true;
+    }
+
+    fn get(r: *Replaced, hash: u64) What {
+        if (@atomicLoad(u32, &r.count, .acquire) == 0) return .nothing;
+        r.lock.lockUncancelable(io);
+        defer r.lock.unlock(io);
+        const bytes = r.sizes.get(hash) orelse return .nothing;
+        return if (bytes) |n| .{ .size = n } else .missing;
+    }
+};
+
+const not_found = 0x8000000080000000;
+
+/// Only its archive's folder is used, and the first is the game's.
+fn onFindLoose(hash: u64) callconv(.c) u64 {
+    return switch (replaced.get(hash)) {
+        .nothing => loose.original(hash),
+        .missing => not_found,
+        .size => 0,
+    };
+}
+
+fn onFindPacked(hash: u64) callconv(.c) u64 {
+    return if (replaced.get(hash) == .nothing) in_archives.original(hash) else not_found;
 }
 
 /// Says all there is, once the archives are open. A task, which ends early if it's cancelled.
 fn list(x: *Assets) void {
     while (@atomicLoad(u8, &archives.isOpen, .acquire) != 1) if (!x.tasks.sleep(100 * std.time.ns_per_ms)) return;
-    const arena = memory.allocator.create(std.heap.ArenaAllocator) catch return;
-    defer memory.allocator.destroy(arena);
-    arena.* = .init(memory.allocator);
+    const arena = sdk.allocator.create(std.heap.ArenaAllocator) catch return;
+    defer sdk.allocator.destroy(arena);
+    arena.* = .init(sdk.allocator);
     defer arena.deinit();
     const b = arena.allocator().create(Batch) catch return;
     b.* = .{ .tasks = x.tasks };
@@ -194,9 +286,7 @@ fn idsOf(hash: u64, path: []const u8) [2]W.AssetId {
 pub const ReadError = error{ NotFound, Unsupported, Failed };
 
 /// For `AssetSource`, from the `data` files themselves, as the game's own ways need its path.
-pub fn readOne(given_ids: []const W.AssetId, offset: u64, given_into: []u8) ReadError!u64 {
-    const ids = given_ids;
-    const into = given_into;
+pub fn openOne(ids: []const W.AssetId) ReadError!W.ByteReader {
     if (@atomicLoad(u8, &archives.isOpen, .acquire) != 1) return rt.explain(runtime, error.NotFound, "the game hasn't opened its archives yet", .{});
     const hash = for (ids) |id| {
         if (id.kind == .hash) break id.value;
@@ -205,52 +295,50 @@ pub fn readOne(given_ids: []const W.AssetId, offset: u64, given_into: []u8) Read
         const path = for (ids) |id| {
             if (id.kind == .path) break id.text.slice();
         } else return rt.explain(runtime, error.Unsupported, "it's a file outside the archives, and its name isn't known yet", .{});
-        const name = std.mem.concat(memory.allocator, u8, &.{ "data/", path }) catch return noMemory();
-        defer memory.allocator.free(name);
-        return readFile(name, offset, into);
+        const name = std.mem.concat(sdk.allocator, u8, &.{ "data/", path }) catch return noMemory();
+        defer sdk.allocator.free(name);
+        return openFile(name);
     }
     const found = findPacked(hash);
     if (!isFound(found)) return error.NotFound;
     // An empty path isn't in any
-    const one = packedAt(@truncate(found), @truncate(found >> 32)) orelse return 0;
-    if (offset >= one.size) return 0;
-    const start_: usize = @intCast(one.start + offset);
-    const wanted = into[0..@min(into.len, one.size - offset)];
+    const one = packedAt(@truncate(found), @truncate(found >> 32)) orelse return readers.reader(.{ .bytes = .empty, .owner = .none }) catch |err| unread("it", err);
     var text: [16]u8 = undefined;
     const name = std.fmt.bufPrint(&text, "data.{d}", .{one.file}) catch unreachable;
-    if (one.isStored()) return readFile(name, one.chunk + start_, wanted);
-    const block = memory.allocator.alloc(u8, one.packed_size) catch return noMemory();
-    defer memory.allocator.free(block);
-    const whole = memory.allocator.alloc(u8, @min(start_ + wanted.len, one.chunk_size)) catch return noMemory();
-    defer memory.allocator.free(whole);
-    if (try readFile(name, one.chunk, block) != block.len) return rt.explain(runtime, error.Failed, "{s} is cut short", .{name});
-    Packed.unpack(block, whole) catch return rt.explain(runtime, error.Failed, "can't unpack its part of {s}", .{name});
-    const from = whole[@min(start_, whole.len)..];
-    @memcpy(wanted[0..from.len], from);
-    return from.len;
+    if (one.isStored()) return readers.part(try openFile(name), one.chunk + one.start, one.size) catch |err| unread(name, err);
+    const chunk = readers.part(try openFile(name), one.chunk, one.packed_size) catch |err| return unread(name, err);
+    defer chunk.drop();
+    const block = readers.readAll(chunk) catch |err| return unread(name, err);
+    defer block.owner.drop();
+    // Only unpacked as far as needed
+    const whole = runtime.blob(@min(@as(usize, one.start) + one.size, one.chunk_size));
+    if (whole.owner.table == null) return noMemory();
+    defer whole.owner.drop();
+    const into = @constCast(whole.bytes.slice());
+    const got: usize = @intCast(compression.decompress(.lz4, block.bytes.slice(), into) catch |err| return unread(name, err));
+    return readers.reader(.{ .bytes = .from(into[@min(one.start, got)..got]), .owner = whole.owner }) catch |err| unread(name, err);
+}
+
+fn unread(name: []const u8, err: W.BytesError.Error) ReadError {
+    return rt.explain(runtime, if (err == error.Unsupported) error.Unsupported else error.Failed, "can't read {s}: {s}", .{ name, rt.explanation(runtime, err) });
 }
 
 pub fn noMemory() ReadError {
     return rt.explain(runtime, error.Failed, "out of memory", .{});
 }
 
-/// From one in the game's folder. How much there was.
-fn readFile(name: []const u8, offset: u64, into: []u8) ReadError!usize {
-    const path = files.fullPath(.game, name) catch |err| return rt.explain(runtime, error.Failed, "can't find {s}: {t}", .{ name, err });
-    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| return switch (err) {
-        error.FileNotFound => rt.explain(runtime, error.NotFound, "{s} doesn't exist", .{path}),
-        else => rt.explain(runtime, error.Failed, "can't open {s}: {t}", .{ path, err }),
-    };
-    defer file.close(io);
-    return file.readPositionalAll(io, into, offset) catch |err| rt.explain(runtime, error.Failed, "can't read {s}: {t}", .{ path, err });
+/// One in the game's folder.
+fn openFile(name: []const u8) ReadError!W.ByteReader {
+    return files.open(.game, name) catch |err| rt.explain(runtime, if (err == error.NotFound) error.NotFound else error.Failed, "can't open {s}: {s}", .{ name, rt.explanation(runtime, err) });
 }
 
 fn onExists(path: *skry.String) callconv(.c) bool {
     var a: Asked = undefined;
     a.init(path);
     defer a.deinit();
+    a.ask();
     const is_there = exists.original(path);
-    a.say(a.outcome(is_there, true), true);
+    _ = a.say(a.outcome(is_there, true), true);
     return is_there;
 }
 
@@ -258,8 +346,10 @@ fn onSize(path: *skry.String) callconv(.c) i64 {
     var a: Asked = undefined;
     a.init(path);
     defer a.deinit();
-    const bytes = size.original(path);
-    a.say(a.outcome(bytes != 0, true), true);
+    a.ask();
+    const its = if (a.hash) |hash| replaced.get(hash) else .nothing;
+    const bytes: i64 = if (its == .size) @intCast(its.size) else size.original(path);
+    _ = a.say(a.outcome(bytes != 0, true), true);
     return bytes;
 }
 
@@ -269,7 +359,8 @@ fn onLoad(kind: u32, path: *skry.String, done: ?*u8, context: usize, more: usize
         var a: Asked = undefined;
         a.init(path);
         defer a.deinit();
-        a.say(a.outcome(false, false), false);
+        a.ask();
+        _ = a.say(a.outcome(false, false), false);
     }
     return load.original(kind, path, done, context, more);
 }
@@ -278,8 +369,9 @@ fn onRead(out: *Relink.AssetData, kind: usize, path: *skry.String) callconv(.c) 
     var a: Asked = undefined;
     a.init(path);
     defer a.deinit();
+    a.askFirst();
     const given = read.original(out, kind, path);
-    a.say(a.outcome(out.handle != 0, false), false);
+    a.sayOpened(out.handle != 0);
     return given;
 }
 
@@ -287,8 +379,9 @@ fn onOpen(out: *Relink.AssetReader, path: *skry.String) callconv(.c) *Relink.Ass
     var a: Asked = undefined;
     a.init(path);
     defer a.deinit();
+    a.askFirst();
     const given = open.original(out, path);
-    a.say(a.outcome(out.it != null, false), false);
+    a.sayOpened(out.it != null);
     return given;
 }
 
@@ -298,7 +391,9 @@ fn onListed(_: *Assets, cpu: *W.Cpu) void {
     var a: Asked = undefined;
     a.initNormal(@as([*]const u8, @ptrFromInt(cpu.rcx))[0..cpu.rdx]);
     defer a.deinit();
-    if (a.place != null and !a.isLoose()) a.say(.asked, false);
+    a.ask();
+    // One that's replaced goes to `loadAsset` too
+    if (a.place != null and !a.isLoose() and a.by.len == 0) _ = a.say(.asked, false);
 }
 
 /// One the game asks for. Its path's taken before the game gets it, which may change it.
@@ -311,6 +406,12 @@ const Asked = struct {
     /// Where it's from, or null if it doesn't exist.
     place: ?[]const u8,
 
+    /// Whose replacement the game gets. Empty if it's the game's own.
+    by: skry.String,
+
+    /// From `AssetSource.used`, if that's been called already.
+    asked: u64,
+
     memory: ?[]u8,
     short: [512]u8,
     place_text: [16]u8,
@@ -320,7 +421,7 @@ const Asked = struct {
         const text = given.slice();
         if (archives.isOpen != 1 or text.len == 0) return;
         const into = if (text.len <= a.short.len) a.short[0..text.len] else more: {
-            a.memory = @as([*]u8, @ptrCast(memory.heap.heap.alloc(text.len, 1, @returnAddress()) orelse return))[0..text.len];
+            a.memory = sdk.allocator.alloc(u8, text.len) catch return;
             break :more a.memory.?;
         };
         a.path = normal(text, into) orelse {
@@ -343,6 +444,8 @@ const Asked = struct {
         a.path = "";
         a.hash = null;
         a.place = null;
+        a.by = .empty;
+        a.asked = 0;
         a.memory = null;
     }
 
@@ -358,7 +461,7 @@ const Asked = struct {
     }
 
     fn deinit(a: *Asked) void {
-        if (a.memory) |m| memory.heap.heap.free(m.ptr, m.len, 1, @returnAddress());
+        if (a.memory) |m| sdk.allocator.free(m);
     }
 
     fn isLoose(a: *const Asked) bool {
@@ -377,16 +480,36 @@ const Asked = struct {
         return if (only_checked) .loaded else .asked;
     }
 
-    fn say(a: *const Asked, how: W.AssetOutcome, only_checked: bool) void {
-        if (a.path.len == 0) return;
+    /// Asks plugins for it, which the game's look-ups then follow.
+    fn ask(a: *Asked) void {
+        const hash = a.hash orelse return;
+        const ids = idsOf(hash, a.path);
+        a.by = replaced.ask(&ids);
+        if (a.by.len > 0) a.place = if (replaced.get(hash) == .missing) null else "loose";
+    }
+
+    /// `ask`, for one the game opens. Its path has to be known by then, as that's all its file says.
+    fn askFirst(a: *Asked) void {
+        a.ask();
+        if (a.by.len > 0) a.asked = a.say(.asked, false);
+    }
+
+    fn sayOpened(a: *const Asked, is_there: bool) void {
+        const how = a.outcome(is_there, false);
+        if (a.asked != 0) said.finished(a.asked, how) else _ = a.say(how, false);
+    }
+
+    fn say(a: *const Asked, how: W.AssetOutcome, only_checked: bool) u64 {
+        if (a.path.len == 0) return 0;
         const ids = idsOf(a.hash orelse 0, a.path);
-        _ = said.used(.{
+        return said.used(.{
             .kind = .file,
             .ids = .from(ids[if (a.hash == null) 1 else 0..]),
             .type = .empty,
             .from = .from(a.place orelse ""),
             .outcome = how,
             .onlyChecked = only_checked,
+            .replacedBy = a.by,
             .key = a.hash orelse hashOf(a.path),
         });
     }
@@ -412,7 +535,7 @@ fn isFound(at: u64) bool {
     return at & 0x8000000080000000 == 0;
 }
 
-/// Normalizes `text` the way the game does before hashing, into `into`, which can be the same memory. Null if it isn't under `data`.
+/// Normalizes `text` as the game does before hashing, into `into`, which can be the same memory. Null if it isn't under `data`.
 fn normal(text: []const u8, into: []u8) ?[]u8 {
     for (text, into) |c, *to| to.* = if (c == '\\') '/' else std.ascii.toLower(c);
     const data = "data/";

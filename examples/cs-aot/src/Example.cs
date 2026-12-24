@@ -38,8 +38,12 @@ namespace ExampleCsAot
         void AddFreeShopping(Tweaks tweaks)
         {
             var detour = Fn_2pGameStateManageru32u32.Owned((manager, _) => ((delegate* unmanaged[Cdecl]<GameStateManager*, uint, uint>)spend->original)(manager, 0));
-            // Off till the tweak's on
-            if (wraith.hooks().add(GameStateManager.spendMira_find(), detour, spend, new HookOptions { enabled = false }) != 0)
+            try
+            {
+                // Off till the tweak's on
+                wraith.hooks().add(GameStateManager.spendMira_find(), detour, spend, new HookOptions { enabled = false });
+            }
+            catch (SkryException<HookError>)
             {
                 wraith.log().failed("can't hook spendMira");
                 return;
@@ -111,7 +115,7 @@ namespace ExampleCsAot
 
         // Or let it fill, slower, with a mid hook on the game's registers
 
-        /// xmm7 has the new gauge and rdi what it goes in, so only part of the change is kept.
+        /// Stores only part of the change: xmm7 is the new gauge, and rdi the state it goes in.
         static void GaugeStore(Cpu* cpu)
         {
             var state = (TailingState*)cpu->rdi;
@@ -123,14 +127,13 @@ namespace ExampleCsAot
         {
             try
             {
-                gaugeHook = wraith.hooks().mid(Globals.tailingGaugeStore_find(), GaugeStore, new MidHookOptions());
+                gaugeHook = wraith.hooks().mid(Globals.tailingGaugeStore_find(), GaugeStore, new MidHookOptions { enabled = false });
             }
             catch (SkryException<HookError>)
             {
                 wraith.log().failed("can't hook where the tailing gauge is stored");
                 return;
             }
-            gaugeHook.Value.setEnabled(false);
             Attach(tweaks, new SlowTailingGaugeCode(gaugeHook.Value));
         }
 

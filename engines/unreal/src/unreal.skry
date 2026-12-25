@@ -23,6 +23,9 @@ error UnrealError {
 
     /// Called off the game thread.
     NotGameThread,
+
+    /// It's static, and can't be made movable here.
+    NotMovable,
 }
 
 /// In degrees.
@@ -87,6 +90,13 @@ opaque SceneComponent: ActorComponent {
 
     [Unreal("SceneComponent:bHiddenInGame")]
     bHiddenInGame: bool,
+
+    /// Unreal's `EComponentMobility`: 0 static, 1 stationary, 2 movable.
+    [Unreal("SceneComponent:Mobility")]
+    Mobility: u8,
+
+    [Unreal("SceneComponent:SetMobility")]
+    fn SetMobility(newMobility: u8) UnrealError!void;
 
     /// Where it is in the world.
     [Unreal("SceneComponent:K2_GetComponentToWorld")]

@@ -1,0 +1,16 @@
+//! Where the game is in a frame, beyond Wraith's `Update`.
+
+namespace NtsPlugin;
+use Wraith;
+
+/// The camera's about to be drawn from, and edits are written over it.
+[Phase(Wraith.Game)] struct WriteCamera;
+
+/// The scene is read, right after `WriteCamera`.
+[Phase(Wraith.Game)] struct ReadScene;
+
+/// Works out one model's bones, on any of the game's threads, several at once.
+[Pipeline] struct Skinning { entity: EntityId }
+
+/// They're just worked out, so edits are written over them.
+[Phase(Skinning)] struct WriteBones;

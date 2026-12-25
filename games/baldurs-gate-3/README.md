@@ -1,8 +1,5 @@
-Baldur's Gate 3's files in Wraith's workbench, on Vulkan or DirectX 11.
+The [Wraith](https://wraith.io) plugin for Baldur's Gate 3, on Vulkan or DirectX 11. It opens the game's files in Wraith's workbench.
 
-## What it adds
+## Extras
 
-- **Game archives:** browse the files in them.
-- **Textures:** open the game's.
-- **File activity:** see which files the game loads.
 - **Replacing files:** plugins can give the game others in their place.

@@ -126,6 +126,7 @@ pub fn Time(comptime tag: F.FalcomFdk) type {
             defer Models(tag).updatedAll();
             // Its effects ease on from where it had them
             Look(tag).putBack();
+            Models(tag).loadClips();
             const to = @atomicLoad(f32, &ours, .acquire);
             if (to == 0 and !needsUpdate()) {
                 Camera(tag).whilePaused(dt);

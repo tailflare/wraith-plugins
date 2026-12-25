@@ -1,4 +1,4 @@
-//! Fixes for Tales of Zestiria.
+//! Tales of Zestiria: its fixes. The rest is the NTS plugin's.
 
 const std = @import("std");
 const sdk = @import("wraith_sdk");

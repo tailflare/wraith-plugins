@@ -1,0 +1,28 @@
+namespace FdkPlugin;
+use Wraith;
+
+/// Something the map places, like a door or a rock. Ys X's are of another class.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
+struct ObjectActor {
+    [Offset(Kai: 0x1B0, Kuro: 0x1B8, Kuro2: 0x1B0, Sora1: 0x198, Sora2: 0x198)] model: ?*Model,
+
+    /// From the map's file.
+    [Offset(Kai: 0x378, Kuro: 0x368, Kuro2: 0x388, Sora1: 0x324, Sora2: 0x2E0)] flags: u32,
+}
+
+/// Its table.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Virtual, At(
+    Kai | Kuro | Kuro2: Class("ed9::fieldmap::ObjectActor"),
+    Sora1 | Sora2: Class("sora::fieldmap::ObjectActor"),
+)]
+trait ObjectActorCalls {
+    [Slot(Kai | Kuro | Kuro2 | Sora1: 8, Sora2: 9)] fn update(dt: f32) void;
+}
+
+/// What the plugin has to know about each static object, as `Scene.entityData`.
+struct StaticObject {
+    actor: *void,
+
+    /// Its batch has it as it was edited.
+    isEdited: bool = false,
+}

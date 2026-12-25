@@ -1,4 +1,4 @@
-The camera's picture in Final Fantasy VII Remake Intergrade and Rebirth, which have effects of their own. The rest comes from the Unreal plugin, which it needs.
+A [Wraith](https://wraith.io) plugin for the camera's picture in Final Fantasy VII Remake Intergrade and Rebirth, which have effects of their own. The rest comes from the Unreal plugin, which it needs.
 
 ## What it adds
 

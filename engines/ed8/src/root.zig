@@ -82,6 +82,7 @@ test {
     _ = @import("Package.zig");
     _ = @import("Packages.zig");
     _ = @import("Phyre.zig");
+    _ = @import("clips.zig");
     _ = @import("fade.zig");
     _ = @import("names.zig");
     _ = @import("outfits.zig");

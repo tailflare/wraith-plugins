@@ -3,6 +3,7 @@
 const std = @import("std");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
+const state = @import("state.zig");
 const Z = @import("zestiria").Zestiria;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -62,8 +63,7 @@ fn projected(camera: *Z.Camera) callconv(skry.thiscall) void {
 }
 
 fn isPlaying() bool {
-    const state = Z.GameState.instance() orelse return true;
-    return !volatileOf(&state.cutscene).* and !volatileOf(&state.menu).*;
+    return !state.isInCutscene() and !state.isInMenu();
 }
 
 fn widened(fov: f32, by: u32) f32 {
@@ -76,11 +76,6 @@ fn widened(fov: f32, by: u32) f32 {
 fn shaped(aspect: f32, width: u32, height: u32) f32 {
     if (width == 0 or height == 0 or @abs(aspect - made_for) > 0.001) return aspect;
     return @as(f32, @floatFromInt(width)) / @as(f32, @floatFromInt(height));
-}
-
-/// Something the game's other threads use.
-fn volatileOf(at: anytype) *volatile @typeInfo(@TypeOf(at)).pointer.child {
-    return @constCast(at);
 }
 
 test "a view's widened, but never inside out" {

@@ -1,4 +1,4 @@
-Tweaks for the Trails games:
+A [Wraith](https://wraith.io) plugin with tweaks for the Trails games:
 
 - Trails beyond the Horizon
 - Trails through Daybreak I and II

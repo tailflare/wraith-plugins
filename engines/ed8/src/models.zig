@@ -1,4 +1,4 @@
-//! Characters and what they wear and hold. A new costume remakes one, which stays the same entity. Edits come off before each update, as the game goes on from what's there.
+//! Characters, what they wear and hold, and the world's objects. A new costume remakes one, which stays the same entity. Edits come off before each update, as the game goes on from what's there.
 
 const std = @import("std");
 const sdk = @import("wraith_sdk");
@@ -7,6 +7,7 @@ const skry = @import("skry").skry;
 const names = @import("names.zig");
 const places = @import("places.zig");
 const shapes = @import("shape.zig");
+const Clips = @import("clips.zig").Clips;
 const math = @import("wraith_math").Wraith.Math;
 const F = @import("ed8plugin");
 const W = wraith.Wraith;
@@ -38,14 +39,17 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
         const Clear = fn (*Object) callconv(skry.thiscall) void;
         const Dress = fn (*Character, f32) callconv(skry.thiscall) void;
         const Equip = fn (*Object, f32) callconv(skry.thiscall) void;
+        const Place = if (base == .Cs1) fn (*Object, f32) callconv(skry.thiscall) void else fn (*Object, f32, i32) callconv(skry.thiscall) void;
 
         var update: W.Detour(Update) = .{ .hook = .none, .original = undefined };
         var clear: W.Detour(Clear) = .{ .hook = .none, .original = undefined };
         var dress: W.Detour(Dress) = .{ .hook = .none, .original = undefined };
         var equip: W.Detour(Equip) = .{ .hook = .none, .original = undefined };
+        var place: W.Detour(Place) = .{ .hook = .none, .original = undefined };
 
         const Who = Ed8.Who;
         const Worn = Ed8.Worn;
+        const Prop = Ed8.Prop;
 
         /// What's worked out of a model in the scene, till the game frees it.
         const One = struct {
@@ -53,11 +57,17 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
             model: *const Model,
             entity: W.EntityId,
 
+            /// `object`, if it's a character.
+            who: ?*const Character,
+
             /// Its `shape`'s.
             arena: std.heap.ArenaAllocator,
 
             shape: ?Shape = null,
             mark: u64 = 0,
+
+            /// Which clips it has, as a hash.
+            clips: u64 = 0,
 
             /// Its bones', in the order of `shape`'s.
             ids: []const W.PartId = &.{},
@@ -96,7 +106,7 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
         var spots: W.ComponentMap(W.Transform) = .none;
         var poses: W.ComponentMap(W.Pose) = .none;
         var called: W.ComponentMap(W.Name) = .none;
-        var maps: [2]Skry.Owned = @splat(.none);
+        var maps: [3]Skry.Owned = @splat(.none);
 
         pub fn start(given: W.Api) void {
             scene = given.scene();
@@ -108,18 +118,22 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
             maps = .{
                 scene.components(W.Skeleton).map(.from(readSkeleton)).asOwned(),
                 scene.components(W.Parent).map(.from(readParent)).asOwned(),
+                scene.components(W.AnimationClips).map(.from(readClips)).asOwned(),
             };
             follow() catch given.log().write(.err, "nothing can be moved or posed");
             const lost = "nobody's in the scene";
             // First, as one that's known has to be forgotten
-            const table = Ed8.ObjectCalls_table();
+            const table = Ed8.ObjectCalls_table(tag);
             if (!sdk.hooks.add(Clear, if (table) |x| @ptrCast(x.clear) else null, cleared, &clear, lost, .{})) return;
             if (!sdk.hooks.add(Update, Model.update_find(), updated, &update, lost, .{})) return;
             if (equips_itself) {
                 const calls = Ed8.EquipCalls_table(tag);
                 _ = sdk.hooks.add(Equip, if (calls) |x| @ptrCast(x.update) else null, equipped, &equip, "what characters wear and hold can't be posed", .{});
             }
+            const placing: ?*const Place = if (table) |x| @ptrCast(if (base == .Cs1) x.update else x.updateAs) else null;
+            _ = sdk.hooks.add(Place, placing, if (base == .Cs1) placedFirst else placed, &place, "the world's objects aren't in the scene", .{});
             _ = sdk.hooks.add(Dress, dressOf(), dressed, &dress, lost, .{});
+            Clips(tag).start(given);
         }
 
         fn dressOf() ?*const Dress {
@@ -135,7 +149,9 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
         }
 
         pub fn stop() void {
+            Clips(tag).stop();
             sdk.drop(&dress.hook);
+            sdk.drop(&place.hook);
             sdk.drop(&equip.hook);
             sdk.drop(&update.hook);
             {
@@ -173,6 +189,31 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
             dress.original(who, dt);
         }
 
+        fn placed(object: *Object, dt: f32, kind: i32) callconv(skry.thiscall) void {
+            meetProp(object);
+            place.original(object, dt, kind);
+        }
+
+        fn placedFirst(object: *Object, dt: f32) callconv(skry.thiscall) void {
+            meetProp(object);
+            place.original(object, dt);
+        }
+
+        /// The game can take its place from its model, so edits come off first.
+        fn meetProp(object: *Object) void {
+            if (!isProp(object)) return;
+            const model = object.model orelse return;
+            meet(object, -1, null);
+            before(model);
+        }
+
+        fn isProp(object: *const Object) bool {
+            const calls = @intFromPtr(object.calls);
+            if (Ed8.PropCalls_table()) |table| if (calls == @intFromPtr(table)) return true;
+            if (base == .TokyoXanadu) if (Ed8.DropCalls_table()) |table| return calls == @intFromPtr(table);
+            return false;
+        }
+
         fn childrenOf(who: *const Character) []const ?*Object {
             const first: [*]const ?*Object = @ptrCast(who.children orelse return &.{});
             return first[0..names.count(who.childCount)];
@@ -180,6 +221,7 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
 
         fn updated(model: *Model, dt: f32) callconv(skry.thiscall) void {
             before(model);
+            noteClips(model);
             update.original(model, dt);
             after(model);
         }
@@ -187,6 +229,7 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
         fn equipped(object: *Object, dt: f32) callconv(skry.thiscall) void {
             const model = object.model orelse return equip.original(object, dt);
             before(model);
+            noteClips(model);
             equip.original(object, dt);
             after(model);
         }
@@ -196,6 +239,19 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
             lock.lockUncancelable(io);
             defer lock.unlock(io);
             putBack(known.get(model) orelse return);
+        }
+
+        fn noteClips(model: *const Model) void {
+            const entity, const is_other = of: {
+                lock.lockUncancelable(io);
+                defer lock.unlock(io);
+                const one = known.get(model) orelse return;
+                const clips = Clips(tag).hashOf(model, one.who);
+                defer one.clips = clips;
+                break :of .{ one.entity, one.clips != clips };
+            };
+            if (is_other) scene.components(W.AnimationClips).reread(entity);
+            Clips(tag).note(entity, model);
         }
 
         /// Puts what's edited on its bones.
@@ -216,13 +272,17 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
         /// Its model's freed, for another or as it's destroyed, which its table then says.
         fn cleared(object: *Object) callconv(skry.thiscall) void {
             forget(object);
-            if (isBase(object)) scene.detachHandle(Ed8.CharactersUpdated, handleOf(object), 1);
+            if (isBase(object)) if (scene.find(handleOf(object))) |entity| {
+                if (scene.components(Prop).raw(entity) != null) {
+                    scene.removeEntity(handleOf(object));
+                } else scene.detachHandle(Ed8.CharactersUpdated, handleOf(object), 1);
+            };
             clear.original(object);
         }
 
         /// Destructors go back to each base's table, so by then it's this one.
         fn isBase(object: *const Object) bool {
-            const table = Ed8.ObjectCalls_table() orelse return false;
+            const table = Ed8.ObjectCalls_table(tag) orelse return false;
             return @intFromPtr(object.calls) == @intFromPtr(table);
         }
 
@@ -251,6 +311,7 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
                 while (each.next()) |x| if (x.*.object == object) break :found x.*;
                 return;
             };
+            Clips(tag).forget(one.entity);
             _ = known.remove(one.model);
             one.destroy();
         }
@@ -321,8 +382,14 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
         fn meet(object: *Object, id: i16, parent: ?*const Object) void {
             const model = object.model.?;
             const entity = scene.find(handleOf(object)) orelse return add(object, model, id, parent);
+            if (parent != null and scene.components(Prop).raw(entity) != null) {
+                // It's on someone now
+                forgetModel(object);
+                scene.removeEntity(handleOf(object));
+                return add(object, model, id, parent);
+            }
             const is_other = !isKnown(object, model);
-            if (is_other and !use(object, model, entity)) return;
+            if (is_other and !use(object, model, entity, parent)) return;
             if (scene.components(Who).raw(entity)) |was| {
                 if (was.id != id) {
                     scene.components(Who).give(entity, .{ .id = id }) catch {};
@@ -338,10 +405,10 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
             return (known.get(model) orelse return false).object == object;
         }
 
-        fn use(object: *const Object, model: *const Model, entity: W.EntityId) bool {
+        fn use(object: *const Object, model: *const Model, entity: W.EntityId, parent: ?*const Object) bool {
             forgetModel(object);
             const one = sdk.allocator.create(One) catch return false;
-            one.* = .{ .object = object, .model = model, .entity = entity, .arena = .init(sdk.allocator) };
+            one.* = .{ .object = object, .model = model, .entity = entity, .who = if (parent == null and !isProp(object)) @ptrCast(@alignCast(object)) else null, .arena = .init(sdk.allocator) };
             lock.lockUncancelable(io);
             defer lock.unlock(io);
             const was = known.fetchPut(sdk.allocator, model, one) catch {
@@ -387,14 +454,16 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
             defer joining.unlock(io);
             if (scene.find(handleOf(object)) != null) return;
             const entity = scene.addEntity(handleOf(object));
-            if (!use(object, model, entity)) return scene.removeEntity(handleOf(object));
+            if (!use(object, model, entity, parent)) return scene.removeEntity(handleOf(object));
             // The camera's map is the first for names
             called.add(entity, .{}) catch {};
-            inline for (.{ W.Skeleton, W.Pose }) |T| scene.components(T).add(entity, .{}) catch {};
+            inline for (.{ W.Skeleton, W.Pose, W.AnimationClips }) |T| scene.components(T).add(entity, .{}) catch {};
             scene.components(W.BoundsFromPose).give(entity, .{}) catch {};
             if (by) |x| {
                 hang(object, entity, parent.?, x);
                 scene.components(W.Parent).add(entity, .{}) catch {};
+            } else if (isProp(object)) {
+                scene.components(Prop).give(entity, .{}) catch {};
             } else {
                 scene.components(Who).give(entity, .{ .id = id }) catch {};
                 scene.components(W.Character).give(entity, .{}) catch {};
@@ -420,6 +489,14 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
             const object = objectOf(entity) orelse return null;
             const one = known.get(object.model orelse return null) orelse return null;
             return if (one.object == object) one else null;
+        }
+
+        /// Null for one that's no character, or has no model now.
+        pub fn characterOf(entity: W.EntityId) ?*Character {
+            lock.lockUncancelable(io);
+            defer lock.unlock(io);
+            const one = oneOf(entity) orelse return null;
+            return @constCast(one.who);
         }
 
         /// Its shape, found again if the game's changed its model. Under the lock.
@@ -554,6 +631,17 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
                 .parent = if (bone.parent) |p| .from(p) else .none,
             };
             return bones;
+        }
+
+        fn readClips(entity: W.EntityId, into: *W.AnimationClips) bool {
+            var lent: sdk.Heap = .{ .heap = scene.lent() };
+            if (lent.heap.table == null) return false;
+            lock.lockUncancelable(io);
+            defer lock.unlock(io);
+            const one = oneOf(entity) orelse return false;
+            const clips = Clips(tag).list(lent.allocator(), one.model, one.who, entity) catch return false;
+            into.clips = .from(clips);
+            return clips.len > 0;
         }
 
         /// Removes the bones it had that aren't in `bones`.

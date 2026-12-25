@@ -1,0 +1,141 @@
+namespace NtsPlugin;
+use Wraith;
+
+// The engine's models. Offsets in its files count from where they are, or are addresses if odd
+
+/// TL::DETAIL::CModelImpl, one of whatever's drawn.
+struct Model {
+    [Offset(Zestiria: 0x28, Berseria: 0x50)] source: ?*ModelSource,
+    [Offset(Zestiria: 0x3C, Berseria: 0x78)] skeleton: ?*FileSkeleton,
+    [Offset(Zestiria: 0x40, Berseria: 0x80)] boneCount: u32,
+
+    /// Where each bone is in `world`.
+    [Offset(Zestiria: 0x50, Berseria: 0x98)] bones: ?*Math.Mat4f,
+
+    /// Where it was last updated at. Drawing has its own.
+    [Offset(Zestiria: 0x330, Berseria: 0x5B0)] world: Math.Mat4f,
+
+    /// Works out its bones from its animation, then IK and what moves by itself.
+    [Only(Zestiria), Stdcall, At(Sig("E8 ?? ?? ?? ?? FF 44 24 ?? EB ?? 8B 0D", Rip))]
+    fn update(world: *Math.Mat4f) void;
+
+    /// The same, but for what's in `skipped`.
+    [Only(Berseria), At(Sig("48 8B C4 48 89 58 ?? 48 89 70 ?? 48 89 78 ?? 41 56 48 81 EC ?? ?? ?? ?? 0F 28 02", Module("TLSampleViewerTO12.dll")))]
+    fn updateBut(world: *Math.Mat4f, skipped: u32) void;
+}
+
+/// The table of `Model`.
+[Virtual, Thiscall, At(
+    Zestiria: Class("TL::DETAIL::CModelImpl"),
+    Berseria: Class("TL::DETAIL::CModelImpl", Module("TLSampleViewerTO12.dll")),
+)]
+trait ModelCalls {
+    /// Its destructor, which frees it too if `flags` has 1.
+    [Slot(0)] fn destroy(flags: u32) *u8;
+}
+
+struct ModelSource { [Offset(0x0)] content: ?*ModelContent }
+
+struct ModelContent { [Offset(Zestiria: 0x24, Berseria: 0x48)] file: ?*ModelFile }
+
+struct ModelFile {
+    /// Like `CHR_BONE_ALI_ALL_000_MI.tomdlp_p`.
+    [Offset(Zestiria: 0x44, Berseria: 0x80)] name: usize,
+}
+
+/// The bones in its file.
+struct FileSkeleton {
+    /// A `u32` for each, the same ones in every human.
+    [Offset(0x18)] ids: usize,
+
+    [Offset(Zestiria: 0x28, Berseria: 0x38)] bones: usize,
+    [Offset(Zestiria: 0x2C, Berseria: 0x40)] count: u32,
+
+    /// Where each is as the mesh was bound, from the model.
+    [Offset(Zestiria: 0x40, Berseria: 0x68)] binds: usize,
+}
+
+/// Parents come first.
+[Size(0x8)]
+struct FileBone { [Offset(0x4)] parent: i16 }
+
+/// NTS::Graphic::CWorldModel, a model in the world.
+[Virtual, Thiscall]
+trait WorldModel {
+    /// Is its file loaded?
+    [Slot(13)] fn isLoaded() bool;
+
+    /// Null while it has none.
+    [Slot(Zestiria: 29, Berseria: 30)] fn model() ?*?*Model;
+}
+
+/// What `WorldModel` has besides its table.
+struct WorldModelFields {
+    [Offset(Zestiria: 0x14, Berseria: 0x28)] attachments: ?*AttachmentLink,
+    [Offset(Zestiria: 0x18, Berseria: 0x30)] attachmentsEnd: ?*AttachmentLink,
+}
+
+[Size(Zestiria: 0xC, Berseria: 0x18)]
+struct AttachmentLink {
+    [Offset(0x0)] serial: ?*u32,
+    [Offset(Zestiria: 0x4, Berseria: 0x8)] was: u32,
+    [Offset(Zestiria: 0x8, Berseria: 0x10)] attachment: ?*Attachment,
+}
+
+/// A model on one of another's bones.
+struct Attachment {
+    [Offset(Zestiria: 0x24, Berseria: 0x30)] settings: usize,
+    [Offset(Zestiria: 0x38, Berseria: 0x58)] child: ?*ModelHolder,
+}
+
+struct AttachmentSettings { [Offset(Zestiria: 0x4, Berseria: 0x8)] bone: u32 }
+
+/// Good while `serial` is still `was`.
+struct ModelHolder {
+    [Offset(Zestiria: 0x8, Berseria: 0x10)] serial: ?*u32,
+    [Offset(Zestiria: 0xC, Berseria: 0x18)] was: u32,
+    [Offset(Zestiria: 0x10, Berseria: 0x20)] model: ?*WorldModel,
+}
+
+/// NTS::GameObject::CComponentModelShape, the model of an object in the world.
+struct ModelShape {
+    [Offset(Zestiria: 0xE8, Berseria: 0x160)] shown: ?*ShownModel,
+
+    /// Its model's updated next time.
+    [Offset(Zestiria: 0x108, Berseria: 0x190)] isDirty: bool,
+}
+
+struct ShownModel {
+    [Offset(Zestiria: 0x1C, Berseria: 0x38)] serial: ?*u32,
+    [Offset(Zestiria: 0x20, Berseria: 0x40)] was: u32,
+    [Offset(Zestiria: 0x24, Berseria: 0x48)] model: ?*WorldModel,
+}
+
+/// The table of `ModelShape`.
+[Virtual, Thiscall, At(
+    Zestiria: Class("NTS::GameObject::CComponentModelShape"),
+    Berseria: Class("NTS::GameObject::CComponentModelShape", Module("TLSampleViewerTO12.dll")),
+)]
+trait ModelShapeCalls {
+    /// Updates its model, on any of the game's threads.
+    [Only(Zestiria), Slot(19)] fn update(a: u32, b: u32) void;
+
+    /// The same.
+    [Only(Berseria), Slot(8)] fn updateAt(world: *Math.Mat4f) void;
+}
+
+// What the plugin has to know about each, as `Scene.entityData`
+
+struct Placed {
+    /// Where it is with edits. Null until it's updated.
+    world: ?Math.Mat4d = null,
+}
+
+/// What it's on.
+[Component(cached), Hidden]
+struct Worn {
+    by: EntityId,
+
+    /// Its id.
+    bone: u32,
+}

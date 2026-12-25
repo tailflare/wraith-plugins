@@ -15,6 +15,7 @@ const plugin: Wraith.Plugin = {
         "wraith.hide-hud",
         "wraith.speed",
         "wraith.posing",
+        "wraith.animation",
         "wraith.archives",
         "wraith.textures",
     },

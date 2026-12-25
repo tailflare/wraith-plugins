@@ -1,0 +1,31 @@
+namespace NtsPlugin;
+use Wraith;
+
+const plugin: Wraith.Plugin = {
+    title: "Bandai Namco NTS",
+    version: "0.0.0",
+    id: "nts",
+    summary: "The engine of Tales of Zestiria and Tales of Berseria Remastered.",
+    author: "Wraith",
+    native: { x86: "wraith-nts_x86.dll", x64: "wraith-nts_x64.dll" },
+    features: {
+        "wraith.game-loop",
+        "wraith.scene",
+        "wraith.camera",
+        "wraith.hide-hud",
+        "wraith.speed",
+        "wraith.posing",
+    },
+    without: { "wraith.blend-shapes" },
+    supersedes: { "unity" },
+};
+
+targets BandaiNts {
+    /// Tales of Zestiria.
+    [Engine({ custom: "nts" }), GameId("tales-of-zestiria", "steam.351970"), Exes("Tales of Zestiria.exe")]
+    Zestiria: windows-x86,
+
+    /// Tales of Berseria Remastered, which is Unity with the engine in a DLL.
+    [GameId("tales-of-berseria-remastered", "steam.2331020"), Exes("Tales of Berseria Remastered_Game.exe")]
+    Berseria: windows-x64,
+}

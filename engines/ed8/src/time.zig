@@ -3,6 +3,7 @@
 const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
+const Clips = @import("clips.zig").Clips;
 const Models = @import("models.zig").Models;
 const F = @import("ed8plugin");
 const W = wraith.Wraith;
@@ -89,6 +90,7 @@ pub fn Time(comptime tag: F.FalcomEd8) type {
             defer @atomicStore(bool, &is_updating, false, .release);
             if (set.table == null) scale(app);
             defer putBack(app);
+            Clips(tag).load();
             return update.original(app, dt);
         }
 

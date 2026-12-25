@@ -1,0 +1,167 @@
+namespace Ed8Plugin;
+use Wraith;
+
+// A model's animation. Its scripts play clips by name into voices, all of which are blended into its joints at once
+
+/// FAnimationController.
+struct Animator {
+    /// Runs the blend. Null has nothing written to the joints.
+    [Offset(Cs1: 0x48, Cs2 | TokyoXanadu: 0x1C, Cs3 | Cs4 | Reverie: 0x38)] network: ?*void,
+
+    /// Nothing moves on, nor is anything blended.
+    [Offset(Cs1: 0x12, Cs2 | TokyoXanadu: 0x2D, Cs3 | Cs4: 0x55, Reverie: 0x51)] isStopped: bool,
+
+    /// The same, in the older games.
+    [Only(Cs1 | Cs2 | TokyoXanadu), Offset(Cs1: 0x11, Cs2 | TokyoXanadu: 0x2C)] isHeld: bool,
+
+    /// Called once what's playing ends.
+    [Offset(Cs1: 0x20, Cs2 | TokyoXanadu: 0x38, Cs3 | Cs4 | Reverie: 0x68)] ended: ?*void,
+
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Offset(Cs2 | TokyoXanadu: 0x30, Cs3 | Cs4 | Reverie: 0x58)] layerCount: u32,
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Offset(Cs2 | TokyoXanadu: 0x34, Cs3 | Cs4 | Reverie: 0x60)] layers: ?*Layer,
+
+    // Cold Steel I has one voice for each of the blender's weights
+
+    [Only(Cs1), Offset(0x0C)] blendTime: f32,
+    [Only(Cs1), Offset(0x2C)] intervals: ?*?*Interval,
+    [Only(Cs1), Offset(0x34)] scalers: ?*?*Scaler,
+    [Only(Cs1), Offset(0x3C)] voices: ?*?*Voice,
+    [Only(Cs1), Offset(0x40)] blender: ?*Blender,
+
+    /// Moves on its clips and weights, then blends them into its joints.
+    [Thiscall, At(
+        Cs1: Sig("55 8B EC 6A ?? 68 ?? ?? ?? ?? 64 A1 ?? ?? ?? ?? 50 83 EC ?? 53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 ?? 64 A3 ?? ?? ?? ?? 8B F1 80 7E"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 57 8B CB E8 ?? ?? ?? ?? 8D 45", Rip),
+        Cs3: Sig("E8 ?? ?? ?? ?? 0F 28 74 24 ?? 48 8B 5C 24", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? F6 05 ?? ?? ?? ?? ?? 0F 84", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? EB ?? 49 8B 45", Rip),
+        TokyoXanadu: Sig("E8 ?? ?? ?? ?? 8B CE E8 ?? ?? ?? ?? F3 0F 10 05", Rip),
+    )]
+    fn advance(dt: f32) void;
+}
+
+/// Voices that fade into each other.
+[Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Size(Cs2 | TokyoXanadu: 0x30, Cs3 | Cs4: 0x68, Reverie: 0x70)]
+struct Layer {
+    [Offset(Cs2 | TokyoXanadu: 0x08, Cs3 | Cs4 | Reverie: 0x10)] voiceCount: u32,
+    [Offset(Cs2 | TokyoXanadu: 0x0C, Cs3 | Cs4 | Reverie: 0x18)] voices: ?*?*Voice,
+    [Offset(Cs2 | TokyoXanadu: 0x14, Cs3 | Cs4 | Reverie: 0x28)] weights: ?*f32,
+
+    /// What each fades from.
+    [Only(Cs3 | Cs4 | Reverie), Offset(0x38)] froms: ?*f32,
+
+    [Offset(Cs2 | TokyoXanadu: 0x24, Cs3 | Cs4 | Reverie: 0x54)] blendTime: f32,
+    [Only(Cs3 | Cs4 | Reverie), Offset(0x58)] blended: f32,
+    [Offset(Cs2 | TokyoXanadu: 0x28, Cs3 | Cs4 | Reverie: 0x60)] weight: f32,
+}
+
+/// PAnimationController, one clip in the blend.
+struct Voice {
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x08, Cs3 | Cs4 | Reverie: 0x10)] clips: ?*ClipSet,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x0C, Cs3 | Cs4 | Reverie: 0x18)] clip: ?*Clip,
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Offset(Cs2 | TokyoXanadu: 0x10, Cs3 | Cs4 | Reverie: 0x20)] time: ?*ClipTime,
+}
+
+/// FTimeController. Where a voice is in its clip.
+[Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu)]
+struct ClipTime {
+    [Offset(Cs2 | TokyoXanadu: 0x0C, Cs3 | Cs4 | Reverie: 0x18)] start: f32,
+
+    /// Seconds since `start`.
+    [Offset(Cs2 | TokyoXanadu: 0x10, Cs3 | Cs4 | Reverie: 0x1C)] position: f32,
+
+    [Offset(Cs2 | TokyoXanadu: 0x14, Cs3 | Cs4 | Reverie: 0x20)] length: f32,
+
+    /// Has it go in steps of one frame. 0 for none.
+    [Only(Cs3 | Cs4 | Reverie), Offset(Cs3: 0x34, Cs4 | Reverie: 0x30)] fps: u32,
+
+    /// Stays at its end.
+    [Offset(Cs2: 0x28, Cs3: 0x38, Cs4 | Reverie: 0x34, TokyoXanadu: 0x2C)] isOnce: bool,
+
+    [Offset(Cs2: 0x29, Cs3: 0x39, Cs4 | Reverie: 0x35, TokyoXanadu: 0x2D)] isReversed: bool,
+
+    /// Goes back once it's at its end.
+    [Offset(Cs2: 0x2A, Cs3: 0x3A, Cs4 | Reverie: 0x36, TokyoXanadu: 0x2E)] isMirrored: bool,
+
+    [Offset(Cs2: 0x2B, Cs3: 0x3B, Cs4 | Reverie: 0x37, TokyoXanadu: 0x2F)] hasEnded: bool,
+}
+
+/// PTimeIntervalController2, a part of a clip over and over.
+[Only(Cs1)]
+struct Interval {
+    /// The time that's its start.
+    [Offset(0x0C)] from: f32,
+
+    [Offset(0x10)] start: f32,
+    [Offset(0x14)] length: f32,
+    [Offset(0x18)] isMirrored: bool,
+}
+
+/// PTimeScaleOffsetController, the game's time as `scale` of it and `offset`.
+[Only(Cs1)]
+struct Scaler {
+    [Offset(0x0C)] scale: f32,
+    [Offset(0x10)] offset: f32,
+}
+
+/// PAnimationWeightedBlenderController.
+[Only(Cs1)]
+struct Blender {
+    [Offset(0x14)] count: u32,
+    [Offset(0x18)] weights: ?*f32,
+}
+
+/// PAnimationSet, what a model has loaded. Counts can have their top bit set, as a flag.
+struct ClipSet {
+    [Offset(0x00)] count: u32,
+
+    /// The clip itself when there's only one.
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] clips: ?*?*Clip,
+}
+
+/// PAnimationClip.
+struct Clip {
+    /// With its lowest bit as a flag.
+    [Offset(Cs1 | Cs2: 0x1C, Cs3 | Cs4 | Reverie: 0x40, TokyoXanadu: 0x24)] name: ?*u8,
+
+    /// Its first and last times. 0 when it has any.
+    [Thiscall, At(
+        Cs1: Sig("E8 ?? ?? ?? ?? D9 E8 8D 8E", Rip),
+        Cs2: Sig("E8 ?? ?? ?? ?? 85 C0 74 ?? D9 EE", Rip),
+        Cs3: Sig("E8 ?? ?? ?? ?? 0F 57 E4 0F 2F E6", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 0F 57 E4 0F 2F E6", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 0F 57 E4 0F 2F E6", Rip),
+        TokyoXanadu: Sig("55 8B EC 51 53 8B D9 56 8B 43"),
+    )]
+    fn range(start: *f32, end: *f32) i32;
+}
+
+/// A character's scripts.
+[Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu)]
+struct Script {
+    [Offset(Cs2 | TokyoXanadu: 0xB4, Cs3: 0x6B8, Cs4: 0xCB8, Reverie: 0x3138)] file: ?*ScriptFile,
+}
+
+/// Its functions, code or data. Offsets are from its start.
+[Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu)]
+struct ScriptFile {
+    /// Where each function's offset is, a u32.
+    [Offset(0x08)] functions: u32,
+
+    /// Where each function's name's offset is, a u16.
+    [Offset(0x10)] names: u32,
+
+    [Offset(0x14)] count: u32,
+}
+
+/// An animation a character has, loaded or not.
+[Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Size(0x44)]
+struct ClipRow {
+    /// Those it's loaded with, as bits. 0 ends a script's.
+    [Offset(0x00)] groups: u32,
+
+    /// The file it's in.
+    [Offset(0x04)] package: [0x20]u8,
+
+    [Offset(0x24)] name: [0x20]u8,
+}

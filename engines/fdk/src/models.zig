@@ -1,4 +1,4 @@
-//! Everyone's model and what's on them, edited on whichever thread works out its bones, or from here while the world's stopped. A new costume remakes one, which stays the same entity.
+//! Everyone's model, what's on them and the world's objects, edited on whichever thread works out its bones, or from here while the world's stopped. A new costume remakes one, which stays the same entity.
 
 const std = @import("std");
 const sdk = @import("wraith_sdk");
@@ -6,7 +6,9 @@ const wraith = @import("wraith");
 const skry = @import("skry").skry;
 const places = @import("places.zig");
 const F = @import("fdkplugin");
+const Clips = @import("clips.zig").Clips;
 const Names = @import("names.zig").Names;
+const Objects = @import("objects.zig").Objects;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const Mat4d = @import("wraith_math").Wraith.Math.Mat4d;
@@ -34,6 +36,7 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
 
         const Who = F.FdkPlugin.Who;
         const Worn = F.FdkPlugin.Worn;
+        const Prop = F.FdkPlugin.Prop;
         const SkeletonNodes = F.FdkPlugin.SkeletonNodes;
 
         /// Held as one's added or attached, so no other thread does too.
@@ -41,6 +44,9 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
 
         /// Held while a stopped world's bones are worked out, so none are freed.
         var pausing: std.Io.Mutex = .init;
+
+        /// Who has `pausing`, as the game can free one in what's called with it.
+        var pausing_thread: std.Thread.Id = 0;
 
         /// Characters were, since `updatedAll`.
         var has_updated: bool = false;
@@ -70,9 +76,11 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
             follow() catch given.log().write(.err, "nothing can be moved or posed");
             // First, as one that's known has to be forgotten
             if (!sdk.hooks.add(Free, Model.free_find(), freed, &free, "nobody's in the scene", .{})) return;
+            Clips(tag).start(given);
             const at = if (says_model) Character.onModelAnimated_find() else Character.onAnimated_find();
             _ = sdk.hooks.add(Animated, at, if (says_model) heardModel else heard, &animated, "characters have their models' names", .{});
             _ = sdk.hooks.add(Modify, Model.updateModifiers_find(), modified, &modify, "nobody's in the scene", .{});
+            Objects(tag).start(given);
         }
 
         /// Moved first, as a pose goes with where it is.
@@ -85,10 +93,12 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
         pub fn stop() void {
             sdk.drop(&modify.hook);
             sdk.drop(&animated.hook);
+            Clips(tag).stop();
             sdk.drop(&spots);
             sdk.drop(&poses);
             sdk.drop(&called);
             for (&maps) |*x| sdk.drop(x);
+            Objects(tag).stop();
             // Once nothing reads them
             sdk.drop(&free.hook);
             sdk.drop(&skinning);
@@ -164,10 +174,14 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
         /// A new costume's another model. Without one by the next update of characters, it's gone.
         fn freed(model: *Model) callconv(.c) void {
             if (entityOf(model)) |entity| {
-                pausing.lockUncancelable(io);
-                defer pausing.unlock(io);
-                scene.detachHandle(F.FdkPlugin.CharactersUpdated, handleOf(model), 1);
+                const is_ours = @atomicLoad(std.Thread.Id, &pausing_thread, .acquire) == std.Thread.getCurrentId();
+                if (!is_ours) pausing.lockUncancelable(io);
+                defer if (!is_ours) pausing.unlock(io);
+                if (isProp(entity)) {
+                    scene.removeEntity(handleOf(model));
+                } else scene.detachHandle(F.FdkPlugin.CharactersUpdated, handleOf(model), 1);
                 unhang(entity);
+                Clips(tag).forget(entity);
             }
             free.original(model);
         }
@@ -192,9 +206,12 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
             // What moves by itself is left to a later call this frame
             if (step) |x| if (x.* < 0) return;
             if (model.listener != 0) @atomicStore(bool, &has_updated, true, .release);
-            const entity = entityOf(model) orelse
-                // A prop on its own isn't in the scene
-                if (model.listener != 0) add(model, null) orelse return else return;
+            const entity = known: {
+                const entity = entityOf(model) orelse break :known add(model, null) orelse return;
+                if (model.listener == 0 or !isProp(entity)) break :known entity;
+                // It's a character since
+                break :known addAgain(model, null) orelse return;
+            };
             round(entity);
             for (attachmentsOf(model)) |at| hold(entity, at orelse continue);
         }
@@ -206,19 +223,32 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
             skinning.end();
         }
 
+        /// Before each update of the world. Game thread.
+        pub fn loadClips() void {
+            Clips(tag).load();
+        }
+
         /// Everyone's, in place of the game's update. Game thread.
         pub fn whilePaused() void {
             pausing.lockUncancelable(io);
             defer pausing.unlock(io);
+            @atomicStore(std.Thread.Id, &pausing_thread, std.Thread.getCurrentId(), .release);
+            defer @atomicStore(std.Thread.Id, &pausing_thread, 0, .release);
             const view = scene.view();
             if (view.table == null) return;
             defer view.drop();
-            for (view.having(W.Character)) |entity| {
-                const model = modelOf(entity) orelse continue;
-                were.clearRetainingCapacity();
-                noteBones(model) catch return;
-                settle(model, 0, 0);
-            }
+            Clips(tag).whilePaused();
+            // Only the game's updates count
+            @atomicStore(bool, &has_updated, false, .release);
+            for (view.having(W.Character)) |entity| if (!Clips(tag).isOn(entity)) settleAll(entity);
+            for (view.having(Prop)) |entity| if (!Objects(tag).whilePaused(entity) and !Clips(tag).isOn(entity)) settleAll(entity);
+        }
+
+        fn settleAll(entity: W.EntityId) void {
+            const model = modelOf(entity) orelse return;
+            were.clearRetainingCapacity();
+            noteBones(model) catch return;
+            settle(model, 0, 0);
         }
 
         /// Adds where the bones that things on `model` are on are to `were`.
@@ -264,12 +294,12 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
             return .of(.{ .pointer = @ptrCast(@constCast(model)) });
         }
 
-        fn entityOf(model: *const Model) ?W.EntityId {
+        pub fn entityOf(model: *const Model) ?W.EntityId {
             return scene.find(handleOf(model));
         }
 
         /// Null while it's detached.
-        fn modelOf(entity: W.EntityId) ?*Model {
+        pub fn modelOf(entity: W.EntityId) ?*Model {
             return switch ((scene.fromId(entity) orelse return null).get() orelse return null) {
                 .pointer => |x| @ptrCast(@alignCast(x)),
                 else => null,
@@ -289,15 +319,40 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
             const entity = scene.addEntity(handleOf(model));
             // The camera's map is the first for names
             called.add(entity, .{}) catch {};
+            Clips(tag).add(entity);
             inline for (.{ W.Skeleton, W.Pose }) |T| scene.components(T).add(entity, .{}) catch {};
             scene.components(W.BoundsFromPose).give(entity, .{}) catch {};
             if (on) |x| {
                 scene.components(Worn).give(entity, x) catch {};
                 scene.components(W.Parent).add(entity, .{}) catch {};
-            } else scene.components(W.Character).give(entity, .{}) catch {};
+            } else if (model.listener != 0) {
+                scene.components(W.Character).give(entity, .{}) catch {};
+            } else scene.components(Prop).give(entity, .{}) catch {};
             // What's on another goes where that has it
             spots.add(entity, .{ .held = .onTop, .readOnly = on != null }) catch {};
             return entity;
+        }
+
+        /// Added if it's new, or null for what isn't one.
+        pub fn propOf(model: *Model) ?W.EntityId {
+            const entity = entityOf(model) orelse add(model, null) orelse return null;
+            return if (isProp(entity)) entity else null;
+        }
+
+        /// Has it say it can't be moved or posed.
+        pub fn fix(entity: W.EntityId) void {
+            spots.add(entity, .{ .readOnly = true }) catch {};
+            poses.add(entity, .{ .readOnly = true }) catch {};
+        }
+
+        fn isProp(entity: W.EntityId) bool {
+            return scene.components(Prop).raw(entity) != null;
+        }
+
+        /// As what it is now.
+        fn addAgain(model: *Model, on: ?Worn) ?W.EntityId {
+            scene.removeEntity(handleOf(model));
+            return add(model, on);
         }
 
         /// Notes that `at` is on `wearer`, whose bones are done, so its own are placed next.
@@ -316,8 +371,8 @@ pub fn Models(comptime tag: F.FalcomFdk) type {
             };
             const was = scene.components(Worn).raw(entity) orelse {
                 // A character that's carried is still one
-                if (child.listener != 0) return;
-                return wear(entity, on);
+                if (child.listener == 0) _ = addAgain(child, on);
+                return;
             };
             if (!std.meta.eql(was, on)) wear(entity, on);
         }

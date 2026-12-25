@@ -1,4 +1,4 @@
-Opens Cheat Engine tables (`.CT`) in Wraith's workbench. Cheat Engine isn't needed.
+A [Wraith](https://wraith.io) plugin that opens Cheat Engine tables (`.CT`) in the workbench. Cheat Engine isn't needed.
 
 ## What it adds
 

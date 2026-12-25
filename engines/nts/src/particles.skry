@@ -1,0 +1,20 @@
+namespace NtsPlugin;
+use Wraith;
+
+/// Makes and moves the particles of an effect.
+[Only(Zestiria)]
+struct Emitter {
+    /// Steps till it makes more. The game leaves 0 on one that does each frame, however short.
+    [Offset(0x1D0)] wait: f32,
+
+    /// How many particles it has.
+    [Offset(0x1E8)] count: u32,
+
+    /// Makes this frame's. One with a parent makes them where the parent's end.
+    [Stdcall, At(Sig("E8 ?? ?? ?? ?? D9 87 ?? ?? ?? ?? 8B 06", Rip))]
+    fn emit(steps: f32, world: *Math.Mat4f, parent: ?*Emitter) void;
+}
+
+/// Draws from memory, through buffers of a fixed size.
+[Only(Zestiria), Cdecl, At(Sig("55 8B EC 83 7D ?? ?? 0F 84"))]
+static fn drawIndexed(vertices: *u8, indices: *u16, format: u32, vertex_count: u32, index_count: u32, topology: u32) void;

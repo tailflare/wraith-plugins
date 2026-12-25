@@ -9,8 +9,39 @@ struct Character {
     [Only(Kuro), Offset(0x1B0)] shortId: u16,
     [Offset(Kai: 0x2B8, Kuro: 0x2C0, Kuro2: 0x2B8, Sora1: 0x2B0, Sora2: 0x2E8, YsX: 0x1B0)] model: ?*Model,
 
+    /// Every animation it has. Some are only loaded once a battle or scene plays them.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Offset(Kai: 0x358, Kuro: 0x338, Kuro2: 0x330, Sora1: 0x350, Sora2: 0x388)] clips: ?*ClipRow,
+
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Offset(Kai: 0x360, Kuro: 0x340, Kuro2: 0x338, Sora1: 0x358, Sora2: 0x390)] clipCount: u64,
+
+    /// Ys X's `std::unordered_map` of them, by its list's end.
+    [Only(YsX), Offset(0x1000)] clipFiles: ?*ClipFile,
+
+    [Only(YsX), Offset(0x1008)] clipFileCount: u64,
+
     /// How much of it is seen, 0 to 1, by how close the camera is.
     [Offset(Kai: 0x1F5C, Kuro: 0x8C4, Kuro2: 0x1E48, Sora1: 0x243C, Sora2: 0x24C0)] nearFade: f32,
+
+    /// Loads one of its `clips`, for its model to have after `bindClip`. Daybreak's does both.
+    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
+        Kai: Sig("48 89 5C 24 10 56 48 83 EC 40 8B 82"),
+        Kuro: Sig("48 89 5C 24 18 48 89 6C 24 20 56 57 41 56 48 83 EC 50 48 8B F2 48 8B E9 8B 82"),
+        Kuro2: Sig("48 89 5C 24 18 48 89 6C 24 20 56 57 41 56 48 83 EC 50 48 8B FA 48 8B F1 8B 82"),
+        Sora1: Sig("48 89 5C 24 10 57 48 83 EC 30 8B 82"),
+        Sora2: Sig("48 89 5C 24 10 57 48 83 EC 30 8B 82"),
+    )]
+    fn loadClip(row: ?*ClipRow) bool;
+
+    [Only(Kai | Sora1 | Sora2), At(
+        Kai: Sig("48 89 5C 24 18 57 48 83 EC 50 48 8B DA 48 8B F9 48 8B 12"),
+        Sora1: Sig("48 89 5C 24 18 56 48 83 EC 60 48 8B 02 48 8B DA"),
+        Sora2: Sig("48 89 5C 24 18 56 48 83 EC 60 48 8B 02 48 8B DA"),
+    )]
+    fn bindClip(row: ?*ClipRow) bool;
+
+    /// Loads one of its `clipFiles`, for its model to have.
+    [Only(YsX), At(Sig("48 89 5C 24 18 48 89 6C 24 20 56 57 41 54 41 56 41 57 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 ?? ?? ?? ?? 48 8B EA"))]
+    fn loadClipFile(name: ?*u8) void;
 
     /// Its model's animated, right before `updateModifiers`.
     [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
@@ -42,6 +73,8 @@ struct Model {
     /// Named after the model's file, like `chr0002_c04`. Its bones are under it.
     [Offset(Kai: 0x48, Kuro: 0x40, Kuro2: 0x40, Sora1: 0x48, Sora2: 0x48, YsX: 0x48)] root: ?*Node,
 
+    [Offset(Kai: 0xE0, Kuro: 0xC0, Kuro2: 0xC0, Sora1: 0xE0, Sora2: 0xE0, YsX: 0xE0)] player: ?*ClipPlayer,
+
     /// Told once it's animated. Characters have one, and props don't.
     [Offset(Kai: 0xD8, Kuro: 0xB8, Kuro2: 0xB8, Sora1: 0xD8, Sora2: 0xD8, YsX: 0xD8)] listener: u64,
 
@@ -49,6 +82,20 @@ struct Model {
     [Offset(Kai: 0x100, Kuro: 0xE0, Kuro2: 0xE0, Sora1: 0x100, Sora2: 0x100, YsX: 0x100)] attachments: ?*?*Attachment,
 
     [Offset(Kai: 0x108, Kuro: 0xE8, Kuro2: 0xE8, Sora1: 0x108, Sora2: 0x108, YsX: 0x108)] attachmentCount: u64,
+
+    /// Animates it, places its bones in `parent`, runs `updateModifiers`, then does the same for what's on it.
+    [Only(Kuro | Kuro2 | Sora1 | Sora2 | YsX), At(
+        Kuro: Sig("E8 ?? ?? ?? ?? 48 8B 07 48 8B 58", Rip),
+        Kuro2: Sig("E8 ?? ?? ?? ?? 90 89 1F", Rip),
+        Sora1: Sig("E8 ?? ?? ?? ?? 4D 39 A6", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 44 38 AB", Rip),
+        YsX: Sig("E8 ?? ?? ?? ?? 44 89 6B", Rip),
+    )]
+    fn update(dt: f32, parent: ?*Math.Mat4f, context: u64, step: ?*f32) void;
+
+    /// The same in Horizon, which can leave out the modifiers.
+    [Only(Kai), At(Sig("E8 ?? ?? ?? ?? FF C6 E9", Rip))]
+    fn updateWith(dt: f32, parent: ?*Math.Mat4f, context: u64, step: ?*f32, modifiers: bool) void;
 
     /// IK, then what moves by itself, like hair. A `step` under 0 leaves that to a later call.
     [At(
@@ -169,6 +216,10 @@ struct Who {
 
     character: u64,
 }
+
+/// It's in the world by itself, and not a character.
+[Component(cached), Hidden]
+struct Prop;
 
 /// What it's on.
 [Component(cached), Hidden]

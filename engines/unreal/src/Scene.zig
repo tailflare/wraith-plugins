@@ -668,8 +668,19 @@ fn placeOfActor(actor: *U.Actor) skry.Opt(W.Transform) {
 }
 
 fn moveActor(actor: *U.Actor, to: W.Transform) U.UnrealError {
+    if (U.Actor.RootComponent_place_find() != null) if (actor.RootComponent()) |root| makeMovable(root) catch |err| return .from(err);
     const moved: U.UnrealError.Error!void = if (actor.K2_SetActorTransform(asUnreal(to), false, true).get()) |_| {} else |err| err;
     return .from(moved);
+}
+
+/// Unreal ignores a move of what isn't, with no error. What's on it follows.
+fn makeMovable(c: *U.SceneComponent) U.UnrealError.Error!void {
+    const movable = 2;
+    if (U.SceneComponent.Mobility_place_find() == null or c.Mobility() == movable) return;
+    if (U.SceneComponent.SetMobility_find() == null) return error.NotMovable;
+    try c.SetMobility(movable).check();
+    var buf: [1024]u8 = undefined;
+    sdk.log.write(.info, "Made {s} movable, so it can be moved", .{ue.nameOfLive(@intFromPtr(c), &buf) orelse "a component"});
 }
 
 fn placeOfLens(c: *U.CameraComponent) skry.Opt(W.Transform) {
@@ -678,6 +689,7 @@ fn placeOfLens(c: *U.CameraComponent) skry.Opt(W.Transform) {
 }
 
 fn moveLens(c: *U.CameraComponent, to: W.Transform) U.UnrealError {
+    makeMovable(@ptrCast(c)) catch |err| return .from(err);
     return U.SceneComponent.K2_SetWorldTransform(@ptrCast(c), asUnreal(to), false, true);
 }
 

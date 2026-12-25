@@ -16,6 +16,25 @@ struct Object {
 trait ObjectCalls {
     /// Frees its model. The destructor calls it once this is the object's table.
     [Slot(1)] fn clear() void;
+
+    /// Places its model and updates it. `kind` is 0, 1 or any other for both.
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Slot(Cs2 | TokyoXanadu: 10, Cs3: 8, Cs4 | Reverie: 16)]
+    fn updateAs(dt: f32, kind: i32) void;
+
+    /// The same in Cold Steel I.
+    [Only(Cs1), Slot(10)] fn update(dt: f32) void;
+}
+
+/// The table of what's in the world, like doors and chests.
+[Virtual, Thiscall, At(Class("ObjectWork"))]
+trait PropCalls {
+    [Slot(1)] fn clear() void;
+}
+
+/// The table of what enemies drop.
+[Only(TokyoXanadu), Virtual, Thiscall, At(Class("DropItemWork"))]
+trait DropCalls {
+    [Slot(1)] fn clear() void;
 }
 
 /// CharWork, which is an `Object` too.
@@ -27,6 +46,26 @@ struct Character {
     [Offset(Cs1: 0x3C8, Cs1Jp: 0x3B8, Cs2: 0x408, Cs2Jp: 0x3F8, Cs3: 0x828, Cs4: 0x960, Reverie: 0xA78, TokyoXanadu: 0x5C8)] childCount: u32,
 
     [Offset(Cs1: 0x3CC, Cs1Jp: 0x3BC, Cs2: 0x40C, Cs2Jp: 0x3FC, Cs3: 0x830, Cs4: 0x968, Reverie: 0xA80, TokyoXanadu: 0x5CC)] children: ?*?*Object,
+
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Offset(Cs2: 0x4B4, Cs2Jp: 0x4A4, Cs3: 0xA50, Cs4: 0xB90, Reverie: 0xCB8, TokyoXanadu: 0x894)]
+    script: ?*Script,
+
+    /// Animations that aren't in `script`. Its top bit can be set, as a flag.
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Offset(Cs2: 0x420, Cs2Jp: 0x410, Cs3: 0x858, Cs4: 0x970, Reverie: 0xA88, TokyoXanadu: 0x5E0)]
+    clipCount: u32,
+
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Offset(Cs2: 0x424, Cs2Jp: 0x414, Cs3: 0x860, Cs4: 0x978, Reverie: 0xA90, TokyoXanadu: 0x5E4)]
+    clips: ?*ClipRow,
+
+    /// Loads the animation called `name` when `package` is empty. The game's `kind` and `groups` are 0 then.
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Thiscall, At(
+        Cs2: Sig("55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 ?? ?? ?? ?? 50 81 EC ?? ?? ?? ?? A1 ?? ?? ?? ?? 33 C5 89 45 F0 53 56 57 50 8D 45 F4 64 A3 ?? ?? ?? ?? 8B D9 89 9D ?? ?? ?? ?? 8B 45 10 8B 4B 78 8B 75 08 8B 7D 0C"),
+        Cs3: Sig("40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 48 C7 45 ?? FE FF FF FF 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 ?? ?? ?? ?? 49 8B D9"),
+        Cs4: Sig("40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 48 C7 45 B0"),
+        Reverie: Sig("48 89 5C 24 ?? 4C 89 4C 24 ?? 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? B8 30"),
+        TokyoXanadu: Sig("55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 ?? ?? ?? ?? 50 81 EC ?? ?? ?? ?? A1 ?? ?? ?? ?? 33 C5 89 45 F0 53 56 57 50 8D 45 F4 64 A3 ?? ?? ?? ?? 8B D9 89 9D ?? ?? ?? ?? 8B 45 10 8B 4B 78 8B 75 08 8B 7D 0C"),
+    )]
+    fn loadClips(package: *u8, name: *u8, only: ?*void, kind: u8, groups: u32) void;
 
     /// Updates its model.
     [Only(Cs2 | TokyoXanadu), Thiscall, At(
@@ -119,6 +158,9 @@ struct Model {
     [Offset(Cs1 | Cs2: 0x2C, Cs3: 0x88, Cs4 | Reverie: 0xA0, TokyoXanadu: 0x34)] pointCount: u32,
 
     [Offset(Cs1 | Cs2: 0x30, Cs3: 0x90, Cs4 | Reverie: 0xA8, TokyoXanadu: 0x38)] points: ?*?*AttachPoint,
+
+    /// Null for one that can't be animated.
+    [Offset(Cs1 | Cs2: 0x5C, Cs3: 0x118, Cs4: 0x130, Reverie: 0x150, TokyoXanadu: 0x64)] animator: ?*Animator,
 
     /// Animates it, moves its hair and such, and places what's on it.
     [Thiscall, At(
@@ -221,6 +263,10 @@ struct Who {
     /// Its row in the name table.
     id: i16,
 }
+
+/// It's in the world by itself, and not a character.
+[Component(cached), Hidden]
+struct Prop;
 
 /// What it's on.
 [Component(cached), Hidden]

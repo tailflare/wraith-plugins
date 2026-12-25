@@ -2,6 +2,7 @@
 //! Cutscenes and movies run at 30, and loading as fast as it can.
 
 const wraith = @import("wraith");
+const state = @import("state.zig");
 const Z = @import("zestiria").Zestiria;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -69,27 +70,20 @@ fn check(p: *Pacing) void {
     const at_60 = p.picked.rate == .fps60 and !p.isSlow();
     if (at_60) step(1) else if (p.is_held) step(normal);
     p.is_held = at_60;
-    if (p.patch.table != null) p.limitTo(if (isLoading()) 0 else rateOf(gameStep()));
+    if (p.patch.table != null) p.limitTo(if (state.isLoading()) 0 else rateOf(gameStep()));
 }
 
 /// Something that has to run at 30 frames a second is on.
 fn isSlow(p: *const Pacing) bool {
     if (p.scene.isOn()) return true;
     // A movie's subtitles go by the game's frames
-    if (Z.movie_find()) |movie| if (volatileOf(movie).* != 0) return true;
-    if (p.picked.cutscenes == .fps60) return false;
-    const state = Z.GameState.instance() orelse return false;
-    return volatileOf(&state.cutscene).*;
-}
-
-fn isLoading() bool {
-    const state = Z.GameState.instance() orelse return false;
-    return volatileOf(&state.loading).* or volatileOf(&state.loading_too).*;
+    if (state.isMovieOn()) return true;
+    return p.picked.cutscenes == .fps30 and state.isInCutscene();
 }
 
 fn gameStep() u32 {
     const game = Z.GameStep.instance() orelse return normal;
-    return volatileOf(&game.game).*;
+    return state.volatileOf(&game.game).*;
 }
 
 /// Some events ask for a longer step than usual.
@@ -106,11 +100,6 @@ fn limitTo(p: *Pacing, fps: f64) void {
     p.limit.drop();
     p.limit = new;
     p.limited = fps;
-}
-
-/// Something the game's other threads use.
-fn volatileOf(at: anytype) *volatile @typeInfo(@TypeOf(at)).pointer.child {
-    return @constCast(at);
 }
 
 /// Takes the game's own limit away. False if it can't, with nothing changed.
@@ -135,7 +124,7 @@ fn step(to: u32) void {
     const game = Z.GameStep.instance() orelse return;
     const loop = Z.LoopStep.instance() orelse return;
     for ([_]*u32{ &game.loop, &game.game, &loop.update, &loop.queued, &loop.limit }) |at| {
-        if (volatileOf(at).* != to) volatileOf(at).* = to;
+        if (state.volatileOf(at).* != to) state.volatileOf(at).* = to;
     }
 }
 

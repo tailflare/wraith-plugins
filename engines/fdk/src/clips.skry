@@ -1,0 +1,99 @@
+namespace FdkPlugin;
+use Wraith;
+
+// A model's animation. Its scripts play clips by name, and its player blends those into its bones
+
+struct ClipPlayer {
+    /// All that are loaded for it. Null where one was unloaded.
+    [Offset(0x00)] clips: ?*?*Clip,
+
+    [Offset(0x08)] clipCount: u64,
+
+    /// Those being blended.
+    [Offset(0x18)] playing: ?*?*Clip,
+
+    [Offset(0x20)] playingCount: u64,
+
+    /// Moves on what's playing, then writes its bones' local places.
+    [At(
+        Kai: Sig("E8 ?? ?? ?? ?? 41 C7 86 ?? ?? ?? ?? ?? ?? ?? ?? 44 0F 28 5C 24", Rip),
+        Kuro: Sig("4C 8B DC 55 53 56 49 8D AB"),
+        Kuro2: Sig("4C 8B DC 55 53 56 49 8D AB"),
+        Sora1: Sig("E8 ?? ?? ?? ?? 8B F5 48 39 B7", Rip),
+        Sora2: Sig("E8 ?? ?? ?? ?? 8B F5 48 39 B7", Rip),
+        YsX: Sig("E8 ?? ?? ?? ?? 41 C7 86 ?? ?? ?? ?? ?? ?? ?? ?? 0F 28 7C 24", Rip),
+    )]
+    fn advance(dt: f32) void;
+}
+
+/// One animation of a model, playing or not.
+[Size(Kai: 0xB8, Kuro: 0xB0, Kuro2: 0xB8, Sora1: 0xB8, Sora2: 0xB8, YsX: 0xB8)]
+struct Clip {
+    [Offset(0x00)] name: [32]u8,
+
+    /// What it's a change from, for one that's added to others.
+    [Offset(0x60)] base: ?*void,
+
+    /// Seconds since `start`.
+    [Offset(0x68)] elapsed: f32,
+
+    // Its weight goes from one to the other
+    [Offset(0x70)] weightFrom: f32,
+    [Offset(0x74)] weightTo: f32,
+    [Offset(0x78)] weight: f32,
+    [Offset(0x7C)] blendTime: f32,
+    [Offset(0x80)] blended: f32,
+
+    [Offset(0x90)] start: f32,
+    [Offset(0x94)] end: f32,
+
+    /// 1 for one that isn't added to others.
+    [Offset(Kai: 0xA8, Kuro: 0xA4, Kuro2: 0xA8, Sora1: 0xA8, Sora2: 0xA8, YsX: 0xA8)] kind: u32,
+
+    /// Its time moves on.
+    [Offset(Kai: 0xAC, Kuro: 0xA8, Kuro2: 0xAC, Sora1: 0xAC, Sora2: 0xAC, YsX: 0xAC)] isRunning: bool,
+
+    [Offset(Kai: 0xAD, Kuro: 0xA9, Kuro2: 0xAD, Sora1: 0xAD, Sora2: 0xAD, YsX: 0xAD)] loops: bool,
+
+    // Either has it stop once it weighs nothing
+    [Offset(Kai: 0xAE, Kuro: 0xAA, Kuro2: 0xAE, Sora1: 0xAE, Sora2: 0xAE, YsX: 0xAE)] isEnding: bool,
+    [Offset(Kai: 0xAF, Kuro: 0xAB, Kuro2: 0xAF, Sora1: 0xAF, Sora2: 0xAF, YsX: 0xAF)] endsAtNothing: bool,
+}
+
+/// One of a character's animations, which its scripts list.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Size(Kai: 0xA8, Kuro: 0xA0, Kuro2: 0xA0, Sora1: 0xA8, Sora2: 0xA8)]
+struct ClipRow {
+    [Only(Kai | Sora1 | Sora2), Offset(0x00)] asset: ?*ClipAsset,
+    [Offset(0x08)] name: [32]u8,
+
+    /// Where its model's player has it, or -1.
+    [Only(Kai | Sora1 | Sora2), Offset(0x9C)] clip: i32,
+
+    /// How many times it's been loaded and not unloaded.
+    [Offset(Kai: 0xA4, Kuro: 0x9C, Kuro2: 0x9C, Sora1: 0xA4, Sora2: 0xA4)] uses: i32,
+}
+
+[Only(Kai | Sora1 | Sora2)]
+struct ClipAsset { [Offset(0x298)] clip: ?*void }
+
+/// The same in Ys X, as its map has them.
+[Only(YsX)]
+struct ClipFile {
+    [Offset(0x00)] next: ?*ClipFile,
+
+    /// Where it is instead, once it's 16 or more long.
+    [Offset(0x10)] name: [16]u8,
+
+    [Offset(0x20)] nameLength: u64,
+}
+
+/// What the plugin has to know about each model, as `Scene.entityData`.
+struct Animated {
+    /// Where it was last placed, which a stopped world's is again.
+    place: ?Math.Mat4d = null,
+
+    isPlaced: bool = false,
+
+    /// Which clips it had when they were listed, as a hash.
+    clips: u64 = 0,
+}

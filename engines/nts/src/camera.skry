@@ -1,0 +1,22 @@
+namespace NtsPlugin;
+use Wraith;
+
+/// NTS::Framework::CRendererTO12, in both games. Left-handed, Y up, looking down Z.
+[Virtual, Thiscall, At(
+    Zestiria: Class("NTS::Framework::CRendererTO12"),
+    Berseria: Class("NTS::Framework::CRendererTO12", Module("TLSampleViewerTO12.dll")),
+)]
+trait RendererCalls {
+    /// What the world's drawn from, once a frame, after its tasks. Row vectors.
+    [Slot(Zestiria: 7, Berseria: 8)] fn setCamera(view: *Math.Mat4f, projection: *Math.Mat4f) void;
+}
+
+/// TL's world, which draws in passes.
+opaque World {
+    /// In its call that draws one, whose number is in edi, or ecx in Berseria.
+    [At(
+        Zestiria: Sig("55 8B EC 83 EC ?? 53 56 85 FF"),
+        Berseria: Sig("48 8B C4 48 89 58 ?? 48 89 68 ?? 57 41 56", Module("TLSampleViewerTO12.dll")),
+    )]
+    static drawPass: u8;
+}

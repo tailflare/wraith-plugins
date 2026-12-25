@@ -1,4 +1,4 @@
-Fixes for Tales of Zestiria.
+The [Wraith](https://wraith.io) plugin for Tales of Zestiria: fixes for the game, on top of the NTS plugin.
 
 - **Frame rate:** 30 as the game has it, or 60. Some places may misbehave at 60.
 - **In cutscenes:** 30, as they're timed for it, or 60. Movies always run at 30, for their subtitles, and so does the priest's scene, as it never ends at 60.

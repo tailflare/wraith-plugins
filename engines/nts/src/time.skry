@@ -1,0 +1,26 @@
+namespace NtsPlugin;
+use Wraith;
+
+/// How long this frame is, worked out right before its tasks run. The camera and menus count whole steps instead.
+[At(
+    Zestiria: Sig("D9 05 ?? ?? ?? ?? D9 1D ?? ?? ?? ?? 8B E5 5D C3", Add(6), Abs),
+    Berseria: Sig("F3 0F 11 3D ?? ?? ?? ?? 48 8D 0D", Rip, Module("TLSampleViewerTO12.dll")),
+)]
+struct FrameTime {
+    /// In sixtieths of a second, by the game's own speed. The same as `worldSteps`.
+    [Offset(Zestiria: 0x0, Berseria: 0x28)] steps: f32,
+
+    [Offset(Zestiria: 0x14, Berseria: 0x48)] worldSteps: f32,
+
+    /// `steps` in seconds.
+    [Offset(0x24)] seconds: f32,
+}
+
+/// The game's tasks, on its own threads. The main one waits for them.
+opaque Tasks {
+    [Only(Zestiria), Cdecl, At(Sig("55 8B EC 83 E4 ?? 51 80 7D"))]
+    static fn run(updates: bool) void;
+
+    [Only(Berseria), At(Sig("E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 33 ED 40 38 2D", Rip, Module("TLSampleViewerTO12.dll")))]
+    static fn runAll() void;
+}

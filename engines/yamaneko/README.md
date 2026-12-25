@@ -1,21 +1,14 @@
-Wraith's features in games on Yamaneko, a Falcom engine:
+The [Wraith](https://wraith.io) plugin for games on Yamaneko, a Falcom engine. It makes Wraith's features work in:
 
 - Ys VIII: Lacrimosa of DANA
 - Ys IX: Monstrum Nox
 - The Legend of Nayuta: Boundless Trails
 
-## What it adds
+## Extras
 
-- **Camera:** move it anywhere, with Freecam or Studio.
-- **Posing:** by hand or with IK, also while paused.
-- **Game speed:** slow it down, speed it up or pause it. In Nayuta, menus go with it.
-- **Hide the HUD.**
-- **Scene:** see and change characters, cameras and more.
-- **Game loop:** plugins run in step with the game.
+- **Yamaneko camera:** near clip, on the camera in Studio or the workbench.
 
-On the camera, in Studio or the workbench:
-
-- **Yamaneko camera:** near clip.
+In Nayuta, changing the game's speed changes its menus' too.
 
 ## Tweaks
 

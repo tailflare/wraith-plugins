@@ -1,4 +1,4 @@
-Tweaks for Tokyo Xanadu eX+.
+A [Wraith](https://wraith.io) plugin with tweaks for Tokyo Xanadu eX+.
 
 The camera, posing and game speed come from the ED8 plugin, which it needs.
 

@@ -15,7 +15,7 @@ pub fn Time(comptime tag: F.FalcomEd8) type {
 
         /// The others' only change theirs in scripts, so it's set before the update.
         const eases = switch (tag) {
-            .Cs1, .Cs2 => false,
+            .Cs1, .Cs2, .Xanadu => false,
             else => true,
         };
 
@@ -66,7 +66,7 @@ pub fn Time(comptime tag: F.FalcomEd8) type {
 
         fn updateOf() ?*const Update {
             return switch (tag) {
-                .Cs2, .Cs4 => @ptrCast((Ed8.AppCalls_table() orelse return null).update),
+                .Cs2, .Cs4, .Xanadu => @ptrCast((Ed8.AppCalls_table(tag) orelse return null).update),
                 else => App.update_find(),
             };
         }

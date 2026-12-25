@@ -1,0 +1,16 @@
+namespace TokyoXanadu;
+use Wraith;
+
+const plugin: Wraith.Plugin = {
+    title: "Tokyo Xanadu",
+    version: "0.0.1",
+    summary: "Tweaks for Tokyo Xanadu eX+.",
+    author: "Wraith",
+    native: { x86: "wraith-tokyo-xanadu_x86.dll" },
+};
+
+targets TokyoXanaduGame {
+    /// Tokyo Xanadu eX+.
+    [Depends("ed8"), Engine({ custom: "ed8" }), GameId("tokyo-xanadu-ex", "gog.1908505665", "steam.587260"), Exes("TokyoXanadu.exe")]
+    Ex: windows-x86,
+}

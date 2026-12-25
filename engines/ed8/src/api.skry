@@ -1,0 +1,55 @@
+//! For plugins made for one of its games.
+
+namespace Ed8Plugin;
+use Wraith;
+
+/// Who's in the party, for plugins that depend on this one. Game thread only, and its lists last till the game goes on.
+///
+///     const party = api.plugins().get<Ed8Plugin.Party>();
+trait Party {
+    /// In order: the first `attackers` attack, `supporters` back them, and the rest wait. Nobody till a save's loaded.
+    fn members() []const u16;
+
+    fn attackers() u32;
+    fn supporters() u32;
+
+    /// Who can be added, those who have joined before first.
+    fn everyone() []const u16;
+
+    /// Who the player walks around as.
+    fn controlled() ?u16;
+
+    /// Nothing below works in one.
+    fn isInBattle() bool;
+
+    /// Puts them last. These are false if it can't be done.
+    fn add(id: u16) bool;
+
+    fn remove(id: u16) bool;
+    fn swap(id: u16, with: u16) bool;
+
+    /// The others move along.
+    fn move(id: u16, to: u32) bool;
+
+    /// They have to be one who attacks.
+    fn control(id: u16) bool;
+
+    /// What the game calls a character, like "Rean".
+    fn nameOf(id: u16) ?string;
+}
+
+/// What characters wear, for plugins that depend on this one.
+trait Outfits {
+    /// All the game has for a character, items or not. Game thread only, and lasts till the next call.
+    fn of(id: u16) []const Outfit;
+
+    /// Puts it on them till dropped, without its item. The newest counts.
+    fn wear(id: u16, outfit: u32) ?Skry.Owned;
+}
+
+struct Outfit {
+    /// The same each time the game runs.
+    id: u32,
+
+    name: string,
+}

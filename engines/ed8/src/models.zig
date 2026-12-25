@@ -27,7 +27,7 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
 
         /// The others' call `Model.update`.
         const equips_itself = switch (tag) {
-            .Cs1, .Cs2 => false,
+            .Cs1, .Cs2, .Xanadu => false,
             else => true,
         };
 
@@ -120,7 +120,7 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
         }
 
         fn dressOf() ?*const Dress {
-            if (tag == .Cs2) return Character.updateModel_find();
+            if (tag == .Cs2 or tag == .Xanadu) return Character.updateModel_find();
             return @ptrCast((Ed8.CharacterCalls_table(tag) orelse return null).updateModel);
         }
 

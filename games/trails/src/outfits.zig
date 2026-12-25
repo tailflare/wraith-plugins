@@ -1,8 +1,7 @@
-//! Party members can wear any outfit the game has for them, without its item.
+//! Party members can wear any outfit an FDK game has for them, without its item. `ed8.zig` has the others'.
 
 const std = @import("std");
 const sdk = @import("wraith_sdk");
-const skry = @import("skry").skry;
 const wraith = @import("wraith");
 const game = @import("game.zig");
 const io = sdk.io;
@@ -24,45 +23,29 @@ const usual_row = std.math.maxInt(u32);
 /// On a row of t_name, for a model with no costume.
 const named: u32 = 1 << 30;
 
-/// Not in a DLC.
-const no_dlc = 0xFFFF;
-
 pub fn Outfits(comptime tag: tables.Tag) type {
     return struct {
-        const is_fdk = tables.isFdk(tag);
-        const Wearer = T.Wearer(tag);
-        const Costume = T.Costume(tag);
+        const Wearer = T.Wearer;
+        const Costume = T.Costume;
         const Rows = tables.Rows(Costume);
 
-        /// Daybreak I's is part of a bigger function, and ED8 games' give the model.
-        const worn_fn = switch (tag) {
-            .Kuro => Wearer.model_find,
-            .Cs1, .Cs2 => Wearer.outfit_find,
-            .Cs3 => Wearer.costume_find,
-            .Cs4, .Reverie => Wearer.costumeOf_find,
-            else => rowFn,
-        };
+        /// Daybreak I's is part of a bigger function.
+        const worn_fn = if (tag == .Kuro) Wearer.model_find else rowFn;
+
         const Worn = sdk.hooks.FnOf(@TypeOf(worn_fn()));
-        const detour = switch (tag) {
-            .Kuro => modelBy,
-            .Cs1, .Cs2 => outfitOf,
-            .Cs3 => costumeOf,
-            .Cs4, .Reverie => costumeById,
-            else => wornBy,
-        };
+        const detour = if (tag == .Kuro) modelBy else wornBy;
 
         /// A costume's `kind` for an outfit.
-        const outfit_kind = if (is_fdk) 0 else 5;
+        const outfit_kind = 0;
 
-        const no_item = if (is_fdk) 0 else 9999;
+        const no_item = 0;
 
         var worn: W.Detour(Worn) = .{ .hook = .none, .original = undefined };
         var tasks: W.Tasks = .none;
         var assets: W.Assets = .none;
 
         /// Where models are, in the engine plugin's assets.
-        const model_folders: []const []const u8 = if (is_fdk) &.{"asset/common/model"} else &.{ "data/asset/D3D11", "data/dlc/asset/D3D11" };
-        const model_ending = if (is_fdk) ".mdl" else ".pkg";
+        const model_folder = "asset/common/model";
 
         /// Rows of the costume table by character.
         var picks: std.array_hash_map.Auto(u32, u32) = .empty;
@@ -77,15 +60,9 @@ pub fn Outfits(comptime tag: tables.Tag) type {
             return T.CostumeTable.worn_find(tag);
         }
 
-        /// ED8 games' for swapping someone's model.
-        fn wearFn() if (tag == .Cs1) @TypeOf(Wearer.wearNamed_find()) else @TypeOf(Wearer.wear_find()) {
-            return if (tag == .Cs1) Wearer.wearNamed_find() else Wearer.wear_find();
-        }
-
         pub fn start(given: W.Api) void {
             tasks = given.tasks();
             assets = given.assets();
-            if (!is_fdk and wearFn() == null) return given.log().write(.err, "the game's code isn't as expected, so there's no picking outfits");
             if (sdk.hooks.add(Worn, worn_fn(), detour, &worn, "there's no picking outfits", .{ .enabled = false })) worn.hook.setEnabled(true);
         }
 
@@ -96,7 +73,7 @@ pub fn Outfits(comptime tag: tables.Tag) type {
             picks = .empty;
             lock.unlock(io);
             defer had.deinit(sdk.allocator);
-            if (had.count() > 0) game.run(tasks, @as([]const u32, had.keys()), putOn) catch sdk.log.write(.warn, "the party's outfits stay till they're next put out", .{});
+            if (had.count() > 0) game.run(tasks, {}, putOn) catch sdk.log.write(.warn, "the party's outfits stay till they're next put out", .{});
             sdk.drop(&worn.hook);
             for (made.values()) |row| sdk.allocator.destroy(row);
             made.deinit(sdk.allocator);
@@ -114,7 +91,7 @@ pub fn Outfits(comptime tag: tables.Tag) type {
                 defer lock.unlock(io);
                 if (row) |to| picks.put(sdk.allocator, id, to) catch return sdk.log.write(.warn, "out of memory for an outfit", .{}) else _ = picks.swapRemove(id);
             }
-            game.run(tasks, @as([]const u32, &.{id}), putOn) catch sdk.log.write(.warn, "the game wouldn't change an outfit", .{});
+            game.run(tasks, {}, putOn) catch sdk.log.write(.warn, "the game wouldn't change an outfit", .{});
         }
 
         pub fn picked(id: u32) ?u32 {
@@ -123,73 +100,8 @@ pub fn Outfits(comptime tag: tables.Tag) type {
             return picks.get(id);
         }
 
-        fn putOn(ids: []const u32) W.TweakError.Error!void {
-            if (is_fdk) return Routes(tag).refresh();
-            const field = (tables.saveOf(tag) orelse return).field orelse return;
-            const people: [*]const ?*Wearer = @ptrCast(field.people orelse return);
-            const is_fighting = tables.isInBattle(tag);
-            for (people[0..tables.count(field.peopleCount)]) |one| {
-                const who = one orelse continue;
-                if (std.mem.findScalar(u32, ids, idOf(who)) == null) continue;
-                if (tag == .Cs1) {
-                    who.wearNamed(null);
-                } else if (!who.isScripted) who.wear(null, true) else continue;
-                if (is_fighting) arm(who);
-            }
-        }
-
-        /// A new model starts with its weapon away.
-        fn arm(who: *Wearer) void {
-            for ([_][*:0]const u8{ "ShowEquip", "AniBtlWait" }) |script| {
-                const name: *u8 = @ptrCast(@constCast(script));
-                switch (tag) {
-                    .Cs1 => if (Wearer.runScriptIn_find() != null) who.runScriptIn(0, name, true, true, false),
-                    .Reverie => if (Wearer.runScriptWith_find() != null) who.runScriptWith(name, true, 0),
-                    else => if (Wearer.runScript_find() != null) who.runScript(name, true),
-                }
-            }
-        }
-
-        /// Whose clothes they wear, as the game works it out.
-        fn idOf(who: *const Wearer) u32 {
-            return switch (tag) {
-                .Cs1 => if (who.id == 999) 0 else who.id,
-                .Cs2 => switch (who.id) {
-                    999, 900...904 => 0,
-                    905...909 => 18,
-                    else => who.id,
-                },
-                .Cs3 => if (who.wearsAs != 0xFFFF) who.wearsAs else who.id,
-                else => who.id,
-            };
-        }
-
-        fn outfitOf(who: *Wearer, other: ?*u8, dlc: ?*u16) callconv(skry.thiscall) ?*u8 {
-            return swapped(idOf(who), outfit_kind, worn.original(who, other, dlc), dlc);
-        }
-
-        fn costumeOf(who: *Wearer, other: ?*u8, kind: u16, dlc: ?*u16) callconv(.c) ?*u8 {
-            return swapped(idOf(who), kind, worn.original(who, other, kind, dlc), dlc);
-        }
-
-        fn costumeById(id: u16, other: ?*u8, kind: u16, dlc: ?*u16) callconv(.c) ?*u8 {
-            return swapped(id, kind, worn.original(id, other, kind, dlc), dlc);
-        }
-
-        fn swapped(id: u32, kind: u16, usual: ?*u8, dlc: ?*u16) ?*u8 {
-            if (kind != outfit_kind) return usual;
-            const i = picked(id) orelse return usual;
-            const model = modelAt(i, id) orelse return usual;
-            if (dlc) |to| to.* = dlcAt(i, id);
-            return model;
-        }
-
-        /// Cold Steel II never looks in one.
-        fn dlcAt(i: u32, id: u32) u16 {
-            if (tag == .Cs2 or i & named != 0) return no_dlc;
-            const row = rowOf(tables.costumesOf(tag), i, id) orelse return no_dlc;
-            const items = tables.Items(tag).get() orelse return no_dlc;
-            return (items.find(row.item) orelse return no_dlc).dlc;
+        fn putOn(_: void) W.TweakError.Error!void {
+            return Routes(tag).refresh();
         }
 
         /// A pick's model.
@@ -247,17 +159,14 @@ pub fn Outfits(comptime tag: tables.Tag) type {
         /// Whether the game has a file for it, as its tables name some it doesn't.
         fn isThere(model: []const u8) bool {
             var path: [256]u8 = undefined;
-            for (model_folders) |folder| {
-                const text = std.fmt.bufPrint(&path, "{s}/{s}{s}", .{ folder, model, model_ending }) catch return true;
-                if (assets.withId(.{ .kind = .path, .scope = .empty, .text = .from(text), .value = 0 }) != null) return true;
-            }
-            return false;
+            const text = std.fmt.bufPrint(&path, model_folder ++ "/{s}.mdl", .{model}) catch return true;
+            return assets.withId(.{ .kind = .path, .scope = .empty, .text = .from(text), .value = 0 }) != null;
         }
 
         /// Not yet as the game starts, or if its archives can't be read.
         fn areListed() bool {
-            const in = std.fs.path.dirnamePosix(model_folders[0]).?;
-            for (assets.folders(in, false, &.{})) |folder| if (std.mem.eql(u8, folder.path.slice(), model_folders[0])) return folder.count > 0;
+            const in = std.fs.path.dirnamePosix(model_folder).?;
+            for (assets.folders(in, false, &.{})) |folder| if (std.mem.eql(u8, folder.path.slice(), model_folder)) return folder.count > 0;
             return false;
         }
 
@@ -290,7 +199,7 @@ pub fn Outfits(comptime tag: tables.Tag) type {
             for (0..names.count) |i| {
                 const row = names.at(i);
                 const model = tables.textOf(tag, row.model) orelse continue;
-                if (!isOther(model, baseOf(known, if (is_fdk) 1 else 2)) or holds(models.items, model) or !(all or isThere(model))) continue;
+                if (!isOther(model, baseOf(known)) or holds(models.items, model) or !(all or isThere(model))) continue;
                 try models.append(a, model);
                 try found.append(a, .{ .row = named | @as(u32, @intCast(i)), .name = try a.dupe(u8, modelName(model, character) orelse model) });
             }
@@ -325,7 +234,7 @@ fn nameIn(item: []const u8, character: []const u8) []const u8 {
     if (std.mem.startsWith(u8, all, "◆")) all = all["◆".len..];
     if (character.len == 0 or !std.mem.startsWith(u8, all, character)) return all;
     const rest = all[character.len..];
-    for ([_][]const u8{ " - ", ": ", "'s ", "' " }) |between| {
+    for ([_][]const u8{ " - ", "'s ", "' " }) |between| {
         if (rest.len > between.len and std.mem.startsWith(u8, rest, between)) return rest[between.len..];
     }
     return all;
@@ -345,11 +254,9 @@ test isReadable {
     try std.testing.expect(!isReadable("秘書"));
 }
 
-/// Whose model it is: a name's first `parts`, like `C_CHR000` for `C_CHR000_C01`.
-fn baseOf(model: []const u8, parts: usize) []const u8 {
-    var at: usize = 0;
-    for (0..parts) |_| at = (std.mem.findScalarPos(u8, model, at, '_') orelse return model) + 1;
-    return model[0 .. at - 1];
+/// Whose model it is, like `chr0122` for `chr0122_c10`.
+fn baseOf(model: []const u8) []const u8 {
+    return model[0 .. std.mem.findScalar(u8, model, '_') orelse return model];
 }
 
 /// Whether it's a model of the same person.
@@ -359,13 +266,10 @@ fn isOther(model: []const u8, base: []const u8) bool {
 }
 
 test isOther {
-    try std.testing.expect(isOther("chr0122", baseOf("chr0122_c10", 1)));
-    try std.testing.expect(isOther("chr0000_c08", baseOf("chr0000", 1)));
-    try std.testing.expect(isOther("chr5101_c97", baseOf("chr5101", 1)));
-    try std.testing.expect(!isOther("chr0123", baseOf("chr0122", 1)));
-    try std.testing.expect(isOther("C_CHR018_C00", baseOf("C_CHR018_C01", 2)));
-    try std.testing.expect(isOther("C_CHR000_C05", baseOf("C_CHR000", 2)));
-    try std.testing.expect(!isOther("C_CHR001", baseOf("C_CHR000", 2)));
+    try std.testing.expect(isOther("chr0122", baseOf("chr0122_c10")));
+    try std.testing.expect(isOther("chr0000_c08", baseOf("chr0000")));
+    try std.testing.expect(isOther("chr5101_c97", baseOf("chr5101")));
+    try std.testing.expect(!isOther("chr0123", baseOf("chr0122")));
 }
 
 fn inBrackets(text: []const u8) ?[]const u8 {
@@ -385,7 +289,6 @@ test nameIn {
     try std.testing.expectEqualStrings("Azure Knight", nameIn("Kloe - Azure Knight  ", "Kloe"));
     try std.testing.expectEqualStrings("NEO Bracer Outfit", nameIn("NEO Bracer Outfit", "Estelle"));
     try std.testing.expectEqualStrings("Old Outfit", nameIn("Van's Old Outfit", "Van"));
-    try std.testing.expectEqualStrings("Bitten Neck", nameIn("Rean: Bitten Neck", "Rean"));
     try std.testing.expectEqualStrings("Towel", nameIn("Agnès' Towel", "Agnès"));
     try std.testing.expectEqualStrings("Wedding Dress", nameIn("◆Elaine's Wedding Dress", "Elaine"));
     try std.testing.expectEqualStrings("Van Samue Attire", nameIn("Van Samue Attire", "Van"));

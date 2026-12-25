@@ -1,0 +1,113 @@
+namespace Ed8Plugin;
+use Wraith;
+
+/// The scene, and who's on it.
+struct Field {
+    /// Who the player walks around as.
+    [Offset(Cs1: 0x5A00, Cs2: 0x6148, Cs3: 0x5A6A0, Cs4: 0x47DE8, Reverie: 0x6CA70, Xanadu: 0x3AA30)]
+    controlled: u16,
+
+    /// Tokyo Xanadu's battles are in the field.
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x5A90, Cs2: 0x61EC, Cs3: 0x5A778, Cs4: 0x47ED8, Reverie: 0x6CB70)]
+    battle: ?*BattleProc,
+
+    [Offset(Cs1: 0xC78, Cs2: 0xA90, Cs3: 0xDD0, Cs4: 0xDB8, Reverie: 0x1038, Xanadu: 0x9B4)]
+    peopleCount: u32,
+
+    [Offset(Cs1: 0xC7C, Cs2: 0xA94, Cs3: 0xDD8, Cs4: 0xDC0, Reverie: 0x1040, Xanadu: 0x9B8)]
+    people: ?*?*Character,
+
+    [Only(Xanadu), Offset(0x34828)]
+    double: ?*Double,
+
+    [Only(Reverie), Offset(0x6CE08)]
+    minimap: ?*Minimap,
+
+    /// Draws the scene, with Reverie's minimap.
+    [Only(Reverie), Thiscall, At(Sig("48 8B C4 48 89 58 ?? 55 56 57 41 54 41 55 41 56 41 57 48 8D 68 ?? 48 81 EC ?? ?? ?? ?? 0F 29 70 ?? 0F 29 78 ?? 44 0F 29 40 ?? 44 0F 29 48 ?? 44 0F 29 90 ?? ?? ?? ?? 48 8B F1"))]
+    fn draw() u64;
+
+    /// Puts them out if they aren't. Tokyo Xanadu's puts them first in the party too.
+    [Thiscall, At(
+        Cs1: Sig("55 8B EC 8B 45 ?? 66 39 81"),
+        Cs2: Sig("55 8B EC 8B 45 ?? 66 39 81"),
+        Cs3: Sig("E8 ?? ?? ?? ?? BE ?? ?? ?? ?? E8", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 4C 8D A3", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 40 32 ED 85 FF", Rip),
+        Xanadu: Sig("55 8B EC 57 8B 7D ?? 66 39 B9"),
+    )]
+    fn setControlled(id: u16) void;
+
+    /// Puts the party out again. Cold Steel IV ignores `how`.
+    [Only(Cs3 | Cs4 | Reverie), At(
+        Cs3: Sig("E8 ?? ?? ?? ?? FF C6 42 3B B4 FB", Rip),
+        Cs4: Sig("E8 ?? ?? ?? ?? 38 1E 74", Rip),
+        Reverie: Sig("E8 ?? ?? ?? ?? 66 45 3B F4", Rip),
+    )]
+    fn placeParty(how: i32) void;
+
+    [Only(Cs1 | Cs2 | Xanadu), Thiscall, At(
+        Cs1: Sig("55 8B EC 81 EC ?? ?? ?? ?? A1 ?? ?? ?? ?? 33 C5 89 45 ?? 53 56 57 8B F9 8B 8F"),
+        Cs2: Sig("E8 ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? 33 F6", Rip),
+        Xanadu: Sig("E8 ?? ?? ?? ?? 0F B7 43 ?? 50 E8", Rip),
+    )]
+    fn place() void;
+}
+
+/// Runs battles.
+[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
+struct BattleProc {
+    /// 0 outside a battle. Cold Steel I and II only make one for a battle.
+    [Only(Cs3 | Cs4 | Reverie), Offset(Cs3 | Cs4: 0x0C, Reverie: 0x14)] state: u32,
+}
+
+/// Who the characters with ids from 0x83E to 0x842 dress as.
+[Only(Xanadu)]
+struct Double { [Offset(0x20)] of: ?*Character }
+
+/// Ids of characters. The top bit of `count` is a flag.
+struct Lineup {
+    [Offset(0x00)] count: u32,
+    [Offset(Cs1 | Cs2 | Xanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] ids: ?*u16,
+
+    /// `buffer` becomes its `ids`, with `id` after them.
+    [Only(Cs2), Thiscall, At(Sig("E8 ?? ?? ?? ?? 0F B7 FE", Rip))]
+    fn append(buffer: *u16, id: *u16) void;
+
+    /// For a new buffer.
+    [Only(Cs2), At(Sig("E8 ?? ?? ?? ?? 89 04 DE", Rip))]
+    static fn allocate(size: usize, alignment: usize) ?*u16;
+}
+
+/// t_attach.
+struct AttachTable {
+    [Offset(Cs1: 0x10, Cs2 | Xanadu: 0x20, Cs3 | Cs4 | Reverie: 0x38)] count: u32,
+    [Offset(Cs1: 0x14, Cs2 | Xanadu: 0x24, Cs3 | Cs4 | Reverie: 0x40)] rows: ?*AttachRow,
+}
+
+/// Something a character can have on.
+[Size(Cs1 | Cs2: 0x20, Xanadu: 0x24, Cs3: 0x28, Cs4 | Reverie: 0x38)]
+struct AttachRow {
+    [Offset(0x00)] character: u16,
+
+    /// 5 for an outfit. The rest are worn with one.
+    [Offset(0x04)] kind: u8,
+
+    /// 9999 for one no item gives.
+    [Offset(0x08)] item: u16,
+
+    /// Like `C_CHR000_C01`. Texts have their lowest bit as a flag.
+    [Offset(Cs1 | Cs2 | Cs3: 0x18, Xanadu: 0x1C, Cs4 | Reverie: 0x28)] model: ?*u8,
+}
+
+/// t_item, by id. Null where there's no such item.
+struct ItemTable {
+    [Offset(Cs1: 0x18, Cs2 | Xanadu: 0x28, Cs3 | Cs4: 0x58, Reverie: 0x68)] rows: ?*ItemRow,
+}
+
+struct ItemRow {
+    [Offset(Cs1: 0x20, Cs2 | Xanadu: 0x24, Cs3: 0x28, Cs4: 0x38, Reverie: 0x30)] name: ?*u8,
+
+    /// Which DLC has its files, or 0xFFFF.
+    [Only(Cs1 | Cs3 | Cs4 | Reverie | Xanadu), Offset(Cs1: 0x1C, Cs3: 0x26, Cs4: 0x36, Reverie: 0x2E, Xanadu: 0x22)] dlc: u16,
+}

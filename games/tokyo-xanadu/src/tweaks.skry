@@ -1,0 +1,6 @@
+namespace TokyoXanadu;
+use Wraith;
+
+/// Who's in it, in what order, what they wear, and who you play as.
+[Tweak("Party", once), Order(-2)]
+struct OpenParty {}

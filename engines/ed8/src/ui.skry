@@ -3,9 +3,9 @@ use Wraith;
 
 /// Draws the HUD and menus, one picture or window at a time.
 opaque SpriteRenderer {
-    [Only(Cs1 | Cs2), Cdecl, At(
+    [Only(Cs1 | Cs2 | Xanadu), Cdecl, At(
         Cs1: Sig("55 8B EC 81 EC ?? ?? ?? ?? A1 ?? ?? ?? ?? 33 C5 89 45 ?? 8B 45 ?? 8B 4D ?? 8B 55"),
-        Cs2: Sig("E8 ?? ?? ?? ?? 83 C4 ?? 8B 45 ?? 81 C7", Rip),
+        Cs2 | Xanadu: Sig("E8 ?? ?? ?? ?? 83 C4 ?? 8B 45 ?? 81 C7", Rip),
     )]
     fn drawOld(texture: usize, width: f32, height: f32, x: f32, y: f32, color: usize, uv: ?*f32, transform: usize, flags: u32) i32;
 
@@ -17,23 +17,15 @@ opaque SpriteRenderer {
     fn draw(texture: usize, width: f32, height: f32, x: f32, y: f32, color: usize, uv: ?*f32, transform: usize, flags: u32) i32;
 }
 
-/// The scene, whose drawing has Reverie's minimap in it.
-[Only(Reverie)]
-struct Field {
-    [Offset(0x6CE08)] minimap: ?*Minimap,
-
-    [Thiscall, At(Sig("48 8B C4 48 89 58 ?? 55 56 57 41 54 41 55 41 56 41 57 48 8D 68 ?? 48 81 EC ?? ?? ?? ?? 0F 29 70 ?? 0F 29 78 ?? 44 0F 29 40 ?? 44 0F 29 48 ?? 44 0F 29 90 ?? ?? ?? ?? 48 8B F1"))]
-    fn draw() u64;
-}
-
 struct Minimap {
     /// 2 while it's shown.
     [Offset(Reverie: 0x1BE)] state: i16,
 
-    [Only(Cs1 | Cs2 | Cs3 | Cs4), Thiscall, At(
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Xanadu), Thiscall, At(
         Cs1: Sig("55 8B EC 81 EC ?? ?? ?? ?? 56 8B F1 83 BE ?? ?? ?? ?? ?? 0F 85"),
         Cs2: Sig("55 8B EC 81 EC ?? ?? ?? ?? 56 8B F1 83 BE"),
         Cs3 | Cs4: Sig("40 55 56 57 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 83 B9"),
+        Xanadu: Sig("55 8B EC 81 EC ?? ?? ?? ?? 57 8B F9 83 BF"),
     )]
     fn draw() usize;
 }

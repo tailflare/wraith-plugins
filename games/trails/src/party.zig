@@ -5,7 +5,7 @@ const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const game = @import("game.zig");
 const tables = @import("tables.zig");
-const Lineup = @import("lineup.zig").Lineup;
+const ed8 = @import("ed8.zig");
 const outfits = @import("outfits.zig");
 const Routes = @import("routes.zig").Routes;
 const StandIns = @import("standins.zig").StandIns;
@@ -85,8 +85,8 @@ pub fn Party(comptime tag: tables.Tag) type {
         const is_fdk = tables.isFdk(tag);
         const is_sky = tag == .Sora1 or tag == .Sora2;
         const has_front = is_fdk and tag != .Kuro;
-        const Members = if (is_fdk) Routes(tag) else Lineup(tag);
-        const Outfits = outfits.Outfits(tag);
+        const Members = if (is_fdk) Routes(tag) else ed8.Lineup;
+        const Outfits = if (is_fdk) outfits.Outfits(tag) else ed8.Outfits;
 
         const known: []const Flag = if (is_sky)
             &.{.{ .field = "offHud", .label = "Not on screen", .tip = "Left out of the party shown on screen" }}
@@ -119,6 +119,7 @@ pub fn Party(comptime tag: tables.Tag) type {
         var adding: ?u32 = null;
 
         pub fn start(given: W.Api) void {
+            if (!is_fdk) Members.start(given);
             if (!Members.isFound()) return given.log().write(.err, "the game's code isn't as expected, so there's no Party window");
             tasks = given.tasks();
             arena = .init(sdk.allocator);
@@ -160,7 +161,8 @@ pub fn Party(comptime tag: tables.Tag) type {
         fn name(a: std.mem.Allocator, id: u32) error{OutOfMemory}!void {
             const at = try shown.names.getOrPut(a, id);
             if (at.found_existing) return;
-            at.value_ptr.* = if (tables.characterName(tag, id)) |text| try a.dupe(u8, text) else try std.fmt.allocPrint(a, "#{d}", .{id});
+            const text = if (is_fdk) if (tables.characterName(tag, id)) |x| try a.dupe(u8, x) else null else try Members.nameOf(a, id);
+            at.value_ptr.* = text orelse try std.fmt.allocPrint(a, "#{d}", .{id});
         }
 
         const Asked = struct { route: u32, what: Change };

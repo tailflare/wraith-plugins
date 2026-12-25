@@ -1,4 +1,4 @@
-//! Falcom's ED8, on PhyreEngine: Cold Steel I to IV and Reverie. The code's shared, and each game's layouts come from its tag.
+//! Falcom's ED8, on PhyreEngine: Cold Steel I to IV, Reverie and Tokyo Xanadu. The code's shared, and each game's layouts come from its tag.
 
 const std = @import("std");
 const sdk = @import("wraith_sdk");
@@ -9,6 +9,8 @@ const Camera = @import("camera.zig").Camera;
 const Fade = @import("fade.zig").Fade;
 const Hud = @import("hud.zig").Hud;
 const Models = @import("models.zig").Models;
+const Outfits = @import("outfits.zig").Outfits;
+const Party = @import("party.zig").Party;
 const Time = @import("time.zig").Time;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -21,13 +23,15 @@ const Game = struct {
     stop: *const fn () void,
 
     fn of(comptime tag: F.FalcomEd8) Game {
-        const all = .{ Camera(tag), Models(tag), Hud(tag), Fade(tag), Time(tag) };
+        const all = .{ Camera(tag), Models(tag), Hud(tag), Fade(tag), Time(tag), Party(tag), Outfits(tag) };
         return .{ .start = struct {
             fn start(given: W.Api) void {
                 inline for (all) |part| part.start(given);
+                assets.start(tag, given);
             }
         }.start, .stop = struct {
             fn stop() void {
+                assets.stop(tag);
                 inline for (0..all.len) |i| all[all.len - 1 - i].stop();
             }
         }.stop };
@@ -54,12 +58,10 @@ const Plugin = struct {
         p.no_shapes = scene.components(W.BlendShapesOverride).unneeded();
         p.game = .named(given.targets().current("FalcomEd8") orelse "");
         if (p.game) |g| g.start(given);
-        assets.start(given);
         return .ready(given.runtime(), {});
     }
 
     pub fn stop(p: *Plugin) Skry.Done {
-        assets.stop();
         if (p.game) |g| g.stop();
         sdk.drop(&p.no_shapes);
         const runtime = p.wraith.runtime();
@@ -76,11 +78,13 @@ comptime {
 
 test {
     _ = assets;
+    _ = @import("Bra.zig");
     _ = @import("Package.zig");
     _ = @import("Packages.zig");
     _ = @import("Phyre.zig");
     _ = @import("fade.zig");
     _ = @import("names.zig");
+    _ = @import("outfits.zig");
     _ = @import("places.zig");
     _ = @import("shape.zig");
     // Every game's code compiles

@@ -12,7 +12,7 @@ const lost = "some characters still fade near the camera";
 
 pub fn Fade(comptime tag: F.FalcomEd8) type {
     return struct {
-        const on_stack = tag == .Cs1 or tag == .Cs2;
+        const on_stack = tag == .Cs1 or tag == .Cs2 or tag == .Xanadu;
 
         var hooks: [2]W.Hook = @splat(.none);
 

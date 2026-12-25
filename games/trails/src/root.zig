@@ -9,7 +9,9 @@ const Enemies = @import("enemies.zig").Enemies;
 const Fishing = @import("fishing.zig").Fishing;
 const Gains = @import("gains.zig").Gains;
 const Items = @import("items.zig").Items;
-const Outfits = @import("outfits.zig").Outfits;
+const outfits = @import("outfits.zig");
+const tables = @import("tables.zig");
+const ed8 = @import("ed8.zig");
 const Party = @import("party.zig").Party;
 const StandIns = @import("standins.zig").StandIns;
 const Values = @import("values.zig").Values;
@@ -24,7 +26,7 @@ const Game = struct {
     stop: *const fn () void,
 
     fn of(comptime tag: F.TrailsGames) Game {
-        const all = .{ Values(tag), Items(tag), Gains(tag), Battle(tag), Enemies(tag), Fishing(tag), Outfits(tag), Party(tag), StandIns(tag) };
+        const all = .{ Values(tag), Items(tag), Gains(tag), Battle(tag), Enemies(tag), Fishing(tag), if (comptime tables.isFdk(tag)) outfits.Outfits(tag) else ed8.Outfits, Party(tag), StandIns(tag) };
         return .{ .start = struct {
             fn start(given: W.Api) void {
                 inline for (all) |part| part.start(given);

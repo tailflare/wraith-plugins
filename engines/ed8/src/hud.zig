@@ -10,7 +10,7 @@ const Ed8 = F.Ed8Plugin;
 
 pub fn Hud(comptime tag: F.FalcomEd8) type {
     return struct {
-        const is_old = tag == .Cs1 or tag == .Cs2;
+        const is_old = tag == .Cs1 or tag == .Cs2 or tag == .Xanadu;
 
         const Draw = sdk.hooks.FnOf(@TypeOf(spriteDraw()));
         const Scene = sdk.hooks.FnOf(@TypeOf(mapDraw()));

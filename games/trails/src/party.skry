@@ -2,13 +2,14 @@ namespace Trails;
 use Wraith;
 
 /// The field, and who's on it.
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
 struct FieldMap {
     /// Each route's, like Van's and Rean's in Horizon.
-    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Offset(Kai: 0x600, Kuro: 0x4B0, Kuro2: 0x580, Sora1: 0x630, Sora2: 0x648)]
+    [Offset(Kai: 0x600, Kuro: 0x4B0, Kuro2: 0x580, Sora1: 0x630, Sora2: 0x648)]
     parties: ?*Party,
 
     /// Which of `parties` is playing.
-    [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Offset(Kai: 0x608, Kuro: 0x4B8, Kuro2: 0x588, Sora1: 0x638, Sora2: 0x650)]
+    [Offset(Kai: 0x608, Kuro: 0x4B8, Kuro2: 0x588, Sora1: 0x638, Sora2: 0x650)]
     playing: u32,
 
     /// Puts the party out again, on the field's next update unless `now`.
@@ -36,44 +37,6 @@ struct FieldMap {
     /// Not known. Cleared as the party's put out.
     [Only(Kuro), Offset(0x1A03)]
     unknown: u8,
-
-    /// Who you walk around as, in ED8 games.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x5A00, Cs2: 0x6148, Cs3: 0x5A6A0, Cs4: 0x47DE8, Reverie: 0x6CA70)]
-    controlled: u16,
-
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x5A90, Cs2: 0x61EC, Cs3: 0x5A778, Cs4: 0x47ED8, Reverie: 0x6CB70)]
-    battle: ?*BattleProc,
-
-    /// Everyone on it, in ED8 games. The top bit of the count is a flag.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xC78, Cs2: 0xA90, Cs3: 0xDD0, Cs4: 0xDB8, Reverie: 0x1038)]
-    peopleCount: u32,
-
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xC7C, Cs2: 0xA94, Cs3: 0xDD8, Cs4: 0xDC0, Reverie: 0x1040)]
-    people: ?*?*Wearer,
-
-    /// Puts them out if they aren't.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Thiscall, At(
-        Cs1: Sig("55 8B EC 8B 45 ?? 66 39 81"),
-        Cs2: Sig("55 8B EC 8B 45 ?? 66 39 81"),
-        Cs3: Sig("E8 ?? ?? ?? ?? BE ?? ?? ?? ?? E8", Rip),
-        Cs4: Sig("E8 ?? ?? ?? ?? 4C 8D A3", Rip),
-        Reverie: Sig("E8 ?? ?? ?? ?? 40 32 ED 85 FF", Rip),
-    )]
-    fn setControlled(id: u16) void;
-
-    /// Puts the party out again. Cold Steel IV ignores `how`.
-    [Only(Cs3 | Cs4 | Reverie), At(
-        Cs3: Sig("E8 ?? ?? ?? ?? FF C6 42 3B B4 FB", Rip),
-        Cs4: Sig("E8 ?? ?? ?? ?? 38 1E 74", Rip),
-        Reverie: Sig("E8 ?? ?? ?? ?? 66 45 3B F4", Rip),
-    )]
-    fn placeParty(how: i32) void;
-
-    [Only(Cs1 | Cs2), Thiscall, At(
-        Cs1: Sig("55 8B EC 81 EC ?? ?? ?? ?? A1 ?? ?? ?? ?? 33 C5 89 45 ?? 53 56 57 8B F9 8B 8F"),
-        Cs2: Sig("E8 ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? 33 F6", Rip),
-    )]
-    fn place() void;
 }
 
 [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), At(
@@ -175,34 +138,12 @@ enum Join: u32 { normal, guest, extra }
 
 enum Lock: u32 { none, reserve, lineup }
 
-/// Ids of characters, in ED8 games. The top bit of `count` is a flag.
-[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
-struct Lineup {
-    [Offset(0x00)] count: u32,
-    [Offset(Cs1 | Cs2: 0x04, Cs3 | Cs4 | Reverie: 0x08)] ids: ?*u16,
-
-    /// `buffer` becomes its `ids`, with `id` after them.
-    [Only(Cs2), Thiscall, At(Sig("E8 ?? ?? ?? ?? 0F B7 FE", Rip))]
-    fn append(buffer: *u16, id: *u16) void;
-
-    /// For a new buffer.
-    [Only(Cs2), At(Sig("E8 ?? ?? ?? ?? 89 04 DE", Rip))]
-    static fn allocate(size: usize, alignment: usize) ?*u16;
-}
-
-/// Characters' names, in ED8 games.
-[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
-struct NameList {
-    [Offset(Cs1: 0x10, Cs2: 0x20, Cs3 | Cs4 | Reverie: 0x38)] count: u32,
-    [Offset(Cs1: 0x14, Cs2: 0x24, Cs3 | Cs4 | Reverie: 0x40)] rows: ?*Name,
-}
-
 /// A row of t_name.
-[Size(Cs1: 0x1C, Cs2: 0x34, Cs3 | Cs4 | Reverie: 0x50)]
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
 struct Name {
     [Offset(0x00)] id: u16,
-    [Offset(Cs1 | Cs2: 0x04, Kai | Kuro | Kuro2 | Sora1 | Sora2 | Cs3 | Cs4 | Reverie: 0x08)] name: ?*u8,
+    [Offset(0x08)] name: ?*u8,
 
-    /// Like `chr5000`, or `C_CHR000`.
-    [Offset(Cs1 | Cs2: 0x08, Kai | Kuro | Kuro2 | Sora1 | Sora2 | Cs3 | Cs4 | Reverie: 0x10)] model: ?*u8,
+    /// Like `chr5000`.
+    [Offset(0x10)] model: ?*u8,
 }

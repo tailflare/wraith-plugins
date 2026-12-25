@@ -2,6 +2,7 @@ Wraith's features in Falcom's games on PhyreEngine, known as ED8:
 
 - Trails of Cold Steel I to IV
 - Trails into Reverie
+- Tokyo Xanadu eX+
 
 ## What it adds
 

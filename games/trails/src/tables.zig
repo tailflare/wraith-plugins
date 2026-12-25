@@ -17,17 +17,10 @@ pub fn saveOf(comptime tag: Tag) ?*T.Save(tag) {
     return (T.save_find(tag) orelse return null).*;
 }
 
+/// Only for FDK games.
 pub fn isInBattle(comptime tag: Tag) bool {
-    if (comptime isFdk(tag)) {
-        const battles = (T.battles_find(tag) orelse return false).* orelse return false;
-        return battles.isInBattle;
-    }
-    const field = (saveOf(tag) orelse return false).field orelse return false;
-    const battle = field.battle orelse return false;
-    return switch (tag) {
-        .Cs1, .Cs2 => true,
-        else => battle.state != 0,
-    };
+    const battles = (T.battles_find(tag) orelse return false).* orelse return false;
+    return battles.isInBattle;
 }
 
 /// ED8 games have a flag in counts' top bit.
@@ -60,12 +53,6 @@ pub fn Rows(comptime Row: type) type {
             const section = &sections[table.section];
             if (section.stride == 0 or section.count == 0) return null;
             return .{ .first = data + section.offset, .stride = section.stride, .count = section.count };
-        }
-
-        /// An ED8 game's.
-        pub fn listed(list: anytype) ?Self {
-            const all = list orelse return null;
-            return .{ .first = @ptrCast(all.rows orelse return null), .stride = @sizeOf(Row), .count = count(all.count) };
         }
 
         pub fn at(r: Self, i: usize) *const Row {
@@ -134,16 +121,16 @@ pub fn nameOf(comptime tag: Tag, item: *const T.Item(tag)) ?[]const u8 {
     return textOf(tag, item.name);
 }
 
+// The rest are only for FDK games
+
 /// t_name's rows. Null till they're loaded.
-pub fn namesOf(comptime tag: Tag) ?Rows(T.Name(tag)) {
-    if (comptime isFdk(tag)) return .in(((T.tables_find(tag) orelse return null).* orelse return null).names);
-    return .listed((saveOf(tag) orelse return null).names);
+pub fn namesOf(comptime tag: Tag) ?Rows(T.Name) {
+    return .in(((T.tables_find(tag) orelse return null).* orelse return null).names);
 }
 
-/// t_costume's rows, or t_attach's in ED8 games.
-pub fn costumesOf(comptime tag: Tag) ?Rows(T.Costume(tag)) {
-    if (comptime isFdk(tag)) return .in(((T.tables_find(tag) orelse return null).* orelse return null).costumes);
-    return .listed((saveOf(tag) orelse return null).costumes);
+/// t_costume's rows.
+pub fn costumesOf(comptime tag: Tag) ?Rows(T.Costume) {
+    return .in(((T.tables_find(tag) orelse return null).* orelse return null).costumes);
 }
 
 /// What the game calls a character, like "Van".

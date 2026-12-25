@@ -21,15 +21,17 @@ static hidesNear: u8;
 static hidesNearToo: u8;
 
 /// The flag's on the stack, where the first `push [ebp+x]` or `mov reg, [ebp+x]` from here takes it.
-[Only(Cs1 | Cs2), At(
+[Only(Cs1 | Cs2 | Xanadu), At(
     Cs1: Sig("8B 4D ?? D9 1C 24 51 8B CF"),
     Cs2: Sig("51 8B CB F3 0F 11 04 24 FF 75"),
+    Xanadu: Sig("51 8B CB F3 0F 11 04 24 FF 75 ?? E8 ?? ?? ?? ?? 80 7D"),
 )]
 static stackHidesNear: u8;
 
-[Only(Cs1 | Cs2), At(
+[Only(Cs1 | Cs2 | Xanadu), At(
     Cs1: Sig("8B 55 ?? 50 51 51"),
     Cs2: Sig("51 8B CF C7 04 24 ?? ?? ?? ?? FF 75 ?? E8 ?? ?? ?? ?? 80 7D"),
+    Xanadu: Sig("51 8B CB F3 0F 11 04 24 FF 75 ?? E8 ?? ?? ?? ?? 8A 4D"),
 )]
 static stackHidesNearToo: u8;
 

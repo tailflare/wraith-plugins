@@ -72,13 +72,6 @@ opaque ResultMenu {
     fn hollowCoreExpFor(who: usize) i32;
 }
 
-/// BattleProc, which runs ED8 games' battles.
-[Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie)]
-struct BattleProc {
-    /// 0 outside a battle. Cold Steel I and II only make one for a battle.
-    [Only(Cs3 | Cs4 | Reverie), Offset(Cs3 | Cs4: 0x0C, Reverie: 0x14)] state: u32,
-}
-
 /// ed9::battle::Manager, which runs FDK games' battles.
 [Only(Kai | Kuro | Kuro2 | Sora1 | Sora2)]
 struct BattleManager {

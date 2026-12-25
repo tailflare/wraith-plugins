@@ -22,13 +22,15 @@ pub fn Camera(comptime tag: F.FalcomEd8) type {
 
         /// Where it's eased to and where it's going, where the others have one.
         const has_sets = switch (tag) {
-            .Cs1, .Cs2 => false,
+            .Cs1, .Cs2, .Xanadu => false,
             else => true,
         };
 
         const Apply = if (has_sets) sdk.hooks.FnOf(@TypeOf(Manager.applySet_find())) else sdk.hooks.FnOf(@TypeOf(Manager.apply_find()));
         const Move = sdk.hooks.FnOf(@TypeOf(Manager.moveScripted_find()));
-        const Battle = sdk.hooks.FnOf(@TypeOf(Ed8.BattleCamera.update_find(tag)));
+        const has_battles = tag != .Xanadu;
+
+        const Battle = if (has_battles) sdk.hooks.FnOf(@TypeOf(Ed8.BattleCamera.update_find(tag))) else fn () callconv(.c) void;
 
         var apply: W.Detour(Apply) = .{ .hook = .none, .original = undefined };
         var move: W.Detour(Move) = .{ .hook = .none, .original = undefined };
@@ -94,7 +96,7 @@ pub fn Camera(comptime tag: F.FalcomEd8) type {
             const at = if (has_sets) Manager.applySet_find() else Manager.apply_find();
             _ = sdk.hooks.add(Apply, at, if (has_sets) appliedSet else appliedOne, &apply, "the camera can't be seen or moved", .{});
             const lost = "the camera keeps its pace in cutscenes and battles as the game's slowed";
-            _ = sdk.hooks.add(Battle, Ed8.BattleCamera.update_find(tag), updatedBattle, &battle, lost, .{});
+            if (has_battles) _ = sdk.hooks.add(Battle, Ed8.BattleCamera.update_find(tag), updatedBattle, &battle, lost, .{});
             _ = sdk.hooks.add(Move, Manager.moveScripted_find(), movedScripted, &move, lost, .{});
         }
 

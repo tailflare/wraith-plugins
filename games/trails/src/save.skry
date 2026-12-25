@@ -37,55 +37,6 @@ struct Save {
     [Only(Kai | Kuro | Kuro2), Offset(Kai: 0x2979A0, Kuro: 0x1901B4, Kuro2: 0x270CF8), Maps(Wallet.gourmetPoints)]
     gourmetPoints: u32,
 
-    /// 4 attack, `support` back them, and the rest wait.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x1276F4, Cs2: 0x18259C, Cs3: 0x34E220, Cs4: 0x9A0F28, Reverie: 0x79CF40)]
-    lineup: Lineup,
-
-    /// A copy of `lineup`'s from its 5th on.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x1276FC, Cs2: 0x1825A4, Cs3: 0x34E230, Cs4: 0x9A0F38, Reverie: 0x79CF50)]
-    support: Lineup,
-
-    /// Each character's flags. Reverie has 2 more lists right after, one for each route.
-    [Only(Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs2: 0x185410, Cs3: 0x35C4F8, Cs4: 0x9B2078, Reverie: 0x7BAC08)]
-    characterFlags: [48]u32,
-
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xB6390, Cs2: 0x108308, Cs3: 0x20D9B8, Cs4: 0x83B298, Reverie: 0x5F8158)]
-    names: ?*NameList,
-
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xB63A4, Cs2: 0x108324, Cs3: 0x20D9F0, Cs4: 0x83B2E0, Reverie: 0x5F81A0)]
-    costumes: ?*CostumeList,
-
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x7BC, Cs2: 0x9C8, Cs3: 0x1CE8, Cs4: 0x1CB8, Reverie: 0x1DA8)]
-    field: ?*FieldMap,
-
-    /// Bit 12 is set while there's no field to put the party on.
-    [Only(Cs1 | Cs2 | Cs4), Offset(Cs1: 0x170C, Cs2: 0x1DA4, Cs4: 0x3A8C)]
-    fieldFlags: u32,
-
-    /// At the back. Only Cold Steel III's and Reverie's puts them on the field too.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Thiscall, At(
-        Cs1: Sig("55 8B EC 56 8D B1 ?? ?? ?? ?? 8B 0E 81 E1 ?? ?? ?? ?? 57 B8 ?? ?? ?? ?? 76 ?? 8B 56 ?? 66 8B 7D"),
-        Cs2: Sig("55 8B EC 53 8B D9 56 8B 93"),
-        Cs3: Sig("48 89 5C 24 08 48 89 74 24 18 57 48 83 EC 20 48 8B B1 E8 1C 00 00"),
-        Cs4: Sig("E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 41 0F B7 D6 E8 ?? ?? ?? ?? 48 8B 05", Rip),
-        Reverie: Sig("E8 ?? ?? ?? ?? 33 DB 0F 1F 40", Rip),
-    )]
-    fn join(id: u16) void;
-
-    /// Takes them off the field too.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Thiscall, At(
-        Cs1: Sig("55 8B EC 83 EC ?? A1 ?? ?? ?? ?? 33 C5 89 45 ?? 8B 81 ?? ?? ?? ?? 53 56 57"),
-        Cs2: Sig("E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 56 8B 89 ?? ?? ?? ?? E8", Rip),
-        Cs3: Sig("4C 8B DC 53 56 57 48 81 EC ?? ?? ?? ?? 48 8B 05"),
-        Cs4: Sig("E8 ?? ?? ?? ?? 0F 1F 40 ?? 0F 1F 84 00 ?? ?? ?? ?? 4C 8B 0D", Rip),
-        Reverie: Sig("E8 ?? ?? ?? ?? 49 69 CC", Rip),
-    )]
-    fn leave(id: u16) void;
-
-    /// To `support`, which Cold Steel I's `join` doesn't do.
-    [Only(Cs1), Thiscall, At(Sig("55 8B EC 8B 81 ?? ?? ?? ?? 56 8D B1 ?? ?? ?? ?? 25 ?? ?? ?? ?? 40 03 C0 6A"))]
-    fn addSupport(id: u16) void;
-
     [Thiscall, At(
         Kai: Sig("E8 ?? ?? ?? ?? 41 8B 47 ?? 41 89 86", Rip),
         Kuro: Sig("E8 ?? ?? ?? ?? 41 8B 44 24 ?? 89 86", Rip),
@@ -231,9 +182,6 @@ struct Item {
     [Only(Cs1 | Cs2 | Cs3), Offset(Cs1: 0x40, Cs2 | Cs3: 0xBC)] mostByte: u8,
 
     [Offset(Kai | Kuro | Kuro2: 0xD8, Sora1: 0xC8, Sora2: 0xE0, Cs1: 0x20, Cs2: 0x24, Cs3: 0x28, Cs4: 0x38, Reverie: 0x30)] name: ?*u8,
-
-    /// Which DLC has its files, or 0xFFFF.
-    [Only(Cs1 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x1C, Cs3: 0x26, Cs4: 0x36, Reverie: 0x2E)] dlc: u16,
 }
 
 /// The files FDK games read as they start.

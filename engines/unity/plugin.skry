@@ -3,7 +3,7 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Unity",
-    version: "0.0.4",
+    version: "0.0.5",
     id: "unity",
     summary: "Games made with Unity, on Mono, IL2CPP or CoreCLR.",
     author: "Wraith",

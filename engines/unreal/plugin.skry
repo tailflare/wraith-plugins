@@ -3,7 +3,7 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Unreal",
-    version: "0.0.4",
+    version: "0.0.5",
     id: "unreal",
     summary: "Games made with Unreal Engine 4 or 5.",
     author: "Wraith",

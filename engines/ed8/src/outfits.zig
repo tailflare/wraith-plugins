@@ -307,10 +307,10 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
             return false;
         }
 
-        /// The texts are the game's own, which stay.
+        /// Models are the game's own texts, which stay.
         fn read(to: std.mem.Allocator, id: u16) error{OutOfMemory}![]const Ed8.Outfit {
             const usual = if (nameRowOf(id)) |row| names.textAt(row.model) else "";
-            const character = names.nameOf(tag, @bitCast(id)) orelse "";
+            const character = try to.dupe(u8, names.nameOf(tag, @bitCast(id)) orelse "");
             var found: std.ArrayList(Ed8.Outfit) = .empty;
             var models: std.ArrayList([]const u8) = .empty;
             for (rows(), 0..) |*row, i| {
@@ -318,8 +318,8 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
                 const model = names.textAt(row.model);
                 if (model.len == 0 or holds(models.items, model) or !isThere(model)) continue;
                 try models.append(to, model);
-                const item = if (row.item != no_item) if (itemOf(row.item)) |x| names.textAt(x.name) else "" else "";
-                const label = if (item.len > 0) nameIn(item, character) else if (std.mem.eql(u8, model, usual)) "Default" else modelName(model, character) orelse model;
+                const item = if (row.item != no_item) if (itemOf(row.item)) |x| try to.dupe(u8, names.shownAt(tag, x.name)) else "" else "";
+                const label = if (item.len > 0) nameIn(item, character) else if (std.mem.eql(u8, model, usual)) "Default" else try modelName(to, model, character) orelse model;
                 try found.append(to, .{ .id = @intCast(i), .name = .from(label) });
             }
             if (usual.len == 0) return found.items;
@@ -331,17 +331,17 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
                 const model = names.textAt(row.model);
                 if (!isOther(model, baseOf(usual)) or holds(models.items, model) or !isThere(model)) continue;
                 try models.append(to, model);
-                try found.append(to, .{ .id = named | @as(u32, @intCast(i)), .name = .from(modelName(model, character) orelse model) });
+                try found.append(to, .{ .id = named | @as(u32, @intCast(i)), .name = .from(try modelName(to, model, character) orelse model) });
             }
             return found.items;
         }
 
         /// `Disguised` for the model t_name has as `Rean (Disguised)`.
-        fn modelName(model: []const u8, character: []const u8) ?[]const u8 {
+        fn modelName(to: std.mem.Allocator, model: []const u8, character: []const u8) error{OutOfMemory}!?[]const u8 {
             var other: ?[]const u8 = null;
             for (nameRows()) |*row| {
                 if (!std.mem.eql(u8, names.textAt(row.model), model)) continue;
-                const text = names.textAt(row.name);
+                const text = try to.dupe(u8, names.shownAt(tag, row.name));
                 if (text.len == 0) continue;
                 if (inBrackets(text)) |name| return name;
                 if (other == null and !std.mem.eql(u8, text, character)) other = nameIn(text, character);
@@ -362,7 +362,7 @@ fn nameIn(item: []const u8, character: []const u8) []const u8 {
     if (character.len == 0) return all;
     if (std.mem.startsWith(u8, all, character)) {
         const rest = all[character.len..];
-        for ([_][]const u8{ " - ", ": ", "'s ", "' " }) |between| {
+        for ([_][]const u8{ " - ", ": ", "'s ", "' ", "･", "・", "の" }) |between| {
             if (rest.len > between.len and std.mem.startsWith(u8, rest, between)) return rest[between.len..];
         }
     }
@@ -380,6 +380,8 @@ test nameIn {
     try std.testing.expectEqualStrings("S Wear", nameIn("S Wear - Kou", "Kou"));
     try std.testing.expectEqualStrings("Kou -", nameIn("Kou - ", "Kou"));
     try std.testing.expectEqualStrings(" - Kou"[1..], nameIn(" - Kou", "Kou"));
+    try std.testing.expectEqualStrings("私服", nameIn("アリサの私服", "アリサ"));
+    try std.testing.expectEqualStrings("ラクロス部", nameIn("アリサ･ラクロス部", "アリサ"));
     try std.testing.expectEqualStrings("Rider Suit", nameIn("Rider Suit", "Asuka"));
 }
 
@@ -403,12 +405,16 @@ test isOther {
 
 fn inBrackets(text: []const u8) ?[]const u8 {
     const all = std.mem.trimEnd(u8, text, " ");
-    const at = std.mem.findScalar(u8, all, '(') orelse return null;
-    return if (all[all.len - 1] == ')' and all.len > at + 2) all[at + 1 .. all.len - 1] else null;
+    for ([_][2][]const u8{ .{ "(", ")" }, .{ "（", "）" } }) |pair| {
+        const at = (std.mem.find(u8, all, pair[0]) orelse continue) + pair[0].len;
+        if (std.mem.endsWith(u8, all, pair[1]) and all.len > at + pair[1].len) return all[at .. all.len - pair[1].len];
+    }
+    return null;
 }
 
 test inBrackets {
     try std.testing.expectEqualStrings("Disguised, Hood Up", inBrackets("Rean (Disguised, Hood Up)").?);
+    try std.testing.expectEqualStrings("シスター服", inBrackets("アンゼリカ（シスター服）").?);
     try std.testing.expectEqual(null, inBrackets("Rean"));
     try std.testing.expectEqual(null, inBrackets("Rean ()"));
 }

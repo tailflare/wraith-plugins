@@ -1,6 +1,7 @@
 //! The game's save and data tables, which are there once it has loaded them.
 
 const std = @import("std");
+const sdk = @import("wraith_sdk");
 const F = @import("trails");
 const T = F.Trails;
 
@@ -116,7 +117,7 @@ pub fn mostOf(comptime tag: Tag, item: *const T.Item(tag)) u32 {
     };
 }
 
-/// The table's own text. Null for one without a name.
+/// Null for one without a name. Lasts till the next call.
 pub fn nameOf(comptime tag: Tag, item: *const T.Item(tag)) ?[]const u8 {
     return textOf(tag, item.name);
 }
@@ -147,7 +148,10 @@ pub fn modelOf(comptime tag: Tag, id: u32) ?[]const u8 {
 
 pub fn textOf(comptime tag: Tag, at: ?*const u8) ?[]const u8 {
     const text = std.mem.span(startOf(tag, at) orelse return null);
-    return if (text.len > 0 and std.unicode.utf8ValidateSlice(text)) text else null;
+    if (text.len == 0) return null;
+    // The rest of ED8's is UTF-8
+    if (tag == .Cs1Jp or tag == .Cs2Jp) return sdk.api.memory().decode(text, .shiftJis) catch null;
+    return if (std.unicode.utf8ValidateSlice(text)) text else null;
 }
 
 /// ED8 games have a flag in a text's lowest bit.

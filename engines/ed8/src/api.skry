@@ -34,7 +34,7 @@ trait Party {
     /// They have to be one who attacks.
     fn control(id: u16) bool;
 
-    /// What the game calls a character, like "Rean".
+    /// What the game calls a character, like "Rean". Lasts till the next call.
     fn nameOf(id: u16) ?string;
 }
 

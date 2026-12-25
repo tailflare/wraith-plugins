@@ -9,6 +9,6 @@ const plugin: Wraith.Plugin = {
 };
 
 targets TrailsExample {
-    [GameId("trails-beyond-the-horizon", "epic.4636399b6c414feaa48112aa66abf19c", "gog.1501307817", "steam.3316940"), Exes("kai.exe")]
+    [GameId("trails-beyond-the-horizon", "epic.08dd514064a945e38353c21d6d247ea0", "gog.1501307817", "steam.3316940"), Exes("kai.exe")]
     Horizon: windows-x64,
 }

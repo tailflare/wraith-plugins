@@ -12,7 +12,10 @@ const lost = "some characters still fade near the camera";
 
 pub fn Fade(comptime tag: F.FalcomEd8) type {
     return struct {
-        const on_stack = tag == .Cs1 or tag == .Cs2 or tag == .Xanadu;
+        /// The game, whichever its exe.
+        const base = tag.base();
+
+        const on_stack = base == .Cs1 or base == .Cs2 or base == .TokyoXanadu;
 
         var hooks: [2]W.Hook = @splat(.none);
 
@@ -24,7 +27,7 @@ pub fn Fade(comptime tag: F.FalcomEd8) type {
         var tweak: Tweak = .{};
 
         pub fn start(given: W.Api) void {
-            if (tag == .Reverie) {
+            if (base == .Reverie) {
                 hooks[0] = sdk.hooks.mid(Ed8.fadesNear_find(), asked, lost, .{});
             } else if (on_stack) {
                 hooks[0] = onStack(Ed8.stackHidesNear_find(tag), 0);
@@ -63,7 +66,7 @@ pub fn Fade(comptime tag: F.FalcomEd8) type {
 
         fn asked(cpu: *W.Cpu) callconv(.c) void {
             if (on_stack or !@atomicLoad(bool, &is_solid, .acquire)) return;
-            const flag = if (tag == .Reverie) &cpu.rdx else &cpu.r12;
+            const flag = if (base == .Reverie) &cpu.rdx else &cpu.r12;
             flag.* &= ~@as(u64, 0xFF);
         }
 

@@ -3,7 +3,7 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Final Fantasy VII Remake and Rebirth",
-    version: "0.0.1",
+    version: "0.0.2",
     summary: "Camera settings for Remake Intergrade and Rebirth.",
     author: "Wraith",
     native: { x64: "wraith-ff7_x64.dll" },
@@ -11,9 +11,9 @@ const plugin: Wraith.Plugin = {
 };
 
 targets FinalFantasy7 {
-    [GameId("final-fantasy-vii-remake", "epic.b25ba0f04dc9434f8a04a062719e7aa7", "steam.1462040"), Exes("ff7remake_.exe")]
+    [GameId("final-fantasy-vii-remake", "epic.6f43ab8025ad42d18510aa91e9eb688b", "steam.1462040"), Exes("ff7remake_.exe")]
     Remake: windows-x64,
 
-    [GameId("final-fantasy-vii-rebirth", "epic.33e6ac38b5a14098b079fd62d71aabc6", "steam.2909400"), Exes("ff7rebirth_.exe")]
+    [GameId("final-fantasy-vii-rebirth", "epic.e9a679451d094c1ba3d008b6a01adec5", "steam.2909400"), Exes("ff7rebirth_.exe")]
     Rebirth: windows-x64,
 }

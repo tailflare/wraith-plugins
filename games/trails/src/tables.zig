@@ -7,7 +7,7 @@ const T = F.Trails;
 pub const Tag = F.TrailsGames;
 
 pub fn isFdk(comptime tag: Tag) bool {
-    return switch (tag) {
+    return switch (comptime tag.base()) {
         .Kai, .Kuro, .Kuro2, .Sora1, .Sora2 => true,
         .Cs1, .Cs2, .Cs3, .Cs4, .Reverie => false,
     };
@@ -81,7 +81,7 @@ pub fn Items(comptime tag: Tag) type {
             }
             const table = (saveOf(tag) orelse return null).items orelse return null;
             const first: [*]const ?*const Item = @ptrCast(&table.rows);
-            const rows = first[0..if (tag == .Cs1) 3000 else 5000];
+            const rows = first[0..if (tag.base() == .Cs1) 3000 else 5000];
             for (rows) |row| {
                 if (row != null) return .{ .rows = rows };
             }
@@ -110,7 +110,7 @@ pub fn Items(comptime tag: Tag) type {
 
 /// The most of it you can carry.
 pub fn mostOf(comptime tag: Tag, item: *const T.Item(tag)) u32 {
-    return switch (tag) {
+    return switch (comptime tag.base()) {
         .Cs1, .Cs2, .Cs3 => item.mostByte,
         else => item.most,
     };

@@ -4,30 +4,30 @@ use Wraith;
 /// ED8App, the game.
 struct App {
     /// A script's, which the world's time is scaled by. 1 normally.
-    [Offset(Cs1: 0x1910, Cs2: 0x2020, Cs3: 0x3CD8, Cs4: 0x41B0, Reverie: 0x4E50, Xanadu: 0x28E8)] speed: f32,
+    [Offset(Cs1: 0x1910, Cs2: 0x2020, Cs2Jp: 0x201C, Cs3: 0x3CD8, Cs4: 0x41B0, Reverie: 0x4E50, TokyoXanadu: 0x28E8)] speed: f32,
 
     /// t_name.
-    [Offset(Cs1: 0xB6390, Cs2: 0x108308, Cs3: 0x20D9B8, Cs4: 0x83B298, Reverie: 0x5F8158, Xanadu: 0x391674)] names: ?*NameTable,
+    [Offset(Cs1: 0xB6390, Cs1Jp: 0xB6378, Cs2: 0x108308, Cs2Jp: 0x1081F8, Cs3: 0x20D9B8, Cs3Jp: 0x20D968, Cs4: 0x83B298, Cs4Jp: 0x83B248, Reverie: 0x5F8158, TokyoXanadu: 0x391674)] names: ?*NameTable,
 
     /// t_attach.
-    [Offset(Cs1: 0xB63A4, Cs2: 0x108324, Cs3: 0x20D9F0, Cs4: 0x83B2E0, Reverie: 0x5F81A0, Xanadu: 0x391690)] attached: ?*AttachTable,
+    [Offset(Cs1: 0xB63A4, Cs1Jp: 0xB638C, Cs2: 0x108324, Cs2Jp: 0x108214, Cs3: 0x20D9F0, Cs3Jp: 0x20D9A0, Cs4: 0x83B2E0, Cs4Jp: 0x83B290, Reverie: 0x5F81A0, TokyoXanadu: 0x391690)] attached: ?*AttachTable,
 
     /// t_item.
-    [Offset(Cs1: 0xB6370, Cs2: 0x1082E8, Cs3: 0x20D960, Cs4: 0x83B250, Reverie: 0x5F8110, Xanadu: 0x391654)] items: ?*ItemTable,
+    [Offset(Cs1: 0xB6370, Cs1Jp: 0xB6358, Cs2: 0x1082E8, Cs2Jp: 0x1081D8, Cs3: 0x20D960, Cs3Jp: 0x20D920, Cs4: 0x83B250, Cs4Jp: 0x83B200, Reverie: 0x5F8110, TokyoXanadu: 0x391654)] items: ?*ItemTable,
 
     /// The party, in the save as the rest of these are.
-    [Offset(Cs1: 0x1276F4, Cs2: 0x18259C, Cs3: 0x34E220, Cs4: 0x9A0F28, Reverie: 0x79CF40, Xanadu: 0x5988C4)] lineup: Lineup,
+    [Offset(Cs1: 0x1276F4, Cs1Jp: 0x1276DC, Cs2: 0x18259C, Cs2Jp: 0x18248C, Cs3: 0x34E220, Cs3Jp: 0x34E1D0, Cs4: 0x9A0F28, Cs4Jp: 0x9A0ED8, Reverie: 0x79CF40, TokyoXanadu: 0x5988C4)] lineup: Lineup,
 
     /// A copy of `lineup`'s after those who attack.
-    [Offset(Cs1: 0x1276FC, Cs2: 0x1825A4, Cs3: 0x34E230, Cs4: 0x9A0F38, Reverie: 0x79CF50, Xanadu: 0x5988CC)] support: Lineup,
+    [Offset(Cs1: 0x1276FC, Cs1Jp: 0x1276E4, Cs2: 0x1825A4, Cs2Jp: 0x182494, Cs3: 0x34E230, Cs3Jp: 0x34E1E0, Cs4: 0x9A0F38, Cs4Jp: 0x9A0EE8, Reverie: 0x79CF50, TokyoXanadu: 0x5988CC)] support: Lineup,
 
     /// Each character's flags. Reverie has 2 more lists right after, one for each route.
-    [Only(Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs2: 0x185410, Cs3: 0x35C4F8, Cs4: 0x9B2078, Reverie: 0x7BAC08)] characterFlags: [48]u32,
+    [Only(Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs2: 0x185410, Cs2Jp: 0x185300, Cs3: 0x35C4F8, Cs3Jp: 0x35C4A8, Cs4: 0x9B2078, Cs4Jp: 0x9B2028, Reverie: 0x7BAC08)] characterFlags: [48]u32,
 
-    [Offset(Cs1: 0x7BC, Cs2: 0x9C8, Cs3: 0x1CE8, Cs4: 0x1CB8, Reverie: 0x1DA8, Xanadu: 0x1128)] field: ?*Field,
+    [Offset(Cs1: 0x7BC, Cs2: 0x9C8, Cs3: 0x1CE8, Cs4: 0x1CB8, Reverie: 0x1DA8, TokyoXanadu: 0x1128)] field: ?*Field,
 
     /// Bit 12 is set while there's no field to put the party on.
-    [Only(Cs1 | Cs2 | Cs4 | Xanadu), Offset(Cs1: 0x170C, Cs2: 0x1DA4, Cs4: 0x3A8C, Xanadu: 0x25B8)] fieldFlags: u32,
+    [Only(Cs1 | Cs2 | Cs4 | TokyoXanadu), Offset(Cs1: 0x170C, Cs2: 0x1DA4, Cs2Jp: 0x1DA0, Cs4: 0x3A8C, TokyoXanadu: 0x25B8)] fieldFlags: u32,
 
     /// Puts them last. Only Cold Steel III's and Reverie's puts them on the field too.
     [Thiscall, At(
@@ -36,7 +36,7 @@ struct App {
         Cs3: Sig("48 89 5C 24 08 48 89 74 24 18 57 48 83 EC 20 48 8B B1 E8 1C 00 00"),
         Cs4: Sig("E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 41 0F B7 D6 E8 ?? ?? ?? ?? 48 8B 05", Rip),
         Reverie: Sig("E8 ?? ?? ?? ?? 33 DB 0F 1F 40", Rip),
-        Xanadu: Sig("55 8B EC 53 56 8B D9 57 8B B3"),
+        TokyoXanadu: Sig("55 8B EC 53 56 8B D9 57 8B B3"),
     )]
     fn join(id: u16) void;
 
@@ -47,14 +47,14 @@ struct App {
         Cs3: Sig("4C 8B DC 53 56 57 48 81 EC ?? ?? ?? ?? 48 8B 05"),
         Cs4: Sig("E8 ?? ?? ?? ?? 0F 1F 40 ?? 0F 1F 84 00 ?? ?? ?? ?? 4C 8B 0D", Rip),
         Reverie: Sig("E8 ?? ?? ?? ?? 49 69 CC", Rip),
-        Xanadu: Sig("E8 ?? ?? ?? ?? 33 F6 8D 49 ?? FF 35", Rip),
+        TokyoXanadu: Sig("E8 ?? ?? ?? ?? 33 F6 8D 49 ?? FF 35", Rip),
     )]
     fn leave(id: u16) void;
 
     /// To `support`, which `join` doesn't do in these.
-    [Only(Cs1 | Xanadu), Thiscall, At(
+    [Only(Cs1 | TokyoXanadu), Thiscall, At(
         Cs1: Sig("55 8B EC 8B 81 ?? ?? ?? ?? 56 8D B1 ?? ?? ?? ?? 25 ?? ?? ?? ?? 40 03 C0 6A"),
-        Xanadu: Sig("E8 ?? ?? ?? ?? 80 7D ?? ?? 74 ?? F7 86", Rip),
+        TokyoXanadu: Sig("E8 ?? ?? ?? ?? 80 7D ?? ?? 74 ?? F7 86", Rip),
     )]
     fn addSupport(id: u16) void;
 
@@ -73,15 +73,15 @@ struct App {
     Cs3: Sig("48 8B 2D ?? ?? ?? ?? E8", Rip),
     Cs4: Sig("4C 03 2D", Rip, Section(".text")),
     Reverie: Sig("3E 4C 8B 15", Rip),
-    Xanadu: Sig("A1 ?? ?? ?? ?? 89 88", Rip),
+    TokyoXanadu: Sig("A1 ?? ?? ?? ?? 89 88", Rip),
 )]
 static app: ?*App;
 
 /// The table of `App`.
-[Only(Cs2 | Cs4 | Xanadu), Virtual, Thiscall, At(Class("ED8App"))]
+[Only(Cs2 | Cs4 | TokyoXanadu), Virtual, Thiscall, At(Class("ED8App"))]
 trait AppCalls {
     /// The whole update of a frame.
-    [Slot(Cs2: 16, Cs4: 19, Xanadu: 17)] fn update(dt: f32) i32;
+    [Slot(Cs2: 16, Cs4: 19, TokyoXanadu: 17)] fn update(dt: f32) i32;
 }
 
 /// In the update, once a script's speed is worked out and before it's used. The app's in rbx.

@@ -4,20 +4,20 @@ use Wraith;
 /// The scene, and who's on it.
 struct Field {
     /// Who the player walks around as.
-    [Offset(Cs1: 0x5A00, Cs2: 0x6148, Cs3: 0x5A6A0, Cs4: 0x47DE8, Reverie: 0x6CA70, Xanadu: 0x3AA30)]
+    [Offset(Cs1: 0x5A00, Cs1Jp: 0x5988, Cs2: 0x6148, Cs2Jp: 0x5BF8, Cs3: 0x5A6A0, Cs4: 0x47DE8, Reverie: 0x6CA70, TokyoXanadu: 0x3AA30)]
     controlled: u16,
 
     /// Tokyo Xanadu's battles are in the field.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x5A90, Cs2: 0x61EC, Cs3: 0x5A778, Cs4: 0x47ED8, Reverie: 0x6CB70)]
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x5A90, Cs1Jp: 0x5A18, Cs2: 0x61EC, Cs2Jp: 0x5C9C, Cs3: 0x5A778, Cs4: 0x47ED8, Reverie: 0x6CB70)]
     battle: ?*BattleProc,
 
-    [Offset(Cs1: 0xC78, Cs2: 0xA90, Cs3: 0xDD0, Cs4: 0xDB8, Reverie: 0x1038, Xanadu: 0x9B4)]
+    [Offset(Cs1: 0xC78, Cs2: 0xA90, Cs3: 0xDD0, Cs4: 0xDB8, Reverie: 0x1038, TokyoXanadu: 0x9B4)]
     peopleCount: u32,
 
-    [Offset(Cs1: 0xC7C, Cs2: 0xA94, Cs3: 0xDD8, Cs4: 0xDC0, Reverie: 0x1040, Xanadu: 0x9B8)]
+    [Offset(Cs1: 0xC7C, Cs2: 0xA94, Cs3: 0xDD8, Cs4: 0xDC0, Reverie: 0x1040, TokyoXanadu: 0x9B8)]
     people: ?*?*Character,
 
-    [Only(Xanadu), Offset(0x34828)]
+    [Only(TokyoXanadu), Offset(0x34828)]
     double: ?*Double,
 
     [Only(Reverie), Offset(0x6CE08)]
@@ -34,7 +34,7 @@ struct Field {
         Cs3: Sig("E8 ?? ?? ?? ?? BE ?? ?? ?? ?? E8", Rip),
         Cs4: Sig("E8 ?? ?? ?? ?? 4C 8D A3", Rip),
         Reverie: Sig("E8 ?? ?? ?? ?? 40 32 ED 85 FF", Rip),
-        Xanadu: Sig("55 8B EC 57 8B 7D ?? 66 39 B9"),
+        TokyoXanadu: Sig("55 8B EC 57 8B 7D ?? 66 39 B9"),
     )]
     fn setControlled(id: u16) void;
 
@@ -46,10 +46,10 @@ struct Field {
     )]
     fn placeParty(how: i32) void;
 
-    [Only(Cs1 | Cs2 | Xanadu), Thiscall, At(
+    [Only(Cs1 | Cs2 | TokyoXanadu), Thiscall, At(
         Cs1: Sig("55 8B EC 81 EC ?? ?? ?? ?? A1 ?? ?? ?? ?? 33 C5 89 45 ?? 53 56 57 8B F9 8B 8F"),
         Cs2: Sig("E8 ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? 33 F6", Rip),
-        Xanadu: Sig("E8 ?? ?? ?? ?? 0F B7 43 ?? 50 E8", Rip),
+        TokyoXanadu: Sig("E8 ?? ?? ?? ?? 0F B7 43 ?? 50 E8", Rip),
     )]
     fn place() void;
 }
@@ -62,13 +62,13 @@ struct BattleProc {
 }
 
 /// Who the characters with ids from 0x83E to 0x842 dress as.
-[Only(Xanadu)]
+[Only(TokyoXanadu)]
 struct Double { [Offset(0x20)] of: ?*Character }
 
 /// Ids of characters. The top bit of `count` is a flag.
 struct Lineup {
     [Offset(0x00)] count: u32,
-    [Offset(Cs1 | Cs2 | Xanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] ids: ?*u16,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] ids: ?*u16,
 
     /// `buffer` becomes its `ids`, with `id` after them.
     [Only(Cs2), Thiscall, At(Sig("E8 ?? ?? ?? ?? 0F B7 FE", Rip))]
@@ -81,12 +81,12 @@ struct Lineup {
 
 /// t_attach.
 struct AttachTable {
-    [Offset(Cs1: 0x10, Cs2 | Xanadu: 0x20, Cs3 | Cs4 | Reverie: 0x38)] count: u32,
-    [Offset(Cs1: 0x14, Cs2 | Xanadu: 0x24, Cs3 | Cs4 | Reverie: 0x40)] rows: ?*AttachRow,
+    [Offset(Cs1: 0x10, Cs2 | TokyoXanadu: 0x20, Cs3 | Cs4 | Reverie: 0x38)] count: u32,
+    [Offset(Cs1: 0x14, Cs2 | TokyoXanadu: 0x24, Cs3 | Cs4 | Reverie: 0x40)] rows: ?*AttachRow,
 }
 
 /// Something a character can have on.
-[Size(Cs1 | Cs2: 0x20, Xanadu: 0x24, Cs3: 0x28, Cs4 | Reverie: 0x38)]
+[Size(Cs1 | Cs2: 0x20, TokyoXanadu: 0x24, Cs3: 0x28, Cs4 | Reverie: 0x38)]
 struct AttachRow {
     [Offset(0x00)] character: u16,
 
@@ -97,17 +97,17 @@ struct AttachRow {
     [Offset(0x08)] item: u16,
 
     /// Like `C_CHR000_C01`. Texts have their lowest bit as a flag.
-    [Offset(Cs1 | Cs2 | Cs3: 0x18, Xanadu: 0x1C, Cs4 | Reverie: 0x28)] model: ?*u8,
+    [Offset(Cs1 | Cs2 | Cs3: 0x18, TokyoXanadu: 0x1C, Cs4 | Reverie: 0x28)] model: ?*u8,
 }
 
 /// t_item, by id. Null where there's no such item.
 struct ItemTable {
-    [Offset(Cs1: 0x18, Cs2 | Xanadu: 0x28, Cs3 | Cs4: 0x58, Reverie: 0x68)] rows: ?*ItemRow,
+    [Offset(Cs1: 0x18, Cs2 | TokyoXanadu: 0x28, Cs3 | Cs4: 0x58, Reverie: 0x68)] rows: ?*ItemRow,
 }
 
 struct ItemRow {
-    [Offset(Cs1: 0x20, Cs2 | Xanadu: 0x24, Cs3: 0x28, Cs4: 0x38, Reverie: 0x30)] name: ?*u8,
+    [Offset(Cs1: 0x20, Cs2 | TokyoXanadu: 0x24, Cs3: 0x28, Cs4: 0x38, Reverie: 0x30)] name: ?*u8,
 
     /// Which DLC has its files, or 0xFFFF.
-    [Only(Cs1 | Cs3 | Cs4 | Reverie | Xanadu), Offset(Cs1: 0x1C, Cs3: 0x26, Cs4: 0x36, Reverie: 0x2E, Xanadu: 0x22)] dlc: u16,
+    [Only(Cs1 | Cs3 | Cs4 | Reverie | TokyoXanadu), Offset(Cs1: 0x1C, Cs3: 0x26, Cs4: 0x36, Reverie: 0x2E, TokyoXanadu: 0x22)] dlc: u16,
 }

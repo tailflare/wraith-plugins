@@ -21,13 +21,16 @@ const io = sdk.io;
 
 pub fn Models(comptime tag: F.FalcomEd8) type {
     return struct {
+        /// The game, whichever its exe.
+        const base = tag.base();
+
         const Model = Ed8.Model(tag);
         const Object = Ed8.Object(tag);
         const Character = Ed8.Character(tag);
 
         /// The others' call `Model.update`.
-        const equips_itself = switch (tag) {
-            .Cs1, .Cs2, .Xanadu => false,
+        const equips_itself = switch (base) {
+            .Cs1, .Cs2, .TokyoXanadu => false,
             else => true,
         };
 
@@ -120,7 +123,7 @@ pub fn Models(comptime tag: F.FalcomEd8) type {
         }
 
         fn dressOf() ?*const Dress {
-            if (tag == .Cs2 or tag == .Xanadu) return Character.updateModel_find();
+            if (base == .Cs2 or base == .TokyoXanadu) return Character.updateModel_find();
             return @ptrCast((Ed8.CharacterCalls_table(tag) orelse return null).updateModel);
         }
 

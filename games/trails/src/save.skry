@@ -12,20 +12,20 @@ struct Save {
     inventory: [4096]Slot,
 
     /// What you have, in ED8 games.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x127708, Cs2: 0x1837EC, Cs3: 0x356630, Cs4: 0x9AA578, Reverie: 0x7B2AF8)]
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x127708, Cs1Jp: 0x1276F0, Cs2: 0x1837EC, Cs2Jp: 0x1836DC, Cs3: 0x356630, Cs3Jp: 0x3565E0, Cs4: 0x9AA578, Cs4Jp: 0x9AA528, Reverie: 0x7B2AF8)]
     owned: ItemList,
 
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xB6370, Cs2: 0x1082E8, Cs3: 0x20D960, Cs4: 0x83B250, Reverie: 0x5F8110)]
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0xB6370, Cs1Jp: 0xB6358, Cs2: 0x1082E8, Cs2Jp: 0x1081D8, Cs3: 0x20D960, Cs3Jp: 0x20D920, Cs4: 0x83B250, Cs4Jp: 0x83B200, Reverie: 0x5F8110)]
     items: ?*ItemRows,
 
     /// The first of every character's, in ED8 games.
-    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x126CF4, Cs2: 0x180D9C, Cs3: 0x3566F0, Cs4: 0x9AA650, Reverie: 0x7B2C4C)]
+    [Only(Cs1 | Cs2 | Cs3 | Cs4 | Reverie), Offset(Cs1: 0x126CF4, Cs1Jp: 0x126CDC, Cs2: 0x180D9C, Cs2Jp: 0x180C8C, Cs3: 0x3566F0, Cs3Jp: 0x3566A0, Cs4: 0x9AA650, Cs4Jp: 0x9AA600, Reverie: 0x7B2C4C)]
     stats: Stats,
 
-    [Offset(Kai: 0x297970, Kuro: 0x190188, Kuro2: 0x270CC8, Sora1: 0x1F38E0, Sora2: 0x20B628, Cs1: 0x1285B8, Cs2: 0x1851C4, Cs3: 0x356680, Cs4: 0x9AA5D8, Reverie: 0x7B2B78), Maps(Wallet.sepith)]
+    [Offset(Kai: 0x297970, Kuro: 0x190188, Kuro2: 0x270CC8, Sora1: 0x1F38E0, Sora2: 0x20B628, Cs1: 0x1285B8, Cs1Jp: 0x1285A0, Cs2: 0x1851C4, Cs2Jp: 0x1850B4, Cs3: 0x356680, Cs3Jp: 0x356630, Cs4: 0x9AA5D8, Cs4Jp: 0x9AA588, Reverie: 0x7B2B78), Maps(Wallet.sepith)]
     sepith: Sepith,
 
-    [Offset(Kai: 0x297990, Kuro: 0x1901A8, Kuro2: 0x270CE8, Sora1: 0x1F3900, Sora2: 0x20B648, Cs1: 0x1285F8, Cs2: 0x185204, Cs3: 0x3566E0, Cs4: 0x9AA638, Reverie: 0x7B2C18), Maps(Wallet.mira)]
+    [Offset(Kai: 0x297990, Kuro: 0x1901A8, Kuro2: 0x270CE8, Sora1: 0x1F3900, Sora2: 0x20B648, Cs1: 0x1285F8, Cs1Jp: 0x1285E0, Cs2: 0x185204, Cs2Jp: 0x1850F4, Cs3: 0x3566E0, Cs3Jp: 0x356690, Cs4: 0x9AA638, Cs4Jp: 0x9AA5E8, Reverie: 0x7B2C18), Maps(Wallet.mira)]
     mira: u32,
 
     [Only(Kai), Offset(0x297994), Maps(Wallet.gTokens)]
@@ -100,6 +100,7 @@ struct Save {
     [Only(Cs3 | Cs4), At(
         Cs3: Sig("E8 ?? ?? ?? ?? 48 83 C6 ?? 4D 2B F7", Rip),
         Cs4: Sig("E8 ?? ?? ?? ?? 0F B7 C6 0F B7 D6", Rip),
+        Cs4Jp: Sig("48 83 EC ?? 41 0F B6 C1"),
     )]
     fn takeOwned(id: u16, count: u16, tidy: bool) void;
 

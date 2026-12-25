@@ -18,17 +18,20 @@ const io = sdk.io;
 
 pub fn Camera(comptime tag: F.FalcomEd8) type {
     return struct {
+        /// The game, whichever its exe.
+        const base = tag.base();
+
         const Manager = Ed8.CameraManager(tag);
 
         /// Where it's eased to and where it's going, where the others have one.
-        const has_sets = switch (tag) {
-            .Cs1, .Cs2, .Xanadu => false,
+        const has_sets = switch (base) {
+            .Cs1, .Cs2, .TokyoXanadu => false,
             else => true,
         };
 
         const Apply = if (has_sets) sdk.hooks.FnOf(@TypeOf(Manager.applySet_find())) else sdk.hooks.FnOf(@TypeOf(Manager.apply_find()));
         const Move = sdk.hooks.FnOf(@TypeOf(Manager.moveScripted_find()));
-        const has_battles = tag != .Xanadu;
+        const has_battles = base != .TokyoXanadu;
 
         const Battle = if (has_battles) sdk.hooks.FnOf(@TypeOf(Ed8.BattleCamera.update_find(tag))) else fn () callconv(.c) void;
 

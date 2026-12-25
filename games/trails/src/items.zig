@@ -14,11 +14,14 @@ const Skry = wraith.Skry;
 
 pub fn Items(comptime tag: tables.Tag) type {
     return struct {
+        /// The game, whichever its exe.
+        const base = tag.base();
+
         const Save = T.Save(tag);
         const List = T.ItemList(tag);
         const is_fdk = tables.isFdk(tag);
 
-        const addFound = switch (tag) {
+        const addFound = switch (base) {
             .Cs1, .Cs2 => Save.addTidyTo_find,
             .Cs3, .Cs4, .Reverie => Save.addTo_find,
             else => Save.addItem_find,
@@ -28,7 +31,7 @@ pub fn Items(comptime tag: tables.Tag) type {
         const Take = sdk.hooks.FnOf(@TypeOf(takeFound()));
 
         /// Cold Steel III and IV mostly take with this instead.
-        const takes_owned = tag == .Cs3 or tag == .Cs4;
+        const takes_owned = base == .Cs3 or base == .Cs4;
         const TakeOwned = if (takes_owned) sdk.hooks.FnOf(@TypeOf(Save.takeOwned_find())) else fn () callconv(.c) void;
 
         var api: W.Api = .none;
@@ -53,7 +56,7 @@ pub fn Items(comptime tag: tables.Tag) type {
                 keep.hooks = .{ take.hook, take_owned.hook };
                 attached[2] = tweaks.of(T.Items.KeepItems).attach(.from(&keep));
             }
-            const added = switch (tag) {
+            const added = switch (base) {
                 .Cs1, .Cs2 => addedTidyTo,
                 .Cs3, .Cs4, .Reverie => addedTo,
                 else => addedItem,
@@ -98,7 +101,7 @@ pub fn Items(comptime tag: tables.Tag) type {
                 const save = try loaded();
                 const all = tables.Items(tag).get() orelse return notLoaded();
                 if (all.find(s.item) == null) return rt.explain(api.runtime(), error.NotFound, "Pick an item first", .{});
-                switch (tag) {
+                switch (base) {
                     .Cs1, .Cs2 => save.addTidyTo(@intCast(s.item), s.count, &save.owned, false, true),
                     .Cs3, .Cs4, .Reverie => _ = save.addTo(@intCast(s.item), s.count, &save.owned, false, true, true),
                     else => _ = save.addItem(s.item, s.count),

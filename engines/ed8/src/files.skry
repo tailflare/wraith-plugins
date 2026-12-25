@@ -2,17 +2,17 @@ namespace Ed8Plugin;
 use Wraith;
 
 /// Finds a file by name, loose or in an archive.
-[Only(Xanadu)]
+[Only(TokyoXanadu)]
 opaque FileSystem {
     [Thiscall, At(Sig("E8 ?? ?? ?? ?? 57 B9", Rip))]
     fn open(name: ?*u8, how: u32) usize;
 }
 
-[Only(Xanadu)]
+[Only(TokyoXanadu)]
 struct Options {
     /// 1 for Japanese, which has `Japanese.bra` first.
-    [Offset(Xanadu: 0x34C)] language: i32,
+    [Offset(TokyoXanadu: 0x34C)] language: i32,
 }
 
-[Only(Xanadu), At(Sig("A1 ?? ?? ?? ?? FF 73", Rip))]
+[Only(TokyoXanadu), At(Sig("A1 ?? ?? ?? ?? FF 73", Rip))]
 static options: ?*Options;

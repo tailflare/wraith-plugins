@@ -3,7 +3,7 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Falcom ED8",
-    version: "0.0.2",
+    version: "0.0.3",
     id: "ed8",
     summary: "Falcom's games on PhyreEngine: Trails of Cold Steel I to IV, Trails into Reverie and Tokyo Xanadu eX+.",
     author: "Wraith",
@@ -23,26 +23,42 @@ const plugin: Wraith.Plugin = {
 
 targets FalcomEd8 {
     /// Trails of Cold Steel.
-    [Engine({ custom: "ed8" }), GameId("trails-of-cold-steel", "gog.2029703882", "steam.538680"), Exes("ed8.exe", "ed8jp.exe")]
+    [Engine({ custom: "ed8" }), GameId("trails-of-cold-steel", "gog.2029703882", "steam.538680"), Exes("ed8.exe")]
     Cs1: windows-x86,
 
+    /// Its Japanese exe, with its save laid out differently.
+    [Exes("ed8jp.exe")]
+    Cs1Jp: Cs1,
+
     /// Trails of Cold Steel II.
-    [Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-ii", "gog.1451952142", "steam.748490"), Exes("ed8_2_PC_US.exe", "ed8_2_PC_JP.exe")]
+    [Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-ii", "gog.1451952142", "steam.748490"), Exes("ed8_2_PC_US.exe")]
     Cs2: windows-x86,
 
+    /// Its Japanese exe, with its save laid out differently.
+    [Exes("ed8_2_PC_JP.exe")]
+    Cs2Jp: Cs2,
+
     /// Trails of Cold Steel III.
-    [Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-iii", "epic.54ec19e832aa4013a64ae853c5eb9fb0", "gog.1702886318", "steam.991270"), Exes("ed8_3_PC.exe", "ed8_3_PC_JP.exe")]
+    [Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-iii", "epic.cb54020e6f7344368b8b14b20d63952a", "gog.1702886318", "steam.991270"), Exes("ed8_3_PC.exe")]
     Cs3: windows-x64,
 
+    /// Its Japanese exe, with its save laid out differently.
+    [Exes("ed8_3_PC_JP.exe")]
+    Cs3Jp: Cs3,
+
     /// Trails of Cold Steel IV.
-    [Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-iv", "epic.486b9a1fb82e4b7295456c297248c097", "gog.1320551953", "steam.1198090"), Exes("ed8_4_PC.exe", "ed8_4_PC_JP.exe")]
+    [Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-iv", "epic.08142466e4104a018e149441d35dbabc", "gog.1320551953", "steam.1198090"), Exes("ed8_4_PC.exe")]
     Cs4: windows-x64,
 
+    /// Its Japanese exe, with its save laid out differently.
+    [Exes("ed8_4_PC_JP.exe")]
+    Cs4Jp: Cs4,
+
     /// Trails into Reverie.
-    [Engine({ custom: "ed8" }), GameId("trails-into-reverie", "epic.6b3e15fdac59444ab5a7194169289afc", "gog.1347037944", "steam.1668540"), Exes("hnk.exe")]
+    [Engine({ custom: "ed8" }), GameId("trails-into-reverie", "epic.d3363c653c6d4f38b7eb56c901a65e71", "gog.1347037944", "steam.1668540"), Exes("hnk.exe")]
     Reverie: windows-x64,
 
     /// Tokyo Xanadu eX+.
     [Engine({ custom: "ed8" }), GameId("tokyo-xanadu-ex", "gog.1908505665", "steam.587260"), Exes("TokyoXanadu.exe")]
-    Xanadu: windows-x86,
+    TokyoXanadu: windows-x86,
 }

@@ -6,9 +6,9 @@ struct Object {
     [Offset(0x00)] calls: ?*ObjectCalls,
 
     /// Where its name starts, like C_CHR000.
-    [Offset(Cs1: 0x58, Cs2 | Xanadu: 0x5C, Cs3: 0xA8, Cs4: 0xB0, Reverie: 0xB8)] name: u8,
+    [Offset(Cs1: 0x58, Cs2 | TokyoXanadu: 0x5C, Cs3: 0xA8, Cs4: 0xB0, Reverie: 0xB8)] name: u8,
 
-    [Offset(Cs1: 0x74, Cs2 | Xanadu: 0x78, Cs3: 0xC8, Cs4: 0xD0, Reverie: 0xD8)] model: ?*Model,
+    [Offset(Cs1: 0x74, Cs2 | TokyoXanadu: 0x78, Cs3: 0xC8, Cs4: 0xD0, Reverie: 0xD8)] model: ?*Model,
 }
 
 /// The table of `Object`.
@@ -21,17 +21,17 @@ trait ObjectCalls {
 /// CharWork, which is an `Object` too.
 struct Character {
     /// Its row in the name table. -1 for none.
-    [Offset(Cs1: 0x394, Cs2: 0x3C4, Cs3: 0x7D8, Cs4: 0x900, Reverie: 0x9E0, Xanadu: 0x580)] id: i16,
+    [Offset(Cs1: 0x394, Cs1Jp: 0x384, Cs2: 0x3C4, Cs2Jp: 0x3B4, Cs3: 0x7D8, Cs4: 0x900, Reverie: 0x9E0, TokyoXanadu: 0x580)] id: i16,
 
     /// What it wears and holds.
-    [Offset(Cs1: 0x3C8, Cs2: 0x408, Cs3: 0x828, Cs4: 0x960, Reverie: 0xA78, Xanadu: 0x5C8)] childCount: u32,
+    [Offset(Cs1: 0x3C8, Cs1Jp: 0x3B8, Cs2: 0x408, Cs2Jp: 0x3F8, Cs3: 0x828, Cs4: 0x960, Reverie: 0xA78, TokyoXanadu: 0x5C8)] childCount: u32,
 
-    [Offset(Cs1: 0x3CC, Cs2: 0x40C, Cs3: 0x830, Cs4: 0x968, Reverie: 0xA80, Xanadu: 0x5CC)] children: ?*?*Object,
+    [Offset(Cs1: 0x3CC, Cs1Jp: 0x3BC, Cs2: 0x40C, Cs2Jp: 0x3FC, Cs3: 0x830, Cs4: 0x968, Reverie: 0xA80, TokyoXanadu: 0x5CC)] children: ?*?*Object,
 
     /// Updates its model.
-    [Only(Cs2 | Xanadu), Thiscall, At(
+    [Only(Cs2 | TokyoXanadu), Thiscall, At(
         Cs2: Sig("55 8B EC 56 8B F1 F6 86 ?? ?? ?? ?? ?? 75 ?? F3 0F 10 45"),
-        Xanadu: Sig("55 8B EC 56 8B F1 F6 86 ?? ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? F3 0F 10 8E"),
+        TokyoXanadu: Sig("55 8B EC 56 8B F1 F6 86 ?? ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? F3 0F 10 8E"),
     )]
     fn updateModel(dt: f32) void;
 
@@ -39,7 +39,7 @@ struct Character {
     [Only(Cs3), Offset(0x1A34)] wearsAs: u16,
 
     /// Whether a script picked their model.
-    [Only(Cs2 | Cs3 | Cs4 | Reverie | Xanadu), Offset(Cs2: 0xE5B, Cs3: 0x21B5, Cs4: 0x2959, Reverie: 0x3E60, Xanadu: 0x1474)]
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Offset(Cs2: 0xE5B, Cs2Jp: 0xE4B, Cs3: 0x21B5, Cs4: 0x2959, Reverie: 0x3E60, TokyoXanadu: 0x1474)]
     isScripted: bool,
 
     /// The model of what they have on. `dlc` gets which its file is in.
@@ -50,7 +50,7 @@ struct Character {
     fn outfit(other: ?*u8, dlc: ?*u16) ?*u8;
 
     /// The same by id.
-    [Only(Xanadu), Cdecl, At(Sig("E8 ?? ?? ?? ?? 8B D0 83 C4 ?? 89 55 ?? 85 D2 75 ?? 5E", Rip))]
+    [Only(TokyoXanadu), Cdecl, At(Sig("E8 ?? ?? ?? ?? 8B D0 83 C4 ?? 89 55 ?? 85 D2 75 ?? 5E", Rip))]
     static fn outfitOf(id: u16, other: ?*u8, dlc: ?*u16) ?*u8;
 
     /// The same for any `kind` of `AttachRow`.
@@ -65,12 +65,12 @@ struct Character {
     static fn attachedOf(id: u16, other: ?*u8, kind: u16, dlc: ?*u16) ?*u8;
 
     /// Swaps their model for `name`, or for what they have on.
-    [Only(Cs2 | Cs3 | Cs4 | Reverie | Xanadu), Thiscall, At(
+    [Only(Cs2 | Cs3 | Cs4 | Reverie | TokyoXanadu), Thiscall, At(
         Cs2: Sig("E8 ?? ?? ?? ?? 8B CE E8 ?? ?? ?? ?? B7", Rip),
         Cs3: Sig("E8 ?? ?? ?? ?? 4C 8B 05 ?? ?? ?? ?? 41 8B CF", Rip),
         Cs4: Sig("E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 0F B7 B7", Rip),
         Reverie: Sig("E8 ?? ?? ?? ?? 44 8B 87 ?? ?? ?? ?? 49 8B D5", Rip),
-        Xanadu: Sig("E8 ?? ?? ?? ?? 8B 4B ?? BF", Rip),
+        TokyoXanadu: Sig("E8 ?? ?? ?? ?? 8B 4B ?? BF", Rip),
     )]
     fn wear(name: ?*u8, stopEffects: bool) void;
 
@@ -110,15 +110,15 @@ trait EquipCalls {
 
 /// FDAEController. Counts can have their top bit set, as a flag.
 struct Model {
-    [Offset(Cs1 | Cs2 | Xanadu: 0x10, Cs3 | Cs4 | Reverie: 0x20)] root: ?*Node,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x10, Cs3 | Cs4 | Reverie: 0x20)] root: ?*Node,
 
-    [Offset(Cs1 | Cs2 | Xanadu: 0x14, Cs3: 0x38, Cs4 | Reverie: 0x50)] skinCount: u32,
-    [Offset(Cs1 | Cs2 | Xanadu: 0x18, Cs3: 0x40, Cs4 | Reverie: 0x58)] skins: ?*?*Skin,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x14, Cs3: 0x38, Cs4 | Reverie: 0x50)] skinCount: u32,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x18, Cs3: 0x40, Cs4 | Reverie: 0x58)] skins: ?*?*Skin,
 
     /// Where other models hang off it.
-    [Offset(Cs1 | Cs2: 0x2C, Cs3: 0x88, Cs4 | Reverie: 0xA0, Xanadu: 0x34)] pointCount: u32,
+    [Offset(Cs1 | Cs2: 0x2C, Cs3: 0x88, Cs4 | Reverie: 0xA0, TokyoXanadu: 0x34)] pointCount: u32,
 
-    [Offset(Cs1 | Cs2: 0x30, Cs3: 0x90, Cs4 | Reverie: 0xA8, Xanadu: 0x38)] points: ?*?*AttachPoint,
+    [Offset(Cs1 | Cs2: 0x30, Cs3: 0x90, Cs4 | Reverie: 0xA8, TokyoXanadu: 0x38)] points: ?*?*AttachPoint,
 
     /// Animates it, moves its hair and such, and places what's on it.
     [Thiscall, At(
@@ -127,7 +127,7 @@ struct Model {
         Cs3: Sig("F3 0F 11 4C 24 ?? 53 55"),
         Cs4: Sig("E8 ?? ?? ?? ?? FF C3 41 3B 9E", Rip),
         Reverie: Sig("E8 ?? ?? ?? ?? 80 BD ?? ?? ?? ?? ?? 41 0F 28 C7", Rip),
-        Xanadu: Sig("55 8B EC F3 0F 10 45 ?? 83 EC ?? 56 57"),
+        TokyoXanadu: Sig("55 8B EC F3 0F 10 45 ?? 83 EC ?? 56 57"),
     )]
     fn update(dt: f32) void;
 }
@@ -137,37 +137,37 @@ struct Skin {
     [Offset(0x00)] skeleton: ?*Skeleton,
 
     /// Its node's `world`.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] world: ?*u8,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] world: ?*u8,
 
     /// Each joint's, under its parent.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x0C, Cs3 | Cs4 | Reverie: 0x18)] locals: ?*Math.Mat4f,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x0C, Cs3 | Cs4 | Reverie: 0x18)] locals: ?*Math.Mat4f,
 }
 
 struct Skeleton {
-    [Offset(Cs1 | Cs2 | Xanadu: 0x18, Cs3 | Cs4 | Reverie: 0x30)] jointCount: u32,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x18, Cs3 | Cs4 | Reverie: 0x30)] jointCount: u32,
 
     /// Each with its lowest bit as a flag.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x24, Cs3 | Cs4 | Reverie: 0x48)] names: ?*?*u8,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x24, Cs3 | Cs4 | Reverie: 0x48)] names: ?*?*u8,
 
     /// -1 for none.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x2C, Cs3 | Cs4 | Reverie: 0x58)] parents: ?*i32,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x2C, Cs3 | Cs4 | Reverie: 0x58)] parents: ?*i32,
 }
 
 /// A part of a model. Its top ones are the root and those beside it.
 struct Node {
     [Offset(0x00)] sibling: ?*Node,
-    [Offset(Cs1 | Cs2 | Xanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] parent: ?*Node,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] parent: ?*Node,
 
     /// Its first.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x08, Cs3 | Cs4 | Reverie: 0x10)] child: ?*Node,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x08, Cs3 | Cs4 | Reverie: 0x10)] child: ?*Node,
 
     /// Worked out from the locals. Null when nothing uses it, like a camera or light in the model's file.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x0C, Cs3 | Cs4 | Reverie: 0x18)] world: ?*u8,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x0C, Cs3 | Cs4 | Reverie: 0x18)] world: ?*u8,
 
-    [Offset(Cs1 | Cs2 | Xanadu: 0x10, Cs3 | Cs4 | Reverie: 0x20)] local: Math.Mat4f,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x10, Cs3 | Cs4 | Reverie: 0x20)] local: Math.Mat4f,
 
     /// With its lowest bit as a flag.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x50, Cs3 | Cs4 | Reverie: 0x60)] name: ?*u8,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x50, Cs3 | Cs4 | Reverie: 0x60)] name: ?*u8,
 
     /// Works out the worlds of it, those beside it and all under them.
     [Cdecl, At(
@@ -176,7 +176,7 @@ struct Node {
         Cs3: Sig("E8 ?? ?? ?? ?? 48 8B CE E8 ?? ?? ?? ?? 40 38 AE", Rip),
         Cs4: Sig("E8 ?? ?? ?? ?? 48 8B 0B 48 8B 9C 24", Rip),
         Reverie: Sig("E8 ?? ?? ?? ?? 40 84 FF 74 ?? 48 8B 8B", Rip),
-        Xanadu: Sig("55 8B EC 8B 4D ?? 83 EC ?? 56 8B 75"),
+        TokyoXanadu: Sig("55 8B EC 8B 4D ?? 83 EC ?? 56 8B 75"),
     )]
     fn updateWorlds(under: *Math.Mat4f) void;
 }
@@ -186,31 +186,31 @@ struct AttachPoint {
     /// When it isn't on a joint.
     [Offset(0x00)] node: ?*Node,
 
-    [Offset(Cs1 | Cs2 | Xanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] skin: ?*Skin,
-    [Offset(Cs1 | Cs2 | Xanadu: 0x08, Cs3 | Cs4 | Reverie: 0x10)] joint: u32,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] skin: ?*Skin,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x08, Cs3 | Cs4 | Reverie: 0x10)] joint: u32,
 
     /// The other model's node.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x14, Cs3 | Cs4 | Reverie: 0x28)] target: ?*Node,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x14, Cs3 | Cs4 | Reverie: 0x28)] target: ?*Node,
 
     /// From the joint.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x18, Cs3 | Cs4 | Reverie: 0x30)] offset: Math.Mat4f,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x18, Cs3 | Cs4 | Reverie: 0x30)] offset: Math.Mat4f,
 }
 
 /// t_name.
 struct NameTable {
-    [Offset(Cs1: 0x10, Cs2 | Xanadu: 0x20, Cs3 | Cs4 | Reverie: 0x38)] count: u32,
-    [Offset(Cs1: 0x14, Cs2 | Xanadu: 0x24, Cs3 | Cs4 | Reverie: 0x40)] rows: ?*NameRow,
+    [Offset(Cs1: 0x10, Cs2 | TokyoXanadu: 0x20, Cs3 | Cs4 | Reverie: 0x38)] count: u32,
+    [Offset(Cs1: 0x14, Cs2 | TokyoXanadu: 0x24, Cs3 | Cs4 | Reverie: 0x40)] rows: ?*NameRow,
 }
 
-[Size(Cs1: 0x1C, Cs2 | Xanadu: 0x34, Cs3 | Cs4 | Reverie: 0x50)]
+[Size(Cs1: 0x1C, Cs2 | TokyoXanadu: 0x34, Cs3 | Cs4 | Reverie: 0x50)]
 struct NameRow {
     [Offset(0x00)] id: i16,
 
     /// With its lowest bit as a flag.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] name: ?*u8,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x04, Cs3 | Cs4 | Reverie: 0x08)] name: ?*u8,
 
     /// Like `C_CHR000`, with its lowest bit as a flag.
-    [Offset(Cs1 | Cs2 | Xanadu: 0x08, Cs3 | Cs4 | Reverie: 0x10)] model: ?*u8,
+    [Offset(Cs1 | Cs2 | TokyoXanadu: 0x08, Cs3 | Cs4 | Reverie: 0x10)] model: ?*u8,
 }
 
 // What says who something is, to know it in the next object the game makes. Addresses are only compared

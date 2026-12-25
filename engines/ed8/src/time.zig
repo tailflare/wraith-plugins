@@ -11,16 +11,19 @@ const Ed8 = F.Ed8Plugin;
 
 pub fn Time(comptime tag: F.FalcomEd8) type {
     return struct {
+        /// The game, whichever its exe.
+        const base = tag.base();
+
         const App = Ed8.App(tag);
 
         /// The others' only change theirs in scripts, so it's set before the update.
-        const eases = switch (tag) {
-            .Cs1, .Cs2, .Xanadu => false,
+        const eases = switch (base) {
+            .Cs1, .Cs2, .TokyoXanadu => false,
             else => true,
         };
 
         const Update = fn (*App, f32) callconv(skry.thiscall) i32;
-        const Walk = if (tag == .Cs3) sdk.hooks.FnOf(@TypeOf(Ed8.Walker.update_find())) else fn () callconv(.c) void;
+        const Walk = if (base == .Cs3) sdk.hooks.FnOf(@TypeOf(Ed8.Walker.update_find())) else fn () callconv(.c) void;
 
         var update: W.Detour(Update) = .{ .hook = .none, .original = undefined };
         var set: W.Hook = .none;
@@ -47,7 +50,7 @@ pub fn Time(comptime tag: F.FalcomEd8) type {
             reads = given.scene().readIn(Ed8.ReadScene, .on);
             const lost = "its speed can't be changed";
             // First, as it can't be stopped without it
-            if (tag == .Cs3 and !sdk.hooks.add(Walk, Ed8.Walker.update_find(), walked, &walk, lost, .{})) return;
+            if (base == .Cs3 and !sdk.hooks.add(Walk, Ed8.Walker.update_find(), walked, &walk, lost, .{})) return;
             if (eases) set = sdk.hooks.mid(Ed8.speedSet_find(tag), paced, "its speed is off while a script changes it", .{});
             if (!sdk.hooks.add(Update, updateOf(), updated, &update, lost, .{})) return;
             const scene = given.scene();
@@ -65,8 +68,8 @@ pub fn Time(comptime tag: F.FalcomEd8) type {
         }
 
         fn updateOf() ?*const Update {
-            return switch (tag) {
-                .Cs2, .Cs4, .Xanadu => @ptrCast((Ed8.AppCalls_table(tag) orelse return null).update),
+            return switch (base) {
+                .Cs2, .Cs4, .TokyoXanadu => @ptrCast((Ed8.AppCalls_table(tag) orelse return null).update),
                 else => App.update_find(),
             };
         }

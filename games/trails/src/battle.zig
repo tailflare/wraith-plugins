@@ -38,6 +38,9 @@ const Rules = struct {
 
 pub fn Battle(comptime tag: tables.Tag) type {
     return struct {
+        /// The game, whichever its exe.
+        const base = tag.base();
+
         const is_fdk = tables.isFdk(tag);
         const Status = T.Status(tag);
         const Fighter = T.Fighter(tag);
@@ -98,7 +101,7 @@ pub fn Battle(comptime tag: tables.Tag) type {
             const hp = who.hp;
             hit.original(who, what, switch (what) {
                 .addHp => if (by < 0) rules.now().left(isParty(who), hp, 0 -| by) - hp else by,
-                .setHp => if (tag == .Sora2 and by < hp) rules.now().left(isParty(who), hp, hp -| by) else by,
+                .setHp => if (base == .Sora2 and by < hp) rules.now().left(isParty(who), hp, hp -| by) else by,
                 else => by,
             });
         }
@@ -109,7 +112,7 @@ pub fn Battle(comptime tag: tables.Tag) type {
         }
 
         fn isParty(who: *const Status) bool {
-            if (tag != .Sora2) return who.side == .party;
+            if (base != .Sora2) return who.side == .party;
             const save = tables.saveOf(tag) orelse return false;
             const at = @intFromPtr(who);
             const first = @intFromPtr(&save.roster);
@@ -132,7 +135,7 @@ pub fn Battle(comptime tag: tables.Tag) type {
                     return;
                 }
                 const everyone: [*]T.Stats(tag) = @ptrCast(&save.stats);
-                for (everyone[0..if (tag == .Cs1) 32 else 64]) |*who| if (who.maxHp > 0) fill(who);
+                for (everyone[0..if (base == .Cs1) 32 else 64]) |*who| if (who.maxHp > 0) fill(who);
             }
 
             fn fill(who: anytype) void {

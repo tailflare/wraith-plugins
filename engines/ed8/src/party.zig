@@ -13,22 +13,25 @@ const most = 64;
 
 pub fn Party(comptime tag: F.FalcomEd8) type {
     return struct {
+        /// The game, whichever its exe.
+        const base = tag.base();
+
         const Self = @This();
         const App = Ed8.App(tag);
         const Field = Ed8.Field(tag);
         const List = Ed8.Lineup;
 
-        const attacking = if (tag == .Xanadu) 3 else 4;
+        const attacking = if (base == .TokyoXanadu) 3 else 4;
 
         /// Everyone's flags, a list for each of Reverie's routes.
-        const flag_lists = if (tag == .Reverie) 3 else 1;
+        const flag_lists = if (base == .Reverie) 3 else 1;
 
-        const flag_count = switch (tag) {
-            .Xanadu => 24,
+        const flag_count = switch (base) {
+            .TokyoXanadu => 24,
             .Cs2 => 48,
             else => 64,
         };
-        const joined: u32 = if (tag == .Cs2) 0x10000000 else 0x20000000;
+        const joined: u32 = if (base == .Cs2) 0x10000000 else 0x20000000;
         const no_field = 0x1000;
 
         var only: Self = .{};
@@ -49,8 +52,8 @@ pub fn Party(comptime tag: F.FalcomEd8) type {
         /// Whether all the game's code it calls was found.
         fn isFound() bool {
             if (Ed8.app_find(tag) == null or App.join_find() == null or App.leave_find() == null or Field.setControlled_find() == null) return false;
-            return switch (tag) {
-                .Cs1, .Xanadu => App.addSupport_find() != null and Field.place_find() != null,
+            return switch (base) {
+                .Cs1, .TokyoXanadu => App.addSupport_find() != null and Field.place_find() != null,
                 .Cs2 => List.append_find() != null and List.allocate_find() != null and Field.place_find() != null,
                 else => Field.placeParty_find() != null,
             };
@@ -93,7 +96,7 @@ pub fn Party(comptime tag: F.FalcomEd8) type {
 
         /// Cold Steel I and Tokyo Xanadu don't say, so it's everyone in order.
         fn hasJoined(app: *App, id: usize) bool {
-            if (tag == .Cs1 or tag == .Xanadu) return true;
+            if (base == .Cs1 or base == .TokyoXanadu) return true;
             const flags: [*]const u32 = @ptrCast(&app.characterFlags);
             for (0..flag_lists) |i| if (flags[i * flag_count + id] & joined != 0) return true;
             return false;
@@ -110,10 +113,10 @@ pub fn Party(comptime tag: F.FalcomEd8) type {
         }
 
         pub fn isFighting() bool {
-            if (tag == .Xanadu) return false;
+            if (base == .TokyoXanadu) return false;
             const field = (appNow() orelse return false).field orelse return false;
             const battle = field.battle orelse return false;
-            return switch (tag) {
+            return switch (base) {
                 .Cs1, .Cs2 => true,
                 else => battle.state != 0,
             };
@@ -126,13 +129,13 @@ pub fn Party(comptime tag: F.FalcomEd8) type {
             var who = id;
             app.join(who);
             const support = names.count(app.support.count);
-            if (names.count(app.lineup.count) > attacking + support) switch (tag) {
-                .Cs1, .Xanadu => app.addSupport(who),
+            if (names.count(app.lineup.count) > attacking + support) switch (base) {
+                .Cs1, .TokyoXanadu => app.addSupport(who),
                 .Cs2 => if (List.allocate((support + 1) * @sizeOf(u16), @alignOf(u16))) |buffer| app.support.append(buffer, &who),
                 else => {},
             };
-            switch (tag) {
-                .Cs1, .Cs2, .Cs4, .Xanadu => if (app.fieldFlags & no_field == 0) {
+            switch (base) {
+                .Cs1, .Cs2, .Cs4, .TokyoXanadu => if (app.fieldFlags & no_field == 0) {
                     if (app.field) |field| putOut(field);
                 },
                 else => {},
@@ -200,14 +203,14 @@ pub fn Party(comptime tag: F.FalcomEd8) type {
             const field = app.field orelse return;
             const front = ids[0..@min(ids.len, attacking)];
             // Tokyo Xanadu's is always the first
-            const could = if (tag == .Xanadu) front[0..@min(front.len, 1)] else front;
+            const could = if (base == .TokyoXanadu) front[0..@min(front.len, 1)] else front;
             if (front.len > 0 and placeOf(could, field.controlled) == null) field.setControlled(front[0]);
             putOut(field);
         }
 
         fn putOut(field: *Field) void {
-            switch (tag) {
-                .Cs1, .Cs2, .Xanadu => field.place(),
+            switch (base) {
+                .Cs1, .Cs2, .TokyoXanadu => field.place(),
                 else => field.placeParty(1),
             }
         }

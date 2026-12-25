@@ -10,7 +10,10 @@ const Ed8 = F.Ed8Plugin;
 
 pub fn Hud(comptime tag: F.FalcomEd8) type {
     return struct {
-        const is_old = tag == .Cs1 or tag == .Cs2 or tag == .Xanadu;
+        /// The game, whichever its exe.
+        const base = tag.base();
+
+        const is_old = base == .Cs1 or base == .Cs2 or base == .TokyoXanadu;
 
         const Draw = sdk.hooks.FnOf(@TypeOf(spriteDraw()));
         const Scene = sdk.hooks.FnOf(@TypeOf(mapDraw()));
@@ -25,13 +28,13 @@ pub fn Hud(comptime tag: F.FalcomEd8) type {
         }
 
         /// Reverie's scene draws its minimap in several ways, each looking at its state.
-        fn mapDraw() if (tag == .Reverie) @TypeOf(Ed8.Field(tag).draw_find()) else @TypeOf(Ed8.Minimap(tag).draw_find()) {
-            return if (tag == .Reverie) Ed8.Field(tag).draw_find() else Ed8.Minimap(tag).draw_find();
+        fn mapDraw() if (base == .Reverie) @TypeOf(Ed8.Field(tag).draw_find()) else @TypeOf(Ed8.Minimap(tag).draw_find()) {
+            return if (base == .Reverie) Ed8.Field(tag).draw_find() else Ed8.Minimap(tag).draw_find();
         }
 
         pub fn start(given: W.Api) void {
             if (!sdk.hooks.add(Draw, spriteDraw(), if (is_old) drawnOld else drawn, &draw, "the HUD can't be hidden", .{})) return;
-            _ = sdk.hooks.add(Scene, mapDraw(), if (tag == .Reverie) drawnField else drawnMap, &map, "the minimap can't be hidden", .{});
+            _ = sdk.hooks.add(Scene, mapDraw(), if (base == .Reverie) drawnField else drawnMap, &map, "the minimap can't be hidden", .{});
             applied = given.scene().components(W.HideHud).apply(.from(apply));
         }
 

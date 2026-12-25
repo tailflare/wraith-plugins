@@ -29,6 +29,9 @@ const no_dlc = 0xFFFF;
 
 pub fn Outfits(comptime tag: F.FalcomEd8) type {
     return struct {
+        /// The game, whichever its exe.
+        const base = tag.base();
+
         const Self = @This();
         const App = Ed8.App(tag);
         const Character = Ed8.Character(tag);
@@ -36,22 +39,22 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
         const NameRow = Ed8.NameRow(tag);
         const ItemRow = Ed8.ItemRow(tag);
 
-        const worn_fn = switch (tag) {
+        const worn_fn = switch (base) {
             .Cs1, .Cs2 => Character.outfit_find,
             .Cs3 => Character.attached_find,
             .Cs4, .Reverie => Character.attachedOf_find,
-            .Xanadu => Character.outfitOf_find,
+            .TokyoXanadu => Character.outfitOf_find,
         };
         const Worn = sdk.hooks.FnOf(@TypeOf(worn_fn()));
-        const detour = switch (tag) {
+        const detour = switch (base) {
             .Cs1, .Cs2 => outfitBy,
             .Cs3 => attachedBy,
             .Cs4, .Reverie => attachedOf,
-            .Xanadu => outfitOf,
+            .TokyoXanadu => outfitOf,
         };
 
         /// Where models are, in `Assets`.
-        const model_folders: []const []const u8 = if (tag == .Xanadu) &.{ "", "dlc/asset/D3D11/" } else &.{ "data/asset/D3D11/", "data/dlc/asset/D3D11/" };
+        const model_folders: []const []const u8 = if (base == .TokyoXanadu) &.{ "", "dlc/asset/D3D11/" } else &.{ "data/asset/D3D11/", "data/dlc/asset/D3D11/" };
 
         var only: Self = .{};
         var provided: Skry.Owned = .none;
@@ -114,8 +117,8 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
         }
 
         /// The game's for swapping someone's model.
-        fn wearFn() if (tag == .Cs1) @TypeOf(Character.wearNamed_find()) else @TypeOf(Character.wear_find()) {
-            return if (tag == .Cs1) Character.wearNamed_find() else Character.wear_find();
+        fn wearFn() if (base == .Cs1) @TypeOf(Character.wearNamed_find()) else @TypeOf(Character.wear_find()) {
+            return if (base == .Cs1) Character.wearNamed_find() else Character.wear_find();
         }
 
         // `Ed8Plugin.Outfits`
@@ -170,7 +173,7 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
             for (people[0..names.count(field.peopleCount)]) |one| {
                 const who = one orelse continue;
                 if (std.mem.findScalar(u16, ids.items, dressedAs(who)) == null) continue;
-                if (tag == .Cs1) {
+                if (base == .Cs1) {
                     who.wearNamed(null);
                 } else if (!who.isScripted) who.wear(null, true) else continue;
                 if (is_fighting) arm(who);
@@ -181,10 +184,10 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
         fn arm(who: *Character) void {
             for ([_][*:0]const u8{ "ShowEquip", "AniBtlWait" }) |script| {
                 const name: *u8 = @ptrCast(@constCast(script));
-                switch (tag) {
+                switch (base) {
                     .Cs1 => if (Character.runScriptIn_find() != null) who.runScriptIn(0, name, true, true, false),
                     .Reverie => if (Character.runScriptWith_find() != null) who.runScriptWith(name, true, 0),
-                    .Xanadu => {},
+                    .TokyoXanadu => {},
                     else => if (Character.runScript_find() != null) who.runScript(name, true),
                 }
             }
@@ -193,7 +196,7 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
         /// Whose clothes they wear, as the game works it out.
         fn dressedAs(who: *const Character) u16 {
             const id: u16 = @bitCast(who.id);
-            return switch (tag) {
+            return switch (base) {
                 .Cs1 => if (id == 999) 0 else id,
                 .Cs2 => switch (id) {
                     999, 900...904 => 0,
@@ -201,7 +204,7 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
                     else => id,
                 },
                 .Cs3 => if (who.wearsAs != 0xFFFF) who.wearsAs else id,
-                .Xanadu => switch (id) {
+                .TokyoXanadu => switch (id) {
                     0x83E...0x842 => id: {
                         const field = (appNow() orelse break :id id).field orelse break :id id;
                         const double = field.double orelse break :id id;
@@ -239,7 +242,7 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
 
         /// Cold Steel II never looks in one.
         fn dlcAt(outfit: u32, id: u16) u16 {
-            if (tag == .Cs2) return no_dlc;
+            if (base == .Cs2) return no_dlc;
             const row = rowOf(outfit, id) orelse return no_dlc;
             return (itemOf(row.item) orelse return no_dlc).dlc;
         }
@@ -287,7 +290,7 @@ pub fn Outfits(comptime tag: F.FalcomEd8) type {
         }
 
         fn itemOf(id: u16) ?*const ItemRow {
-            if (id >= if (tag == .Cs1) 3000 else 5000) return null;
+            if (id >= if (base == .Cs1) 3000 else 5000) return null;
             const table = (appNow() orelse return null).items orelse return null;
             const first: [*]const ?*const ItemRow = @ptrCast(&table.rows);
             return first[id];

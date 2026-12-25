@@ -12,17 +12,20 @@ const Skry = wraith.Skry;
 
 pub fn Gains(comptime tag: tables.Tag) type {
     return struct {
+        /// The game, whichever its exe.
+        const base = tag.base();
+
         const Save = T.Save(tag);
 
         const Exp = sdk.hooks.FnOf(@TypeOf(expFound()));
 
-        fn expFound() switch (tag) {
+        fn expFound() switch (base) {
             .Cs1 => @TypeOf(Save.expForLevel_find()),
             .Cs2, .Cs3 => @TypeOf(Save.expFor_find()),
             .Cs4, .Reverie => @TypeOf(T.Battle.giveExp_find(tag)),
             else => @TypeOf(T.ResultMenu.expFor_find(tag)),
         } {
-            return switch (tag) {
+            return switch (base) {
                 .Cs1 => Save.expForLevel_find(),
                 .Cs2, .Cs3 => Save.expFor_find(),
                 .Cs4, .Reverie => T.Battle.giveExp_find(tag),
@@ -31,7 +34,7 @@ pub fn Gains(comptime tag: tables.Tag) type {
         }
 
         /// Horizon and Daybreak have cores and recipes.
-        const has_more = switch (tag) {
+        const has_more = switch (base) {
             .Kai, .Kuro, .Kuro2 => true,
             else => false,
         };
@@ -49,7 +52,7 @@ pub fn Gains(comptime tag: tables.Tag) type {
 
         pub fn start(given: W.Api) void {
             const tweaks = given.tweaks();
-            const detour = switch (tag) {
+            const detour = switch (base) {
                 .Cs1 => expForLevel,
                 .Cs2, .Cs3 => expFor,
                 .Cs4, .Reverie => giveExp,
@@ -83,8 +86,8 @@ pub fn Gains(comptime tag: tables.Tag) type {
             exp.original(battle, rate * @as(f32, @floatFromInt(@atomicLoad(u32, &more_exp.times, .monotonic))));
         }
 
-        fn expFor(save: *Save, level: u16, enemies: usize, base: u16) callconv(skry.thiscall) i32 {
-            return more_exp.of(exp.original(save, level, enemies, base));
+        fn expFor(save: *Save, level: u16, enemies: usize, each: u16) callconv(skry.thiscall) i32 {
+            return more_exp.of(exp.original(save, level, enemies, each));
         }
 
         fn expForLevel(save: *Save, level: u16, enemies: usize) callconv(skry.thiscall) i32 {

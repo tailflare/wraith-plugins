@@ -63,12 +63,12 @@ pub fn start(comptime tag: F.FalcomEd8, given: W.Api) void {
     is_over = false;
     is_listed = false;
     has_failed = false;
-    has_bras = tag == .Xanadu;
-    isJapanese = if (tag == .Xanadu) Opening(tag).isJapanese else never;
+    has_bras = tag == .TokyoXanadu;
+    isJapanese = if (tag == .TokyoXanadu) Opening(tag).isJapanese else never;
     source = given.assets().addSource("Packages", .{}, .from(open));
     if (source.table == null) return;
     textures.start(given);
-    if (tag == .Xanadu) Opening(tag).start();
+    if (tag == .TokyoXanadu) Opening(tag).start();
     listing = given.tasks().group();
     if (listing.table != null) _ = listing.start(.from(list));
 }
@@ -85,7 +85,7 @@ fn Opening(comptime tag: F.FalcomEd8) type {
         var hook: W.Detour(Open) = .{ .hook = .none, .original = undefined };
 
         fn start() void {
-            comptime std.debug.assert(tag == .Xanadu);
+            comptime std.debug.assert(tag == .TokyoXanadu);
             _ = sdk.hooks.add(Open, Ed8.FileSystem.open_find(), opened, &hook, "used packages don't show", .{});
         }
 
@@ -115,7 +115,7 @@ fn Opening(comptime tag: F.FalcomEd8) type {
 
 pub fn stop(comptime tag: F.FalcomEd8) void {
     if (source.table == null) return;
-    if (tag == .Xanadu) Opening(tag).stop();
+    if (tag == .TokyoXanadu) Opening(tag).stop();
     @atomicStore(bool, &is_over, true, .monotonic);
     sdk.drop(&listing);
     textures.stop();

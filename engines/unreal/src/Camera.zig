@@ -29,6 +29,9 @@ var map: W.ComponentMap(W.Camera) = .none;
 var places: W.ComponentMap(W.Transform) = .none;
 var writing: W.ProvidedPhase = .none;
 
+/// Held for each round of `writing`.
+var round: std.Io.Mutex = .init;
+
 /// Works out what's drawn, once the camera's edits are on.
 var follows: Skry.Owned = .none;
 
@@ -130,7 +133,12 @@ pub fn stop() void {
     sdk.drop(&follows);
     sdk.drop(&map);
     sdk.drop(&places);
-    sdk.drop(&writing);
+    {
+        // `ProcessEvent`'s hook is still in, and could be between its begin and end
+        round.lockUncancelable(io);
+        defer round.unlock(io);
+        sdk.drop(&writing);
+    }
     if (entity != null) scene.removeEntity(handle());
     entity = null;
     modifier_class = 0;
@@ -186,8 +194,13 @@ pub fn called(object: usize, function: usize, params: ?*anyopaque) void {
     const shape = shapeOf(constrainedView());
     put(.{ .place = game, .fov = lensOf(game, std.math.degreesToRadians(@as(f64, at.FOV())), shape).fov, .shape = shape });
     drawn = seen.?;
-    writing.begin();
-    writing.end();
+    {
+        round.lockUncancelable(io);
+        defer round.unlock(io);
+        if (writing.table == null) return;
+        writing.begin();
+        writing.end();
+    }
     if (CameraLens.draw(viewNow())) |x| {
         lock.lockUncancelable(io);
         defer lock.unlock(io);

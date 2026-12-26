@@ -3,8 +3,8 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Falcom Yamaneko",
-    version: "0.0.1",
-    id: "yamaneko",
+    id: "wraith.yamaneko",
+    version: "0.0.2",
     summary: "Falcom's engine for Ys VIII, Ys IX and The Legend of Nayuta.",
     author: "Wraith",
     native: { x64: "wraith-yamaneko_x64.dll" },

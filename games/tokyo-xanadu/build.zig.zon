@@ -2,7 +2,7 @@
     .name = .tokyo_xanadu,
     .version = "0.0.0",
     .fingerprint = 0xc6d5643caacb0cc6,
-    .minimum_zig_version = "0.18.0-dev.2015+515fccac4",
+    .minimum_zig_version = "0.18.0-dev.2032+ce820ab09",
     .dependencies = .{
         .wraith = .{ .path = ".wraith/zig" },
     },

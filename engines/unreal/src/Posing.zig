@@ -232,7 +232,12 @@ pub fn stop() void {
     sdk.drop(&applied);
     for (&maps) |*m| sdk.drop(m);
     sdk.drop(&native.hook);
-    sdk.drop(&skinning);
+    {
+        // `ProcessEvent`'s hook is still in, and could be between its begin and end
+        applying.lockUncancelable(io);
+        defer applying.unlock(io);
+        sdk.drop(&skinning);
+    }
     // After what asks for it, waiting out a `between` still running
     sdk.drop(&before_update);
     if (anyWritten() or anySet() or Holding.any() or Animation.anyPlaying()) sdk.api.tasks().within(W.Update, .after, .from(putBack)) catch |err|

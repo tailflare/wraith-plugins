@@ -3,8 +3,8 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Falcom FDK",
-    version: "0.0.2",
-    id: "fdk",
+    id: "wraith.fdk",
+    version: "0.0.3",
     summary: "Falcom's own engine: Trails through Daybreak, Trails beyond the Horizon, the Trails in the Sky remakes and Ys X.",
     author: "Wraith",
     native: { x64: "wraith-fdk_x64.dll" },

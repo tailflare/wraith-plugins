@@ -633,6 +633,12 @@ opaque TextureRenderTarget2D: Texture {
     SizeY: i32,
 }
 
+opaque TextureRenderTargetCube: Texture {
+    /// Of each side.
+    [Unreal("TextureRenderTargetCube:SizeX")]
+    SizeX: i32,
+}
+
 opaque Texture2DDynamic: Texture {
     [Unreal("Texture2DDynamic:SizeX")]
     SizeX: i32,

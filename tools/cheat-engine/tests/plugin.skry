@@ -2,11 +2,11 @@ namespace CheatEngineTests;
 use Wraith;
 
 const plugin: Wraith.Plugin = {
-    id: "cheat-engine-tests",
     title: "Cheat Engine tests",
+    id: "wraith.cheat-engine-tests",
     version: "0.0.0",
     summary: "Checks Cheat Engine's Lua in a running program, and logs what's wrong.",
     author: "Wraith",
-    depends: { { id: "cheat-engine" } },
+    depends: { { id: "wraith.cheat-engine" } },
     wrs: { "table.wrs" },
 };

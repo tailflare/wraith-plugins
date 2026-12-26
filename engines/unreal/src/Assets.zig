@@ -175,6 +175,8 @@ fn listDisk(arena: *std.heap.ArenaAllocator) error{OutOfMemory}!void {
         defer lock.unlock(io);
         registry = r;
     }
+    const progress = api.tasks().progress("Listing assets on disk");
+    defer if (progress.table != null) progress.drop();
     var asking: Asking = .{ .r = &r };
     api.tasks().within(W.Update, .after, .init(&asking, Asking.run)) catch |err| switch (err) {
         error.NoFrames => if (!@atomicLoad(bool, &updates, .seq_cst)) {
@@ -212,6 +214,7 @@ fn listDisk(arena: *std.heap.ArenaAllocator) error{OutOfMemory}!void {
         try add(a, &entries, .{ .kind = .object, .path = path, .type = ue.fname(record + r.class_at, &class_buf) orelse "", .from = package }, false);
         if (entries.items.len < batch) continue;
         source.list(entries.items);
+        if (progress.table != null) progress.set(i, @as(u64, @intCast(array.num)));
         listed += entries.items.len;
         entries = .empty;
         _ = arena.reset(.retain_capacity);

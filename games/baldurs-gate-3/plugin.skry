@@ -3,11 +3,12 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Baldur's Gate 3",
+    id: "wraith.baldurs-gate-3",
     version: "0.0.0",
     summary: "Baldur's Gate 3.",
     author: "Wraith",
     native: { x64: "wraith-baldurs_gate_3_x64.dll" },
-    depends: { { id: "granite" } },
+    depends: { { id: "wraith.granite" } },
     features: { "wraith.archives", "wraith.activity", "wraith.textures" },
 };
 

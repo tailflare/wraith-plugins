@@ -2,7 +2,7 @@
     .name = .nts,
     .version = "0.0.0",
     .fingerprint = 0x3f57a34c958d97c0,
-    .minimum_zig_version = "0.18.0-dev.2015+515fccac4",
+    .minimum_zig_version = "0.18.0-dev.2032+ce820ab09",
     .dependencies = .{
         .wraith = .{ .path = ".wraith/zig" },
     },

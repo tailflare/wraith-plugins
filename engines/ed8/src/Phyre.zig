@@ -83,14 +83,6 @@ pub fn read(file: []const u8, unknown: *[]const u8) Error!?Phyre {
     return out;
 }
 
-/// The biggest level of every side, one under the other. The caller's.
-pub fn column(x: Phyre, a: std.mem.Allocator) error{OutOfMemory}![]u8 {
-    const biggest = x.levelSize(0);
-    const out = try a.alloc(u8, biggest * x.sides);
-    for (0..x.sides) |i| @memcpy(out[biggest * i ..][0..biggest], x.pixels[x.sideSize() * i ..][0..biggest]);
-    return out;
-}
-
 fn sideSize(x: Phyre) usize {
     var size: usize = 0;
     for (0..x.levels) |i| size += x.levelSize(i);
@@ -160,9 +152,7 @@ test Phyre {
     put(&cube, &.{ .{ 2, 1 }, .{ 14, 4 } });
     const sides = (try read(try made(a, &cube, "PTextureCubeMap\x00BC7\x00", 6 * 32), &unknown)).?;
     try testing.expectEqual(.{ 6, 4, 4 }, .{ sides.sides, sides.width, sides.height });
-    const column_ = try sides.column(a);
-    try testing.expectEqual(96, column_.len);
-    try testing.expectEqual(64, column_[32]);
+    try testing.expectEqual(6 * 32, sides.pixels.len);
     try testing.expectEqual(null, try read(try made(a, &values, "PTexture2D\x00Other\x00", 20), &unknown));
     try testing.expectEqualStrings("Other", unknown);
     try testing.expectError(error.Unreadable, read("something else", &unknown));

@@ -81,9 +81,9 @@ fn named(memory: W.Memory, name: []const u8) ?Range {
 /// With a reference taken, which `release` gives back.
 pub const Found = struct { handle: usize, width: u32, height: u32, mips: u32 };
 
-/// The D3D texture behind `texture`, at that size or a mip. Game thread.
-pub fn find(a: std.mem.Allocator, mem: *const Mem, modules: *const Modules, texture: usize, from: usize, size: usize, width: u32, height: u32) error{OutOfMemory}!?Found {
-    var s: Search = .{ .a = a, .mem = mem, .modules = modules, .width = width, .height = height };
+/// The D3D texture behind `texture`, at that size or a mip, with `layers`. Game thread.
+pub fn find(a: std.mem.Allocator, mem: *const Mem, modules: *const Modules, texture: usize, from: usize, size: usize, width: u32, height: u32, layers: u32) error{OutOfMemory}!?Found {
+    var s: Search = .{ .a = a, .mem = mem, .modules = modules, .width = width, .height = height, .layers = layers };
     defer s.seen.deinit(a);
     // The resource, then the RHI texture, then D3D's, maybe D3D12's wrapper first
     const resources = try s.engineObjects(texture, from, @min(@max(size, from + P), object_reach));
@@ -107,6 +107,7 @@ const Search = struct {
     modules: *const Modules,
     width: u32,
     height: u32,
+    layers: u32,
     seen: std.AutoHashMapUnmanaged(usize, void) = .empty,
 
     /// Pointers in `at` to objects with vtables in the exe, each once.
@@ -149,7 +150,7 @@ const Search = struct {
                 const t = queryInterface(object, &iid_d3d11_texture2d) orelse return null;
                 var d: D3d11Desc = undefined;
                 method(t, 10, fn (*anyopaque, *D3d11Desc) callconv(.winapi) void)(t, &d);
-                if (d.array_size == 1 and s.fits(d.width, d.height)) return .{ .handle = @intFromPtr(t), .width = d.width, .height = d.height, .mips = d.mips };
+                if (d.array_size == s.layers and s.fits(d.width, d.height)) return .{ .handle = @intFromPtr(t), .width = d.width, .height = d.height, .mips = d.mips };
                 release(@intFromPtr(t));
             },
             .d3d12 => {
@@ -157,7 +158,7 @@ const Search = struct {
                 var d: D3d12Desc = .{};
                 _ = method(r, 10, fn (*anyopaque, *D3d12Desc) callconv(.winapi) *D3d12Desc)(r, &d);
                 const w = std.math.cast(u32, d.width) orelse 0;
-                if (d.dimension == dimension_texture2d and d.depth_or_array_size == 1 and s.fits(w, d.height)) return .{ .handle = @intFromPtr(r), .width = w, .height = d.height, .mips = d.mips };
+                if (d.dimension == dimension_texture2d and d.depth_or_array_size == s.layers and s.fits(w, d.height)) return .{ .handle = @intFromPtr(r), .width = w, .height = d.height, .mips = d.mips };
                 release(@intFromPtr(r));
             },
         }

@@ -1,10 +1,10 @@
-//! Bandai Namco's NTS: Zestiria and Berseria Remastered. The code's shared, and each game's layouts come from its tag.
+//! Bandai Namco's NTS: Zestiria, Berseria and its remaster. The code's shared, and each game's layouts come from its tag.
 
 const std = @import("std");
 const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const N = @import("ntsplugin");
-const Camera = @import("camera.zig");
+const Camera = @import("camera.zig").Camera;
 const Hud = @import("hud.zig").Hud;
 const Models = @import("models.zig").Models;
 const Particles = @import("particles.zig").Particles;
@@ -23,9 +23,9 @@ const Game = struct {
     stop: *const fn () void,
 
     fn of(comptime tag: N.BandaiNts) Game {
-        const shared = .{ Camera, Models(tag), Hud(tag), Time(tag) };
+        const shared = .{ Camera(tag), Models(tag), Hud(tag), Time(tag) };
         const all = if (tag == .Zestiria) shared ++ .{Particles(tag)} else shared;
-        return .{ .module = if (tag == .Berseria) "TLSampleViewerTO12.dll" else null, .start = struct {
+        return .{ .module = if (tag == .BerseriaRemastered) "TLSampleViewerTO12.dll" else null, .start = struct {
             fn start(given: W.Api) void {
                 inline for (all) |part| part.start(given);
             }
@@ -69,7 +69,7 @@ const Plugin = struct {
 
     fn wait(p: *Plugin) void {
         const game = Game.named(p.wraith.targets().current("BandaiNts") orelse "") orelse return;
-        _ = p.wraith.memory().awaitModule(&.{.from(game.module orelse return)}) orelse return;
+        if (game.module) |name| _ = p.wraith.memory().awaitModule(&.{.from(name)}) orelse return;
         game.start(p.wraith);
         p.game = game;
     }
@@ -92,7 +92,7 @@ comptime {
 
 test {
     _ = @import("bones.zig");
-    _ = Camera;
+    _ = @import("camera.zig");
     _ = @import("models.zig");
     _ = @import("particles.zig");
     _ = @import("places.zig");

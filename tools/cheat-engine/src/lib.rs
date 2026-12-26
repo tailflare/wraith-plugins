@@ -96,7 +96,7 @@ fn give(made: &Import, into: Importing) {
     }
     if made.needs_cheat_engine {
         into.addDependency(Dependency {
-            id: "cheat-engine".into(),
+            id: "wraith.cheat-engine".into(),
             min: Str::NULL,
         });
     }

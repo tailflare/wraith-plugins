@@ -4,6 +4,7 @@ const std = @import("std");
 const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const N = @import("ntsplugin");
+const camera = @import("camera.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 
@@ -35,14 +36,14 @@ pub fn Time(comptime tag: N.BandaiNts) type {
         pub fn start(given: W.Api) void {
             phase = given.phases().provide(W.Update);
             if (!sdk.hooks.add(Run, tasks(), if (tag == .Zestiria) ran else ranAll, &run, "its speed can't be changed, and its updates are taken to be between its frames", .{})) return;
-            if (N.NtsPlugin.FrameTime.instance() == null) return given.log().write(.err, "its speed can't be changed");
+            if (N.NtsPlugin.FrameTime(tag).instance() == null) return given.log().write(.err, "its speed can't be changed");
             const scene = given.scene();
             applied = scene.components(W.Speed).apply(.from(apply));
             scene.components(W.SpeedRange).give(W.game_entity, .{}) catch {};
         }
 
         fn tasks() ?*const Run {
-            return if (tag == .Zestiria) N.NtsPlugin.Tasks.run_find() else N.NtsPlugin.Tasks.runAll_find();
+            return if (tag == .Zestiria) N.NtsPlugin.Tasks.run_find() else N.NtsPlugin.Tasks.runAll_find(tag);
         }
 
         pub fn stop() void {
@@ -63,6 +64,7 @@ pub fn Time(comptime tag: N.BandaiNts) type {
 
         fn ran(updates: bool) callconv(.c) void {
             if (!updates) return run.original(updates);
+            camera.giveBack();
             scale();
             phase.begin();
             defer phase.end();
@@ -70,6 +72,7 @@ pub fn Time(comptime tag: N.BandaiNts) type {
         }
 
         fn ranAll() callconv(.c) void {
+            camera.giveBack();
             scale();
             phase.begin();
             defer phase.end();
@@ -79,7 +82,7 @@ pub fn Time(comptime tag: N.BandaiNts) type {
         /// The frame's time is just worked out, and nothing's read it yet.
         fn scale() void {
             const to = @atomicLoad(f32, &speed, .acquire);
-            const time = N.NtsPlugin.FrameTime.instance() orelse return;
+            const time = N.NtsPlugin.FrameTime(tag).instance() orelse return;
             @atomicStore(f32, &whole, time.worldSteps, .release);
             if (to == 1) return;
             inline for (.{ "steps", "worldSteps", "seconds" }) |name| @field(time, name) *= to;

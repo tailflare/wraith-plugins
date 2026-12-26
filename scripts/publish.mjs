@@ -32,11 +32,11 @@ function unreleasedDependency(p, plugins) {
     return missing && `it depends on ${missing}, which is ${unreleased}. Raise its version first`;
 }
 
-function tag(p) {
+async function tag(p) {
     const name = `${p.id}@${versionOf(p)}`;
     if (git("rev-parse", "--verify", "--quiet", `refs/tags/${name}`) !== null) return;
-    run(root, "git", ["tag", name]);
-    run(root, "git", ["push", "origin", `refs/tags/${name}`]);
+    await run(root, "git", ["tag", name]);
+    await run(root, "git", ["push", "origin", `refs/tags/${name}`]);
 }
 
 /** Publishes each in order, then tags it, stopping at the first that fails, as what's after may need it. */
@@ -52,9 +52,9 @@ async function main(argv) {
             const missing = unreleasedDependency(p, plugins);
             if (missing) throw new Error(`${p.id} ${versionOf(p)} can't go out: ${missing}`);
             if (options.dryRun) continue;
-            group(p.dir, () => {
-                run(root, options.wraith, ["publish", "--oidc", p.dir]);
-                tag(p);
+            await group(p.dir, async () => {
+                await run(root, options.wraith, ["publish", "--oidc", p.dir]);
+                await tag(p);
             });
         } catch (e) {
             console.log(github ? `::error title=${p.dir}::${e.message}` : e.message);

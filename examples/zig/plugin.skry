@@ -3,6 +3,7 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Example (Zig)",
+    id: "example.zig",
     version: "0.0.0",
     summary: "Free shopping, Mira on demand and tailing without being seen, for Trails beyond the Horizon. Written in Zig.",
     author: "Wraith",

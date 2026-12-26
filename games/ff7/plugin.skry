@@ -3,11 +3,12 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Final Fantasy VII Remake and Rebirth",
-    version: "0.0.2",
+    id: "wraith.ff7",
+    version: "0.0.3",
     summary: "Camera settings for Remake Intergrade and Rebirth.",
     author: "Wraith",
     native: { x64: "wraith-ff7_x64.dll" },
-    depends: { { id: "unreal" } },
+    depends: { { id: "wraith.unreal" } },
 };
 
 targets FinalFantasy7 {

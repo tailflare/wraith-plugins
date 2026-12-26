@@ -1,0 +1,10 @@
+.{
+    .name = .berseria,
+    .version = "0.0.0",
+    .fingerprint = 0x03fd1717e6bebff8,
+    .minimum_zig_version = "0.18.0-dev.2032+ce820ab09",
+    .dependencies = .{
+        .wraith = .{ .path = ".wraith/zig" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "plugin.skry", "src" },
+}

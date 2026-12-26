@@ -13,7 +13,7 @@ With this repo as a dev folder they don't load, as `.wraithignore` lists them. `
 
 ## Building
 
-`node scripts/build.mjs` builds every plugin for debugging, each after what it depends on, with the installed Wraith.
+`node scripts/build.mjs` builds every plugin for debugging, several at once and each after what it depends on, with the installed Wraith.
 `--optimize fast` builds them as they're released, and `--wraith ..\wraith` builds against a Wraith checkout's own
 build and SDK.
 

@@ -3,11 +3,12 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Granblue Relink",
-    version: "0.0.9",
+    id: "wraith.granblue-relink",
+    version: "0.0.10",
     summary: "Granblue Fantasy: Relink.",
     author: "Wraith",
     native: { x64: "wraith-granblue_relink_x64.dll" },
-    depends: { { id: "granite" } },
+    depends: { { id: "wraith.granite" } },
     features: {
         "wraith.game-loop",
         "wraith.scene",

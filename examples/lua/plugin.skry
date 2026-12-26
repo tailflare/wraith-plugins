@@ -3,6 +3,7 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Example (Lua)",
+    id: "example.lua",
     version: "0.0.0",
     summary: "Free shopping, Mira on demand and tailing without being seen, for Trails beyond the Horizon. Written in Lua, with nothing to compile.",
     author: "Wraith",

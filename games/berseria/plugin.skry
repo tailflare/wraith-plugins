@@ -1,0 +1,16 @@
+namespace Berseria;
+use Wraith;
+
+const plugin: Wraith.Plugin = {
+    title: "Tales of Berseria",
+    id: "wraith.berseria",
+    version: "0.0.1",
+    summary: "Even frames for Tales of Berseria.",
+    author: "Wraith",
+    native: { x64: "wraith-berseria_x64.dll" },
+};
+
+targets TalesOfBerseria {
+    [Depends("wraith.nts"), Engine({ custom: "nts" }), GameId("tales-of-berseria", "steam.429660"), Exes("Tales of Berseria.exe"), Packed]
+    Berseria: windows-x64,
+}

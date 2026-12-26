@@ -17,7 +17,7 @@ original, calling the game's functions on one of its objects, patching code, and
 
 ## What's where
 
-- **`plugin.skry`** says what the plugin is and which game it's for.
+- **`plugin.skry`** says what the plugin is and which game it's for. In your own, start its `id` with your name on wraith.io.
 - **`src/horizon.skry`** says where the game's code is, each found by a byte signature, and the tweaks, as structs of
   what the player can change. It's the same in each folder, but for its namespace. Each language gets it as its own
   types: `@import("examplezig")` in Zig, `examplec.h` in C, `examplecpp.hpp` in C++, the `examplerust` crate in Rust,

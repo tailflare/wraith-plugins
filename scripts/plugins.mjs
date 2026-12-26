@@ -1,6 +1,6 @@
 // What build.mjs and publish.mjs share: finding plugins, ordering them and running commands.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,11 +28,17 @@ export function git(...args) {
     return r.status === 0 ? r.stdout : null;
 }
 
-export function run(cwd, command, args) {
-    console.log(`> ${command} ${args.join(" ")}`);
-    const r = spawnSync(command, args, { cwd, stdio: "inherit" });
-    if (r.error) throw new Error(`${command}: ${r.error.message}`);
-    if (r.status !== 0) throw new Error(`${command} ${args.join(" ")} exited with ${r.status}`);
+/** Its output goes in `out`, a list, or is shown as it comes. */
+export function run(cwd, command, args, out = null) {
+    const line = `> ${command} ${args.join(" ")}\n`;
+    if (out) out.push(line);
+    else process.stdout.write(line);
+    return new Promise((done, fail) => {
+        const child = spawn(command, args, { cwd, stdio: out ? ["ignore", "pipe", "pipe"] : "inherit" });
+        if (out) for (const s of [child.stdout, child.stderr]) s.on("data", (d) => out.push(d));
+        child.on("error", (e) => fail(new Error(`${command}: ${e.message}`)));
+        child.on("close", (code) => (code === 0 ? done() : fail(new Error(`${command} ${args.join(" ")} exited with ${code}`))));
+    });
 }
 
 /** The ids in plugin.skry's `depends`, and in its games' `Depends`. */
@@ -58,7 +64,8 @@ function manifestOf(text) {
     const name = text.match(/^\s*namespace\s+([\w.]+)\s*;/m)?.[1];
     if (!name) throw new Error("plugin.skry has no namespace");
     const own = text.replace(/\bdepends\s*:\s*\{[\s\S]*?\}\s*\}/, "");
-    const id = own.match(/\bid\s*:\s*"([^"]+)"/)?.[1] ?? name.toLowerCase();
+    const id = own.match(/\bid\s*:\s*"([^"]+)"/)?.[1];
+    if (!id) throw new Error("plugin.skry has no id");
     const version = own.match(/\bversion\s*:\s*"([^"]+)"/)?.[1];
     if (!version) throw new Error("plugin.skry has no version");
     return { name, id, version };
@@ -119,11 +126,11 @@ export function versionOf(p) {
 }
 
 /** Runs `body` with its output under `name`, folded on GitHub. */
-export function group(name, body) {
+export async function group(name, body) {
     if (github) console.log(`::group::${name}`);
     else console.log(`\n== ${name}`);
     try {
-        body();
+        await body();
     } finally {
         if (github) console.log("::endgroup::");
     }

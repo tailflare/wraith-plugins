@@ -79,18 +79,21 @@ pub fn read(gpa: std.mem.Allocator, runtime: W.ManagedRuntime, tasks: W.Tasks, k
 }
 
 fn readHere(gpa: std.mem.Allocator, runtime: W.ManagedRuntime, tasks: W.Tasks, known: u64) anyerror!Read {
-    var r: Reader = .{ .gpa = gpa, .runtime = runtime, .tasks = tasks, .types_arena = .init(gpa) };
+    var r: Reader = .{ .gpa = gpa, .runtime = runtime, .tasks = tasks };
     defer r.deinit();
     const locators = r.holdValue(r.static("UnityEngine.AddressableAssets.Addressables:get_ResourceLocators") catch return .none) catch return .none;
     defer locators.drop();
     const ids = try r.locatorIds(locators);
     if (ids.count == 0) return .none;
     if (ids.key == known) return .same;
+    sdk.log.write(.debug, "Addressables: reading {d} catalogs", .{ids.count});
+    const progress = tasks.progress("Listing Addressables' assets");
+    defer if (progress.table != null) progress.drop();
     var next: Catalog = .{ .arena = .init(gpa), .key = ids.key };
     errdefer next.deinit();
-    var b: Builder = .{ .r = &r, .catalog = &next };
+    var b: Builder = .{ .r = &r, .catalog = &next, .progress = progress };
     defer b.deinit();
-    try r.each(locators, &b, Builder.locator);
+    try r.each(locators, null, &b, Builder.locator);
     sdk.log.write(.debug, "Addressables: {d} bundles from {d} catalogs", .{ next.bundles.items.len, ids.count });
     return .{ .fresh = next };
 }
@@ -103,14 +106,11 @@ const Reader = struct {
     /// Whose cancel stops it.
     tasks: W.Tasks,
 
-    /// Its type names, by the `System.Type`'s address.
+    /// Its type names, in the catalog's arena, by the `System.Type`'s address.
     types: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
-
-    types_arena: std.heap.ArenaAllocator,
 
     fn deinit(r: *Reader) void {
         r.types.deinit(r.gpa);
-        r.types_arena.deinit();
     }
 
     fn static(r: *Reader, comptime method: []const u8) !Value {
@@ -150,19 +150,24 @@ const Reader = struct {
         };
     }
 
-    /// `f(ctx, item)` for each item, held while it runs, of a held `IEnumerable`.
-    fn each(r: *Reader, list: W.ManagedHold, ctx: anytype, comptime f: fn (@TypeOf(ctx), W.ManagedHold) anyerror!void) !void {
+    /// `f(ctx, item)` for each item, held while it runs, of a held `IEnumerable`. Those in `met` are skipped, the rest added.
+    fn each(r: *Reader, list: W.ManagedHold, met: ?*Met, ctx: anytype, comptime f: fn (@TypeOf(ctx), W.ManagedHold) anyerror!void) !void {
         const it = try r.holdValue(try r.on(enumerable ++ ":GetEnumerator", list));
         defer it.drop();
         while (true) {
             if (r.tasks.checkCancel()) return error.Canceled;
             const more = try r.on(enumerator ++ ":MoveNext", it);
             if (more != .flag or !more.flag) return;
-            const item = r.holdValue(try r.on(enumerator ++ ":get_Current", it)) catch continue;
+            const current = try r.on(enumerator ++ ":get_Current", it);
+            if (met) |m| if (current == .object and (try m.getOrPut(r.gpa, current.object)).found_existing) continue;
+            const item = r.holdValue(current) catch continue;
             defer item.drop();
             try f(ctx, item);
         }
     }
+
+    /// Objects by address, for ones that stay alive and don't move.
+    const Met = std.AutoHashMapUnmanaged(usize, void);
 
     const Ids = struct { key: u64, count: u32 };
 
@@ -181,12 +186,12 @@ const Reader = struct {
             }
         };
         var ctx: Ctx = .{ .r = r };
-        try r.each(locators, &ctx, Ctx.add);
+        try r.each(locators, null, &ctx, Ctx.add);
         return .{ .key = ctx.hash.final() ^ ctx.count, .count = ctx.count };
     }
 
-    /// A held location's type's short name, asked once a type.
-    fn typeName(r: *Reader, location: W.ManagedHold) error{OutOfMemory}![]const u8 {
+    /// A held location's type's short name in `a`, asked once a type.
+    fn typeName(r: *Reader, a: std.mem.Allocator, location: W.ManagedHold) error{OutOfMemory}![]const u8 {
         const t = r.on(location_trait ++ ":get_ResourceType", location) catch return "";
         const at = switch (t) {
             .object => |at| at,
@@ -196,7 +201,7 @@ const Reader = struct {
         if (r.types.get(at)) |n| return n;
         const name = r.call("System.Type:get_Name", at) catch return "";
         if (name != .text) return "";
-        const n = try r.types_arena.allocator().dupe(u8, name.text.slice());
+        const n = try a.dupe(u8, name.text.slice());
         try r.types.put(r.gpa, at, n);
         return n;
     }
@@ -206,6 +211,10 @@ const Reader = struct {
 const Builder = struct {
     r: *Reader,
     catalog: *Catalog,
+    progress: W.Progress,
+
+    /// Locations read.
+    done: u64 = 0,
 
     /// Bundles by their files.
     by_file: std.StringHashMapUnmanaged(u32) = .empty,
@@ -216,10 +225,14 @@ const Builder = struct {
     /// What's been added, for catalogs that list a location under each of its keys.
     seen: std.StringHashMapUnmanaged(void) = .empty,
 
+    /// The locations met in the map being read, which has each under all of its keys.
+    met: Reader.Met = .empty,
+
     fn deinit(b: *Builder) void {
         b.by_file.deinit(b.r.gpa);
         b.by_deps.deinit(b.r.gpa);
         b.seen.deinit(b.r.gpa);
+        b.met.deinit(b.r.gpa);
     }
 
     fn a(b: *Builder) std.mem.Allocator {
@@ -227,28 +240,39 @@ const Builder = struct {
     }
 
     fn locator(b: *Builder, held: W.ManagedHold) !void {
+        const class = b.r.runtime.classOf(held.address()) catch return;
+        const is_map = std.mem.eql(u8, class, location_map);
+        // A map keeps its locations alive, others may make them as they're listed. Only IL2CPP's never move
+        b.met.clearRetainingCapacity();
+        const met = if (is_map and b.r.runtime.info().kind == .il2cpp) &b.met else null;
         // Addressables 1.21 and up list them all
         if (b.r.on(locator_trait ++ ":get_AllLocations", held)) |all| {
             const list = b.r.holdValue(all) catch return;
             defer list.drop();
-            return b.r.each(list, b, location);
+            return b.r.each(list, met, b, location);
         } else |_| {}
         // Before, a map of keys to the locations they find
-        const class = b.r.runtime.classOf(held.address()) catch return;
-        if (!std.mem.eql(u8, class, location_map)) return sdk.log.write(.debug, "Addressables: can't list a {s}", .{class});
+        if (!is_map) return sdk.log.write(.debug, "Addressables: can't list a {s}", .{class});
         const map = b.r.holdValue(b.r.on(location_map ++ ":get_Locations", held) catch return) catch return;
         defer map.drop();
         const values = b.r.holdValue(b.r.on("System.Collections.IDictionary:get_Values", map) catch return) catch return;
         defer values.drop();
-        try b.r.each(values, b, locations);
-    }
+        const Lists = struct {
+            b: *Builder,
+            met: ?*Reader.Met,
 
-    fn locations(b: *Builder, list: W.ManagedHold) !void {
-        try b.r.each(list, b, location);
+            fn list(l: *@This(), items: W.ManagedHold) !void {
+                try l.b.r.each(items, l.met, l.b, location);
+            }
+        };
+        var lists: Lists = .{ .b = b, .met = met };
+        try b.r.each(values, null, &lists, Lists.list);
     }
 
     fn location(b: *Builder, held: W.ManagedHold) !void {
         const r = b.r;
+        b.done += 1;
+        if (b.done % 256 == 0 and b.progress.table != null) b.progress.set(b.seen.count(), null);
         const al = b.a();
         const provider = try r.text(al, location_trait ++ ":get_ProviderId", held);
         const id = try r.text(al, location_trait ++ ":get_InternalId", held);
@@ -257,7 +281,7 @@ const Builder = struct {
             _ = try b.bundle(id);
             return;
         }
-        const t = try r.typeName(held);
+        const t = try r.typeName(al, held);
         // Under each of its keys before 1.21
         const key = try std.mem.concat(al, u8, &.{ id, "\x00", t });
         const gop = try b.seen.getOrPut(r.gpa, key);
@@ -305,7 +329,7 @@ const Builder = struct {
             }
         };
         var find: Find = .{ .b = b };
-        try r.each(deps, &find, Find.dep);
+        try r.each(deps, null, &find, Find.dep);
         try b.by_deps.put(r.gpa, hash, find.found);
         return find.found;
     }

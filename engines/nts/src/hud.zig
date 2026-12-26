@@ -23,7 +23,7 @@ pub fn Hud(comptime tag: N.BandaiNts) type {
         var applied: Skry.Owned = .none;
 
         pub fn start(given: W.Api) void {
-            hook = sdk.hooks.mid(N.NtsPlugin.World.drawPass_find(), drawing, "the HUD can't be hidden", .{});
+            hook = sdk.hooks.mid(N.NtsPlugin.World.drawPass_find(tag), drawing, "the HUD can't be hidden", .{});
             if (hook.table != null) applied = given.scene().components(W.HideHud).apply(.from(apply));
         }
 

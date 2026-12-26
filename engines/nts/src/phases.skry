@@ -3,10 +3,10 @@
 namespace NtsPlugin;
 use Wraith;
 
-/// The camera's about to be drawn from, and edits are written over it.
+/// The game's done with its camera, and edits are written over it. On any of its threads.
 [Phase(Wraith.Game)] struct WriteCamera;
 
-/// The scene is read, right after `WriteCamera`.
+/// The scene is read, right before it's drawn.
 [Phase(Wraith.Game)] struct ReadScene;
 
 /// Works out one model's bones, on any of the game's threads, several at once.

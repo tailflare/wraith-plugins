@@ -58,7 +58,6 @@ fn entryOf(table: Skry.Blob, item: u64) Error!Package.Entry {
     return if (item < entries.len) Package.entryAt(&entries[@intCast(item)]) else error.NotFound;
 }
 
-/// A cube's is its six sides, one under the other.
 fn picture(_: W.Asset, data: W.ByteReader, item: u64, _: u32) Error!W.Image {
     const table = try tableOf(data);
     defer table.owner.drop();
@@ -69,10 +68,8 @@ fn picture(_: W.Asset, data: W.ByteReader, item: u64, _: u32) Error!W.Image {
     var unknown: []const u8 = "";
     const x = (Phyre.read(file.bytes.slice(), &unknown) catch return explain(error.Failed, "{s} isn't a texture this can read", .{e.name})) orelse
         return explain(error.Unsupported, "{s} is {s}, which can't be shown yet", .{ e.name, unknown });
-    const column = if (x.sides > 1) x.column(a) catch return noMemory() else null;
-    defer if (column) |all| a.free(all);
     return api.images().make(.{
-        .size = .{ .width = x.width, .height = x.height * x.sides },
+        .size = .{ .width = x.width, .height = x.height },
         .format = switch (x.format) {
             .DXT1 => .bc1_rgba_unorm,
             .DXT3 => .bc2_unorm,
@@ -80,8 +77,9 @@ fn picture(_: W.Asset, data: W.ByteReader, item: u64, _: u32) Error!W.Image {
             .BC7 => .bc7_unorm,
             .RGBA8 => .r8g8b8a8_unorm,
         },
-        .levels = if (column == null) x.levels else 1,
-    }, column orelse x.pixels) catch |err| explain(error.Failed, "{s}", .{rt.explanation(api.runtime(), err)});
+        .levels = x.levels,
+        .isCube = x.sides == 6,
+    }, x.pixels) catch |err| explain(error.Failed, "{s}", .{rt.explanation(api.runtime(), err)});
 }
 
 /// The list of what's in it, the caller's to drop.

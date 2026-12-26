@@ -19,8 +19,14 @@ const Textures = @This();
 
 handler: Skry.Owned = .none,
 
+/// Unity has their last row first.
+flips: Skry.Owned = .none,
+
 /// How long it waits for streamed mips before taking what's there.
 const stream_wait_s = 3;
+
+/// `TextureDimension.Cube`.
+const cube_dimension = 4;
 
 // Used by `open`, which can run as it stops
 var api: W.Api = .none;
@@ -40,18 +46,21 @@ pub fn start(t: *Textures, given: W.Api, game: W.ManagedRuntime) void {
     const types = [_]W.AssetType{
         .{ .name = .from("Texture2D"), .label = .from("Textures"), .icon = .from("image") },
         .{ .name = .from("Texture"), .label = .from("Textures"), .icon = .from("image") },
+        .{ .name = .from("Cubemap"), .label = .from("Textures"), .icon = .from("image") },
         .{ .name = .from("RenderTexture"), .label = .from("Render textures"), .icon = .from("image") },
         .{ .name = .from("Sprite"), .label = .from("Sprites"), .icon = .from("image") },
         .{ .name = .from("Image"), .label = .from("UI images"), .icon = .from("image") },
         .{ .name = .from("RawImage"), .label = .from("UI images"), .icon = .from("image") },
         .{ .name = .from("Material"), .label = .from("Materials"), .icon = .from("image") },
     };
+    t.flips = given.graphics().flipTextures();
     t.handler = given.assets().handle(&types, .from(picture), .none, .none);
 }
 
 /// What it asked of the game stays till the game lets it go.
 pub fn stop(t: *Textures) void {
     sdk.drop(&t.handler);
+    sdk.drop(&t.flips);
     streamed = 0;
     opened = 0;
     opened_file.deinit(gpa);
@@ -194,7 +203,9 @@ const Step = struct {
         if (!shown.isAlive()) return .{ .missing = "it shows no texture" };
         const class = try classOf(s.a, shown);
         const is_2d = std.mem.eql(u8, class, "UnityEngine.Texture2D");
-        if (!is_2d and !std.mem.eql(u8, class, "UnityEngine.RenderTexture")) return .{ .unsupported = "only 2D and render textures can be opened" };
+        const is_target = std.mem.eql(u8, class, "UnityEngine.RenderTexture");
+        const is_cube = std.mem.eql(u8, class, "UnityEngine.Cubemap") or (is_target and integer(shown.invoke("UnityEngine.Texture:get_dimension", .{}) catch .{ .integer = 0 }) == cube_dimension);
+        if (!is_2d and !is_target and !is_cube) return .{ .unsupported = "only 2D textures, cubes and render textures can be opened" };
         if (is_2d and !s.as_is and streams(shown)) {
             const loaded = try shown.invoke("UnityEngine.Texture2D:IsRequestedMipmapLevelLoaded", .{});
             const requested = try shown.invoke("UnityEngine.Texture2D:get_requestedMipmapLevel", .{});
@@ -231,6 +242,8 @@ const Step = struct {
                     },
                     .levels = @intCast(@max(integer(shown.invoke("UnityEngine.Texture:get_mipmapCount", .{}) catch .{ .integer = 1 }), 1)),
                     .region = .from(region),
+                    .cube = is_cube,
+                    .target = is_target,
                 },
             },
         };
@@ -355,7 +368,7 @@ fn spriteTexture(sprite: Handle, region: *?Rect) !Handle {
     };
     if (box == 0) return texture;
     var got: [4]f64 = undefined;
-    // From the bottom row, which the GPU keeps first as Unity uploads them
+    // From the bottom row, which is the texture's first
     for (&got, [_][]const u8{ "m_XMin", "m_YMin", "m_Width", "m_Height" }) |*o, field| {
         const v = (runtime.get(box, field) catch return texture).get() orelse return texture;
         o.* = switch (v) {

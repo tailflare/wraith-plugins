@@ -3,20 +3,71 @@ use Wraith;
 
 /// NTS::Framework::CRendererTO12, in both games. Left-handed, Y up, looking down Z.
 [Virtual, Thiscall, At(
-    Zestiria: Class("NTS::Framework::CRendererTO12"),
-    Berseria: Class("NTS::Framework::CRendererTO12", Module("TLSampleViewerTO12.dll")),
+    Zestiria | Berseria: Class("NTS::Framework::CRendererTO12"),
+    BerseriaRemastered: Class("NTS::Framework::CRendererTO12", Module("TLSampleViewerTO12.dll")),
 )]
 trait RendererCalls {
     /// What the world's drawn from, once a frame, after its tasks. Row vectors.
-    [Slot(Zestiria: 7, Berseria: 8)] fn setCamera(view: *Math.Mat4f, projection: *Math.Mat4f) void;
+    [Slot(Zestiria: 7, Berseria | BerseriaRemastered: 8)] fn setCamera(view: *Math.Mat4f, projection: *Math.Mat4f) void;
+}
+
+/// NTS::Graphic::CCameraPerspective. Its view and projection are made from these.
+struct GameCamera {
+    /// 1 for a perspective one.
+    [Offset(Zestiria: 0x8, Berseria | BerseriaRemastered: 0x10)] kind: u32,
+
+    /// Up and down, in radians.
+    [Offset(Zestiria: 0x10, Berseria | BerseriaRemastered: 0x18)] fov: f32,
+
+    /// Its matrices are from before a change.
+    [Offset(Zestiria: 0x1C, Berseria | BerseriaRemastered: 0x24)] stale: bool,
+
+    [Offset(Zestiria: 0xE0, Berseria | BerseriaRemastered: 0xF0)] eye: Math.Vec3f,
+    [Offset(Zestiria: 0xEC, Berseria | BerseriaRemastered: 0xFC)] target: Math.Vec3f,
+    [Offset(Zestiria: 0xF8, Berseria | BerseriaRemastered: 0x108)] up: Math.Vec3f,
+}
+
+/// The game's handle to a camera, whose `id` is no longer `current` once it's gone.
+struct CameraHandle {
+    current: ?*u32,
+    id: u32,
+    camera: ?*GameCamera,
+}
+
+/// The one the world's drawn from.
+[Only(Zestiria), At(Sig("E8 ?? ?? ?? ?? 8B 55 F4 8B 4D FC 8B 75", Rip, Add(6), Abs))]
+static worldCamera: CameraHandle;
+
+/// What has it in Berseria.
+[Only(Berseria | BerseriaRemastered)]
+struct Cameras {
+    [Offset(0x18)] world: CameraHandle,
+}
+
+[Only(Berseria | BerseriaRemastered), At(
+    Berseria: Sig("48 8B 0D ?? ?? ?? ?? F3 0F 10 0D ?? ?? ?? ?? 48 8B", Rip),
+    BerseriaRemastered: Sig("48 8B 1D ?? ?? ?? ?? F3 0F 5C F7 48 8B 4B 18", Rip, Module("TLSampleViewerTO12.dll")),
+)]
+static cameras: ?*Cameras;
+
+/// CCameraVibrator, the last of the game's tasks to change its camera. What's culled and drawn reads it after.
+[Virtual, Thiscall, At(
+    Zestiria: Class("TO12::CCameraVibrator"),
+    Berseria: Class("TO13::CCameraVibrator"),
+    BerseriaRemastered: Class("TO13::CCameraVibrator", Module("TLSampleViewerTO12.dll")),
+)]
+trait CameraShake {
+    /// Every frame, on any of the game's threads.
+    [Slot(1)] fn update() void;
 }
 
 /// TL's world, which draws in passes.
 opaque World {
-    /// In its call that draws one, whose number is in edi, or ecx in Berseria.
+    /// In its call that draws one, whose number is in edi, or ecx in Berseria and its remaster.
     [At(
         Zestiria: Sig("55 8B EC 83 EC ?? 53 56 85 FF"),
-        Berseria: Sig("48 8B C4 48 89 58 ?? 48 89 68 ?? 57 41 56", Module("TLSampleViewerTO12.dll")),
+        Berseria: Sig("48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 48 83 EC ?? BD 01 00 00 00 48 8D 3D"),
+        BerseriaRemastered: Sig("48 8B C4 48 89 58 ?? 48 89 68 ?? 57 41 56", Module("TLSampleViewerTO12.dll")),
     )]
     static drawPass: u8;
 }

@@ -3,6 +3,7 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Example (script)",
+    id: "example.wrs",
     version: "0.0.0",
     summary: "Free shopping, Mira on demand and tailing without being seen, for Trails beyond the Horizon. A script, with nothing to build.",
     author: "Wraith",

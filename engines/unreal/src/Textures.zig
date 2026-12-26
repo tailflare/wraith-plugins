@@ -34,6 +34,8 @@ const Classes = struct {
     texture2d: usize = 0,
     render_target: usize = 0,
     dynamic: usize = 0,
+    cube: usize = 0,
+    cube_target: usize = 0,
     instance: usize = 0,
     param: usize = 0,
     material: usize = 0,
@@ -48,8 +50,8 @@ const Classes = struct {
 pub fn start(given: W.Api, reflection: *const Reflection) void {
     api = given;
     ue = reflection;
-    var engine: [9]usize = undefined;
-    ue.findIn("/Script/Engine", &.{ "Texture2D", "TextureRenderTarget2D", "Texture2DDynamic", "MaterialInstance", "TextureParameterValue", "Material", "MaterialTextureInfo", "SlateBrushAsset", "Font" }, &engine);
+    var engine: [11]usize = undefined;
+    ue.findIn("/Script/Engine", &.{ "Texture2D", "TextureRenderTarget2D", "Texture2DDynamic", "MaterialInstance", "TextureParameterValue", "Material", "MaterialTextureInfo", "SlateBrushAsset", "Font", "TextureCube", "TextureRenderTargetCube" }, &engine);
     classes = .{
         .texture2d = engine[0],
         .render_target = engine[1],
@@ -60,6 +62,8 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
         .info = engine[6],
         .brush_asset = engine[7],
         .font = engine[8],
+        .cube = engine[9],
+        .cube_target = engine[10],
         .sprite = ue.objectIn("/Script/Paper2D", "PaperSprite"),
         .image = ue.objectIn("/Script/UMG", "Image"),
     };
@@ -70,6 +74,8 @@ pub fn start(given: W.Api, reflection: *const Reflection) void {
         .{ .name = .from("LightMapTexture2D"), .label = .from("Textures"), .icon = .from("image") },
         .{ .name = .from("ShadowMapTexture2D"), .label = .from("Textures"), .icon = .from("image") },
         .{ .name = .from("TextureRenderTarget2D"), .label = .from("Render textures"), .icon = .from("image") },
+        .{ .name = .from("TextureCube"), .label = .from("Textures"), .icon = .from("image") },
+        .{ .name = .from("TextureRenderTargetCube"), .label = .from("Render textures"), .icon = .from("image") },
         .{ .name = .from("Texture2DDynamic"), .label = .from("Textures"), .icon = .from("image") },
         .{ .name = .from("Material"), .label = .from("Materials"), .icon = .from("image") },
         .{ .name = .from("MaterialInstanceConstant"), .label = .from("Materials"), .icon = .from("image") },
@@ -149,12 +155,13 @@ const Step = struct {
             s.named = ue.objects.liveOf(found);
             break :named found;
         } else source.texture;
-        const kind = kindOf(tex) orelse return .{ .unsupported = "only 2D textures, render targets and dynamic textures can be opened" };
+        const kind = kindOf(tex) orelse return .{ .unsupported = "only 2D textures, cubes, render targets and dynamic textures can be opened" };
         const width, const height = sizeOf(tex, kind);
         const streams = kind == .texture2d;
         if (streams and !s.as_is and U.Texture2D.SetForceMipLevelsToBeResident_find() != null) U.Texture2D.SetForceMipLevelsToBeResident(@ptrFromInt(tex), resident_s).check() catch {};
         const class_size: usize = @intCast(@max(ue.structSize(ue.classOf(tex) orelse 0) orelse 0, 0));
-        const found = try Gpu.find(gpa, ue.mem, &modules, tex, ue.objectSize(), class_size, width, height) orelse {
+        const is_cube = kind == .cube or kind == .cube_target;
+        const found = try Gpu.find(gpa, ue.mem, &modules, tex, ue.objectSize(), class_size, width, height, if (is_cube) 6 else 1) orelse {
             // Its resource is made on the render thread, a frame after loading
             return if (s.as_is) .{ .missing = "it has no GPU copy" } else .again;
         };
@@ -167,16 +174,19 @@ const Step = struct {
             .size = .{ .width = found.width, .height = found.height },
             .levels = @max(found.mips, 1),
             .region = .from(source.crop),
+            .cube = is_cube,
         } };
     }
 };
 
-const Kind = enum { texture2d, render_target, dynamic };
+const Kind = enum { texture2d, render_target, dynamic, cube, cube_target };
 
 fn kindOf(obj: usize) ?Kind {
     if (ue.isLive(obj, classes.texture2d)) return .texture2d;
-    if (classes.render_target != 0 and ue.isLive(obj, classes.render_target)) return .render_target;
-    if (classes.dynamic != 0 and ue.isLive(obj, classes.dynamic)) return .dynamic;
+    if (is(obj, classes.render_target)) return .render_target;
+    if (is(obj, classes.dynamic)) return .dynamic;
+    if (is(obj, classes.cube)) return .cube;
+    if (is(obj, classes.cube_target)) return .cube_target;
     return null;
 }
 
@@ -189,6 +199,12 @@ fn sizeOf(obj: usize, kind: Kind) [2]u32 {
         },
         .render_target => fieldSize(@as(*U.TextureRenderTarget2D, @ptrFromInt(obj))),
         .dynamic => fieldSize(@as(*U.Texture2DDynamic, @ptrFromInt(obj))),
+        .cube => .{ 0, 0 },
+        .cube_target => target: {
+            if (U.TextureRenderTargetCube.SizeX_place_find() == null) break :target .{ 0, 0 };
+            const side = positive(U.TextureRenderTargetCube.SizeX(@ptrFromInt(obj)));
+            break :target .{ side, side };
+        },
     };
 }
 
@@ -268,7 +284,7 @@ fn instanceTexture(obj: usize, item: u64) ?usize {
     for (0..params.num) |i| {
         const tex = @intFromPtr(params.at(i).ParameterValue() orelse continue);
         const name = ue.fname(@intFromPtr(params.at(i).ParameterInfo()), &buf) orelse continue;
-        const score = scoreOf(name, item);
+        const score = @min(scoreOf(name, item), most(tex, item));
         if (score > best_score) {
             best = tex;
             best_score = score;
@@ -285,7 +301,7 @@ fn materialTexture(obj: usize, item: u64) ?Source {
     for (referenced(obj)) |ref| {
         const tex = @intFromPtr(ref orelse continue);
         if (kindOf(tex) == null) continue;
-        const score = scoreOf(ue.nameOf(tex, &buf) orelse continue, item);
+        const score = @min(scoreOf(ue.nameOf(tex, &buf) orelse continue, item), most(tex, item));
         if (score > best_score) {
             best = tex;
             best_score = score;
@@ -326,6 +342,11 @@ fn textureNamed(name: Reflection.FName) ?usize {
 fn scoreOf(name: []const u8, item: u64) u8 {
     if (item != 0) return if (idOf(name) == item) 1 else 0;
     return colourScore(name);
+}
+
+/// The best score a texture can have. A cube's hardly a base colour.
+fn most(tex: usize, item: u64) u8 {
+    return if (item == 0 and (is(tex, classes.cube) or is(tex, classes.cube_target))) 1 else 4;
 }
 
 /// An item's id, by its name.

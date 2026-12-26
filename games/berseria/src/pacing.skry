@@ -1,0 +1,23 @@
+namespace Berseria;
+use Wraith;
+
+[Saved] struct Pacing {
+    /// Wraith times the frames, as the game's own limit is up to 5 ms off on each.
+    [Label("Even frame pacing")]
+    even: bool = true,
+}
+
+/// On the render thread, sleeps whole milliseconds till a frame's time has passed since the last.
+[At(Sig("48 83 EC 38 8B 0D ?? ?? ?? ?? 85 C9"))]
+static limitFrame: u8;
+
+/// How far the game moves on each frame, in sixtieths of a second. 0 for no limit.
+[At(Sig("48 83 EC 38 8B 0D ?? ?? ?? ?? 85 C9", Add(4), Rip))]
+static step: u32;
+
+/// `Sleep(0)`, which the main thread calls over and over till the render thread has its last frame.
+[At(Sig("73 ?? E8 ?? ?? ?? ?? 48 89 05 ?? ?? ?? ?? E8 ?? ?? ?? ?? E9", Add(14), Rip))]
+fn rest() void;
+
+[At("kernel32.dll!Sleep")]
+fn sleep(ms: u32) void;

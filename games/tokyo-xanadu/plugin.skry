@@ -3,7 +3,8 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Tokyo Xanadu",
-    version: "0.0.1",
+    id: "wraith.tokyo-xanadu",
+    version: "0.0.2",
     summary: "Tweaks for Tokyo Xanadu eX+.",
     author: "Wraith",
     native: { x86: "wraith-tokyo-xanadu_x86.dll" },
@@ -11,6 +12,6 @@ const plugin: Wraith.Plugin = {
 
 targets TokyoXanaduGame {
     /// Tokyo Xanadu eX+.
-    [Depends("ed8"), Engine({ custom: "ed8" }), GameId("tokyo-xanadu-ex", "gog.1908505665", "steam.587260"), Exes("TokyoXanadu.exe")]
+    [Depends("wraith.ed8"), Engine({ custom: "ed8" }), GameId("tokyo-xanadu-ex", "gog.1908505665", "steam.587260"), Exes("TokyoXanadu.exe"), Packed(steam)]
     Ex: windows-x86,
 }

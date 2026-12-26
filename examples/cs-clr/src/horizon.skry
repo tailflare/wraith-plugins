@@ -14,9 +14,6 @@ struct GameStateManager {
     fn spendMira(amount: u32) u32;
 }
 
-/// What hooking `spendMira` gives in its place. C# can't spell a fn type, so it's declared here.
-type SpendMira = fn(manager: *GameStateManager, amount: u32) u32;
-
 /// While tailing someone, the jump past being seen.
 [At(Sig("76 ?? 48 C7 87 ?? ?? ?? ?? ?? ?? ?? ?? 41 0F 28 F2"))]
 static tailingSeen: u8;

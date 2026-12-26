@@ -3,9 +3,9 @@ use Wraith;
 
 const plugin: Wraith.Plugin = {
     title: "Bandai Namco NTS",
-    version: "0.0.0",
-    id: "nts",
-    summary: "The engine of Tales of Zestiria and Tales of Berseria Remastered.",
+    id: "wraith.nts",
+    version: "0.0.1",
+    summary: "The engine of Tales of Zestiria, Tales of Berseria and its remaster.",
     author: "Wraith",
     native: { x86: "wraith-nts_x86.dll", x64: "wraith-nts_x64.dll" },
     features: {
@@ -17,7 +17,7 @@ const plugin: Wraith.Plugin = {
         "wraith.posing",
     },
     without: { "wraith.blend-shapes" },
-    supersedes: { "unity" },
+    supersedes: { "wraith.unity" },
 };
 
 targets BandaiNts {
@@ -25,7 +25,11 @@ targets BandaiNts {
     [Engine({ custom: "nts" }), GameId("tales-of-zestiria", "steam.351970"), Exes("Tales of Zestiria.exe")]
     Zestiria: windows-x86,
 
+    /// Tales of Berseria, whose code is packed until it runs.
+    [Engine({ custom: "nts" }), GameId("tales-of-berseria", "steam.429660"), Exes("Tales of Berseria.exe"), Packed]
+    Berseria: windows-x64,
+
     /// Tales of Berseria Remastered, which is Unity with the engine in a DLL.
     [GameId("tales-of-berseria-remastered", "steam.2331020"), Exes("Tales of Berseria Remastered_Game.exe")]
-    Berseria: windows-x64,
+    BerseriaRemastered: windows-x64,
 }

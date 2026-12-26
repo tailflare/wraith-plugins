@@ -15,11 +15,11 @@ const Mat4f = math.Mat4f;
 const io = sdk.io;
 
 const Nts = N.NtsPlugin;
-const Model = Nts.Model;
-const WorldModel = Nts.WorldModel;
 
-/// Zestiria's party, by what's in their files' names.
-const people = [_]struct { []const u8, []const u8 }{
+/// Someone in the party, by what's in their files' names.
+const Person = struct { []const u8, []const u8 };
+
+const zestiria = [_]Person{
     .{ "SRA", "Sorey" },
     .{ "MIC", "Mikleo" },
     .{ "ALI", "Alisha" },
@@ -30,11 +30,26 @@ const people = [_]struct { []const u8, []const u8 }{
     .{ "ZAB", "Zaveid" },
 };
 
+const berseria = [_]Person{
+    .{ "VEL", "Velvet" },
+    .{ "FIS", "Laphicet" },
+    .{ "ROK", "Rokurou" },
+    .{ "EIZ", "Eizen" },
+    .{ "ELN", "Eleanor" },
+    .{ "MGL", "Magilou" },
+};
+
 pub fn Models(comptime tag: N.BandaiNts) type {
     return struct {
+        const Model = Nts.Model(tag);
+        const WorldModel = Nts.WorldModel(tag);
+        const ModelShape = Nts.ModelShape(tag);
+        const Attachment = Nts.Attachment(tag);
+        const AttachmentLink = Nts.AttachmentLink(tag);
+
         const Update = sdk.hooks.FnOf(@TypeOf(updater()));
         const Free = fn (*Model, u32) callconv(skry.thiscall) *u8;
-        const Shape = if (tag == .Zestiria) fn (*Nts.ModelShape, u32, u32) callconv(skry.thiscall) void else fn (*Nts.ModelShape, *Mat4f) callconv(.c) void;
+        const Shape = if (tag == .Zestiria) fn (*ModelShape, u32, u32) callconv(skry.thiscall) void else fn (*ModelShape, *Mat4f) callconv(.c) void;
 
         // Hooks run with no context, so there's one of each
 
@@ -71,9 +86,9 @@ pub fn Models(comptime tag: N.BandaiNts) type {
             };
             follow() catch given.log().write(.err, "nothing can be moved or posed");
             // First, as one that's known has to be forgotten
-            if (!sdk.hooks.add(Free, if (Nts.ModelCalls_table()) |t| @ptrCast(t.destroy) else null, freed, &free, "nobody's in the scene", .{})) return;
+            if (!sdk.hooks.add(Free, if (Nts.ModelCalls_table(tag)) |t| @ptrCast(t.destroy) else null, freed, &free, "nobody's in the scene", .{})) return;
             _ = sdk.hooks.add(Update, updater(), if (tag == .Zestiria) updated else updatedBut, &update, "nothing can be moved or posed", .{});
-            const table = Nts.ModelShapeCalls_table();
+            const table = Nts.ModelShapeCalls_table(tag);
             _ = sdk.hooks.add(Shape, if (table) |t| @ptrCast(if (tag == .Zestiria) t.update else t.updateAt) else null, if (tag == .Zestiria) shown else shownAt, &shape, "nobody's in the scene", .{});
         }
 
@@ -104,25 +119,25 @@ pub fn Models(comptime tag: N.BandaiNts) type {
         }
 
         /// What's on it is updated in this too, so all of them are loaded after.
-        fn shown(object: *Nts.ModelShape, a: u32, b: u32) callconv(skry.thiscall) void {
+        fn shown(object: *ModelShape, a: u32, b: u32) callconv(skry.thiscall) void {
             const is_dirty = object.isDirty;
             shape.original(object, a, b);
             if (is_dirty) join(object);
         }
 
-        fn shownAt(object: *Nts.ModelShape, world: *Mat4f) callconv(.c) void {
+        fn shownAt(object: *ModelShape, world: *Mat4f) callconv(.c) void {
             const is_dirty = object.isDirty;
             shape.original(object, world);
             if (is_dirty) join(object);
         }
 
         /// Adds its model and what's on it.
-        fn join(object: *const Nts.ModelShape) void {
+        fn join(object: *const ModelShape) void {
             const holder = object.shown orelse return;
             if (!isGood(holder.serial, holder.was)) return;
             const world = holder.model orelse return;
             const model = modelIn(world) orelse return;
-            const entity = entityOf(model) orelse add(model, null) orelse return;
+            const entity = entityOf(model) orelse add(model, null, definitionOf(object)) orelse return;
             for (attachmentsOf(world)) |*link| {
                 if (isGood(link.serial, link.was)) hold(entity, link.attachment orelse continue);
             }
@@ -170,14 +185,15 @@ pub fn Models(comptime tag: N.BandaiNts) type {
         }
 
         /// On any thread that updates them.
-        fn add(model: *Model, on: ?Nts.Worn) ?W.EntityId {
+        fn add(model: *Model, on: ?Nts.Worn, definition: ?[]const u8) ?W.EntityId {
             if (bonesOf(model).len == 0) return null;
             joining.lockUncancelable(io);
             defer joining.unlock(io);
             if (entityOf(model)) |entity| return entity;
             const entity = scene.addEntity(handleOf(model));
             placed.add(entity, .{}) catch {};
-            names.add(entity, .{}) catch {};
+            const title = if (fileOf(model) == null) definition else null;
+            if (title) |x| scene.components(W.Name).give(entity, .{ .text = .from(titleOf(tag, x)) }) catch {} else names.add(entity, .{}) catch {};
             inline for (.{ W.Skeleton, W.Pose }) |C| scene.components(C).add(entity, .{}) catch {};
             scene.components(W.BoundsFromPose).give(entity, .{}) catch {};
             if (on) |x| {
@@ -190,7 +206,7 @@ pub fn Models(comptime tag: N.BandaiNts) type {
         }
 
         /// Notes that `link` puts its model on `wearer`.
-        fn hold(wearer: W.EntityId, link: *const Nts.Attachment) void {
+        fn hold(wearer: W.EntityId, link: *const Attachment) void {
             const holder = link.child orelse return;
             if (!isGood(holder.serial, holder.was)) return;
             const model = modelIn(holder.model orelse return) orelse return;
@@ -199,14 +215,14 @@ pub fn Models(comptime tag: N.BandaiNts) type {
             const settings: *const Nts.AttachmentSettings = @ptrFromInt(at_settings);
             const on: Nts.Worn = .{ .by = wearer, .bone = settings.bone };
             const entity = entityOf(model) orelse {
-                _ = add(model, on);
+                _ = add(model, on, null);
                 return;
             };
             const was = scene.components(Nts.Worn).raw(entity) orelse {
                 // A character that's carried is still one
                 if (isCreature(model)) return;
                 scene.removeEntity(handleOf(model));
-                _ = add(model, on);
+                _ = add(model, on, null);
                 return;
             };
             if (std.meta.eql(was, on)) return;
@@ -219,11 +235,11 @@ pub fn Models(comptime tag: N.BandaiNts) type {
             return (world.model() orelse return null).*;
         }
 
-        fn attachmentsOf(world: *WorldModel) []const Nts.AttachmentLink {
-            const fields: *const Nts.WorldModelFields = @ptrCast(@alignCast(world));
+        fn attachmentsOf(world: *WorldModel) []const AttachmentLink {
+            const fields: *const Nts.WorldModelFields(tag) = @ptrCast(@alignCast(world));
             const first = fields.attachments orelse return &.{};
             const end = fields.attachmentsEnd orelse return &.{};
-            return @as([*]const Nts.AttachmentLink, @ptrCast(first))[0 .. (@intFromPtr(end) - @intFromPtr(first)) / @sizeOf(Nts.AttachmentLink)];
+            return @as([*]const AttachmentLink, @ptrCast(first))[0 .. (@intFromPtr(end) - @intFromPtr(first)) / @sizeOf(AttachmentLink)];
         }
 
         fn setPlace(entity: W.EntityId, to: Mat4d) void {
@@ -256,6 +272,15 @@ pub fn Models(comptime tag: N.BandaiNts) type {
             return std.mem.findScalar(u32, ids[0..skeleton.count], bones.root) != null;
         }
 
+        /// The name of what it's made from, as a character's file has none.
+        fn definitionOf(object: *const ModelShape) ?[]const u8 {
+            if (tag != .Berseria) return null;
+            const text = &object.definition;
+            if (text.length == 0) return null;
+            const inside: [*]const u8 = @ptrCast(text);
+            return (if (text.room > 15) @as([*]const u8, @ptrFromInt(text.far)) else inside)[0..text.length];
+        }
+
         /// Its file's name, without its end.
         fn fileOf(model: *const Model) ?[]const u8 {
             const content = (model.source orelse return null).content orelse return null;
@@ -273,7 +298,7 @@ pub fn Models(comptime tag: N.BandaiNts) type {
             const file = fileOf(model) orelse return false;
             var lent: sdk.Heap = .{ .heap = scene.lent() };
             if (lent.heap.table == null) return false;
-            const text = if (tag == .Zestiria and isCreature(model)) titleOf(file) else file;
+            const text = if (isCreature(model)) titleOf(tag, file) else file;
             into.text = .from(lent.allocator().dupe(u8, text) catch return false);
             return true;
         }
@@ -369,11 +394,17 @@ fn at(comptime T: type, offset: *const usize) ?[*]const T {
     return @ptrFromInt(if (x & 1 != 0) x & ~@as(usize, 1) else @intFromPtr(offset) +% x);
 }
 
-/// Whoever of the party `file` is of, else itself.
-fn titleOf(file: []const u8) []const u8 {
-    var words = std.mem.splitScalar(u8, file, '_');
+/// Whoever of the party `file` or a definition is of, else itself.
+fn titleOf(comptime tag: N.BandaiNts, file: []const u8) []const u8 {
+    const people: []const Person = switch (tag) {
+        .Zestiria => &zestiria,
+        .Berseria => &berseria,
+        // Its files' names aren't known
+        .BerseriaRemastered => return file,
+    };
+    var words = std.mem.splitScalar(u8, if (std.mem.startsWith(u8, file, "CDF_")) file[4..] else file, '_');
     if (!std.mem.eql(u8, words.first(), "CHR")) return file;
-    while (words.next()) |word| for (&people) |x| if (std.mem.eql(u8, x[0], word)) return x[1];
+    while (words.next()) |word| for (people) |x| if (std.mem.eql(u8, x[0], word)) return x[1];
     return file;
 }
 
@@ -385,9 +416,11 @@ test isGood {
 
 test titleOf {
     const testing = std.testing;
-    try testing.expectEqualStrings("Alisha", titleOf("CHR_BONE_ALI_ALL_000_MI"));
-    try testing.expectEqualStrings("CHR_BONE_DOG_000_MI", titleOf("CHR_BONE_DOG_000_MI"));
-    try testing.expectEqualStrings("MON_BONE_ALI_000_MI", titleOf("MON_BONE_ALI_000_MI"));
+    try testing.expectEqualStrings("Alisha", titleOf(.Zestiria, "CHR_BONE_ALI_ALL_000_MI"));
+    try testing.expectEqualStrings("CHR_BONE_DOG_000_MI", titleOf(.Zestiria, "CHR_BONE_DOG_000_MI"));
+    try testing.expectEqualStrings("MON_BONE_ALI_000_MI", titleOf(.Zestiria, "MON_BONE_ALI_000_MI"));
+    try testing.expectEqualStrings("Velvet", titleOf(.Berseria, "CDF_CHR_VEL_HUM_001_SYS_000"));
+    try testing.expectEqualStrings("CDF_CHR_LFI_HUM_000_SYS_000", titleOf(.Berseria, "CDF_CHR_LFI_HUM_000_SYS_000"));
 }
 
 test at {

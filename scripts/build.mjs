@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds every plugin, each after what it depends on, as debug builds unless told otherwise.
+// Builds every plugin, several at once and each after what it depends on, as debug builds unless told otherwise.
 //
 //   node scripts/build.mjs [--optimize debug|fast] [--since <git ref>] [--only <folder>] [--wraith <path>] [--simulate]
 //                          [--dry-run]
@@ -10,6 +10,7 @@
 // from --wraith: a Wraith checkout, whose zig-out/bin/wraith.exe and its SDK are used, or an exe.
 
 import { existsSync, readdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { findPlugins, folderOf, git, github, group, isExample, root, run, start, withDependents, wraithAt } from "./plugins.mjs";
 
@@ -69,30 +70,53 @@ async function main(argv) {
     if (options.dryRun) return 0;
 
     const failed = [];
-    for (const p of picked) {
-        group(p.dir, () => {
-            try {
-                // One with only scripts has no Zig
-                if (existsSync(join(p.path, "build.zig"))) run(p.path, "zig", ["fmt", "--check", "build.zig", "build.zig.zon", "src"]);
-                if (existsSync(join(p.path, "Cargo.toml"))) run(p.path, "rustfmt", ["--check", "--edition", "2024", "src/lib.rs"]);
-                for (const crate of cratesIn(p.path)) {
-                    run(crate, "cargo", ["fmt", "--check"]);
-                    run(crate, "cargo", ["test"]);
-                }
-                run(root, options.wraith, ["build", p.dir, ...(options.optimize === "debug" ? ["--debug"] : [])]);
-                if (options.simulate && isExample(p)) run(root, options.wraith, ["publish", "--simulate", p.dir]);
-            } catch (e) {
-                failed.push(p.dir);
-                console.log(github ? `::error title=${p.dir}::${e.message}` : e.message);
-            }
+    const buildAndShow = async (p) => {
+        const began = Date.now();
+        const out = [];
+        const error = await build(p, options, out).then(() => null, (e) => e);
+        if (error) failed.push(p.dir);
+        await group(`${p.dir}, ${Math.round((Date.now() - began) / 1000)}s`, () => {
+            for (const part of out) process.stdout.write(part);
+            if (error) console.log(github ? `::error title=${p.dir}::${error.message}` : error.message);
         });
-    }
+    };
+    await inOrder(picked, buildAndShow);
     if (failed.length) {
         console.error(`Failed: ${failed.join(", ")}`);
         return 1;
     }
     console.log(`All ${picked.length} built`);
     return 0;
+}
+
+async function build(p, options, out) {
+    // One with only scripts has no Zig
+    if (existsSync(join(p.path, "build.zig"))) await run(p.path, "zig", ["fmt", "--check", "build.zig", "build.zig.zon", "src"], out);
+    if (existsSync(join(p.path, "Cargo.toml"))) await run(p.path, "rustfmt", ["--check", "--edition", "2024", "src/lib.rs"], out);
+    for (const crate of cratesIn(p.path)) {
+        await run(crate, "cargo", ["fmt", "--check"], out);
+        await run(crate, "cargo", ["test"], out);
+    }
+    await run(root, options.wraith, ["build", p.dir, ...(options.optimize === "debug" ? ["--debug"] : [])], out);
+    if (options.simulate && isExample(p)) await run(root, options.wraith, ["publish", "--simulate", p.dir], out);
+}
+
+/** Does `body` for each plugin once it's done for those it depends on. Few at once, as each build uses several cores. */
+async function inOrder(plugins, body) {
+    const waiting = new Set(plugins);
+    const active = new Map();
+    const most = Math.max(2, Math.floor(availableParallelism() / 4));
+    while (waiting.size || active.size) {
+        const unfinished = new Set([...waiting, ...active.keys()].map((p) => p.id));
+        for (const p of waiting) {
+            if (active.size >= most) break;
+            if (p.depends.some((id) => id !== p.id && unfinished.has(id))) continue;
+            waiting.delete(p);
+            active.set(p, body(p).then(() => active.delete(p)));
+        }
+        if (!active.size) throw new Error(`These depend on each other: ${[...waiting].map((p) => p.dir).join(", ")}`);
+        await Promise.race(active.values());
+    }
 }
 
 /** Crates of its own in a plugin's folder, which are tested apart from it. */

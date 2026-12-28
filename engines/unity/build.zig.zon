@@ -2,7 +2,7 @@
     .name = .unity,
     .version = "0.0.0",
     .fingerprint = 0x09659d5795df5a0a,
-    .minimum_zig_version = "0.18.0-dev.2032+ce820ab09",
+    .minimum_zig_version = "0.18.0-dev.2034+ae71867f6",
     .dependencies = .{
         .wraith = .{ .path = ".wraith/zig" },
     },

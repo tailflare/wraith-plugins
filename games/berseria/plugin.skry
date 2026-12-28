@@ -11,6 +11,6 @@ const plugin: Wraith.Plugin = {
 };
 
 targets TalesOfBerseria {
-    [Depends("wraith.nts"), Engine({ custom: "nts" }), GameId("tales-of-berseria", "steam.429660"), Exes("Tales of Berseria.exe"), Packed]
+    [Depends("wraith.nts"), GameId("tales-of-berseria", "steam.429660"), Exes("Tales of Berseria.exe"), Packed]
     Berseria: windows-x64,
 }

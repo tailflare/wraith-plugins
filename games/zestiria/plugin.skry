@@ -11,6 +11,6 @@ const plugin: Wraith.Plugin = {
 };
 
 targets TalesOfZestiria {
-    [Depends("wraith.nts"), Engine({ custom: "nts" }), GameId("tales-of-zestiria", "steam.351970"), Exes("Tales of Zestiria.exe")]
+    [Depends("wraith.nts"), GameId("tales-of-zestiria", "steam.351970"), Exes("Tales of Zestiria.exe")]
     Zestiria: windows-x86,
 }

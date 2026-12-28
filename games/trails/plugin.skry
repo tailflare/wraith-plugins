@@ -13,27 +13,27 @@ const plugin: Wraith.Plugin = {
 
 targets TrailsGames {
     /// Trails beyond the Horizon.
-    [Depends("wraith.fdk"), Engine({ custom: "fdk" }), GameId("trails-beyond-the-horizon", "epic.08dd514064a945e38353c21d6d247ea0", "gog.1501307817", "steam.3316940"), Exes("kai.exe")]
+    [Depends("wraith.fdk"), GameId("trails-beyond-the-horizon", "epic.08dd514064a945e38353c21d6d247ea0", "gog.1501307817", "steam.3316940"), Exes("kai.exe")]
     Kai: windows-x64,
 
     /// Trails through Daybreak.
-    [Depends("wraith.fdk"), Engine({ custom: "fdk" }), GameId("trails-through-daybreak", "epic.b0beeaad664a41ddb029247838a5a930", "gog.1648446931", "steam.2138610"), Exes("kuro.exe")]
+    [Depends("wraith.fdk"), GameId("trails-through-daybreak", "epic.b0beeaad664a41ddb029247838a5a930", "gog.1648446931", "steam.2138610"), Exes("kuro.exe")]
     Kuro: windows-x64,
 
     /// Trails through Daybreak II.
-    [Depends("wraith.fdk"), Engine({ custom: "fdk" }), GameId("trails-through-daybreak-ii", "epic.5823541f594a4f9897921b0ce97ba646", "gog.1909443450", "steam.2668430"), Exes("kuro2.exe")]
+    [Depends("wraith.fdk"), GameId("trails-through-daybreak-ii", "epic.5823541f594a4f9897921b0ce97ba646", "gog.1909443450", "steam.2668430"), Exes("kuro2.exe")]
     Kuro2: windows-x64,
 
     /// Trails in the Sky 1st Chapter.
-    [Depends("wraith.fdk"), Engine({ custom: "fdk" }), GameId("trails-in-the-sky-1st", "steam.3375780"), Exes("sora_1st.exe")]
+    [Depends("wraith.fdk"), GameId("trails-in-the-sky-1st", "steam.3375780"), Exes("sora_1st.exe")]
     Sora1: windows-x64,
 
     /// Trails in the Sky 2nd Chapter.
-    [Depends("wraith.fdk"), Engine({ custom: "fdk" }), GameId("trails-in-the-sky-2nd", "steam.4225980"), Exes("sora_2nd.exe")]
+    [Depends("wraith.fdk"), GameId("trails-in-the-sky-2nd", "steam.4225980"), Exes("sora_2nd.exe")]
     Sora2: windows-x64,
 
     /// Trails of Cold Steel.
-    [Depends("wraith.ed8"), Engine({ custom: "ed8" }), GameId("trails-of-cold-steel", "gog.2029703882", "steam.538680"), Exes("ed8.exe")]
+    [Depends("wraith.ed8"), GameId("trails-of-cold-steel", "gog.2029703882", "steam.538680"), Exes("ed8.exe")]
     Cs1: windows-x86,
 
     /// Its Japanese exe, with its save laid out differently.
@@ -41,7 +41,7 @@ targets TrailsGames {
     Cs1Jp: Cs1,
 
     /// Trails of Cold Steel II.
-    [Depends("wraith.ed8"), Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-ii", "gog.1451952142", "steam.748490"), Exes("ed8_2_PC_US.exe")]
+    [Depends("wraith.ed8"), GameId("trails-of-cold-steel-ii", "gog.1451952142", "steam.748490"), Exes("ed8_2_PC_US.exe")]
     Cs2: windows-x86,
 
     /// Its Japanese exe, with its save laid out differently.
@@ -49,7 +49,7 @@ targets TrailsGames {
     Cs2Jp: Cs2,
 
     /// Trails of Cold Steel III.
-    [Depends("wraith.ed8"), Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-iii", "epic.cb54020e6f7344368b8b14b20d63952a", "gog.1702886318", "steam.991270"), Exes("ed8_3_PC.exe")]
+    [Depends("wraith.ed8"), GameId("trails-of-cold-steel-iii", "epic.cb54020e6f7344368b8b14b20d63952a", "gog.1702886318", "steam.991270"), Exes("ed8_3_PC.exe")]
     Cs3: windows-x64,
 
     /// Its Japanese exe, with its save laid out differently.
@@ -57,7 +57,7 @@ targets TrailsGames {
     Cs3Jp: Cs3,
 
     /// Trails of Cold Steel IV.
-    [Depends("wraith.ed8"), Engine({ custom: "ed8" }), GameId("trails-of-cold-steel-iv", "epic.08142466e4104a018e149441d35dbabc", "gog.1320551953", "steam.1198090"), Exes("ed8_4_PC.exe")]
+    [Depends("wraith.ed8"), GameId("trails-of-cold-steel-iv", "epic.08142466e4104a018e149441d35dbabc", "gog.1320551953", "steam.1198090"), Exes("ed8_4_PC.exe")]
     Cs4: windows-x64,
 
     /// Its Japanese exe, with its save laid out differently.
@@ -65,6 +65,6 @@ targets TrailsGames {
     Cs4Jp: Cs4,
 
     /// Trails into Reverie.
-    [Depends("wraith.ed8"), Engine({ custom: "ed8" }), GameId("trails-into-reverie", "epic.d3363c653c6d4f38b7eb56c901a65e71", "gog.1347037944", "steam.1668540"), Exes("hnk.exe")]
+    [Depends("wraith.ed8"), GameId("trails-into-reverie", "epic.d3363c653c6d4f38b7eb56c901a65e71", "gog.1347037944", "steam.1668540"), Exes("hnk.exe")]
     Reverie: windows-x64,
 }

@@ -30,6 +30,6 @@ targets BandaiNts {
     Berseria: windows-x64,
 
     /// Tales of Berseria Remastered, which is Unity with the engine in a DLL.
-    [GameId("tales-of-berseria-remastered", "steam.2331020"), Exes("Tales of Berseria Remastered_Game.exe")]
+    [Engine({ custom: "nts" }), GameId("tales-of-berseria-remastered", "steam.2331020"), Exes("Tales of Berseria Remastered_Game.exe")]
     BerseriaRemastered: windows-x64,
 }

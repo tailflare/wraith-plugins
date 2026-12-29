@@ -36,5 +36,5 @@ static stackHidesNear: u8;
 static stackHidesNearToo: u8;
 
 /// Characters stay solid when the camera's close.
-[Tweak("Don't fade characters")]
+[Component(state), Tweak("Don't fade characters"), Label("Don't fade characters"), Icon("person-standing")]
 struct NoFade {}

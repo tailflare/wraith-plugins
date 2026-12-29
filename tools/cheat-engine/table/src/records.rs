@@ -31,6 +31,9 @@ pub struct Row {
     pub kind: Kind,
     pub length: u32,
     pub is_hex: bool,
+
+    /// Its number is stored big endian.
+    pub is_big: bool,
     pub depth: u32,
 }
 
@@ -102,9 +105,24 @@ pub fn kind(entry: &Entry) -> (Kind, u32, Option<&'static str>) {
         "String" => (Kind::Text, entry.length.unwrap_or(0), None),
         "Array of byte" => (Kind::Bytes, entry.byte_length.unwrap_or(0), None),
         "Binary" => (Kind::U8, 0, Some("only some of its bits")),
-        "Custom" => (Kind::U32, 0, Some("a type of its own")),
+        "Custom" => match big(entry) {
+            Some("Float Big Endian") => (Kind::F32, 0, None),
+            Some("2 Byte Big Endian") => (pick(Kind::I16, Kind::U16), 0, None),
+            Some(_) => (pick(Kind::I32, Kind::U32), 0, None),
+            None => (Kind::U32, 0, Some("a type of its own")),
+        },
         _ => (Kind::U32, 0, Some("a type that isn't known")),
     }
+}
+
+/// The big endian type `entry` has, by its name there.
+fn big(entry: &Entry) -> Option<&'static str> {
+    let names = ["2 Byte Big Endian", "4 Byte Big Endian", "Float Big Endian"];
+    names.into_iter().find(|n| entry.custom_type.eq_ignore_ascii_case(n))
+}
+
+pub fn is_big(entry: &Entry) -> bool {
+    entry.kind == "Custom" && big(entry).is_some()
 }
 
 #[cfg(test)]
@@ -117,6 +135,23 @@ mod tests {
         fn find(&mut self, name: &str) -> Option<String> {
             (name == "pBase").then(|| "Kai.God.pBase".into())
         }
+    }
+
+    #[test]
+    fn big_endian() {
+        let of = |custom: &str, signed| {
+            let entry = Entry {
+                kind: "Custom".into(),
+                custom_type: custom.into(),
+                signed,
+                ..Default::default()
+            };
+            (kind(&entry).0, is_big(&entry), kind(&entry).2.is_none())
+        };
+        assert_eq!(of("2 Byte Big Endian", Some(false)), (Kind::U16, true, true));
+        assert_eq!(of("4 byte big endian", None), (Kind::I32, true, true));
+        assert_eq!(of("Float Big Endian", None), (Kind::F32, true, true));
+        assert_eq!(of("Mine", None), (Kind::U32, false, false));
     }
 
     #[test]

@@ -22,6 +22,9 @@ pub fn Fade(comptime tag: F.FalcomEd8) type {
         /// Where each one's flag is from ebp.
         var flags: [2]i8 = @splat(0);
 
+        var states: W.Components(Ed8.NoFade) = undefined;
+        var applied: Skry.Owned = .none;
+        var toggle: Skry.Owned = .none;
         var attached: Skry.Owned = .none;
         var is_solid: bool = false;
         var tweak: Tweak = .{};
@@ -36,26 +39,36 @@ pub fn Fade(comptime tag: F.FalcomEd8) type {
                 hooks[0] = sdk.hooks.mid(Ed8.hidesNear_find(tag), asked, lost, .{});
                 hooks[1] = sdk.hooks.mid(Ed8.hidesNearToo_find(tag), asked, lost, .{});
             }
-            if (hooks[0].table != null or hooks[1].table != null) attached = given.tweaks().of(Ed8.NoFade).attach(.from(&tweak));
+            if (hooks[0].table == null and hooks[1].table == null) return;
+            states = given.scene().components(Ed8.NoFade);
+            applied = states.apply(.from(apply));
+            toggle = given.details("studio").addToggle(Ed8.NoFade, 0);
+            attached = given.tweaks().of(Ed8.NoFade).attach(.from(&tweak));
         }
 
         pub fn stop() void {
             sdk.drop(&attached);
+            sdk.drop(&tweak.driving);
+            sdk.drop(&toggle);
+            sdk.drop(&applied);
             for (&hooks) |*hook| sdk.drop(hook);
         }
 
-        const Tweak = struct {
-            // Not empty, as a handler needs an address
-            is_on: bool = false,
+        fn apply(entity: W.EntityId, to: ?Ed8.NoFade) W.SceneError.Error!void {
+            if (entity == W.game_entity) @atomicStore(bool, &is_solid, to != null, .release);
+        }
 
-            pub fn start(t: *Tweak, _: Ed8.NoFade) W.TweakError.Error!void {
-                t.is_on = true;
-                @atomicStore(bool, &is_solid, true, .release);
+        const Tweak = struct {
+            driving: W.Drive(Ed8.NoFade) = .none,
+
+            pub fn start(t: *Tweak, on: Ed8.NoFade) W.TweakError.Error!void {
+                t.driving = states.drive(W.game_entity, "Don't fade characters");
+                if (t.driving.table == null) return error.Failed;
+                t.driving.set(on);
             }
 
             pub fn stop(t: *Tweak) void {
-                t.is_on = false;
-                @atomicStore(bool, &is_solid, false, .release);
+                sdk.drop(&t.driving);
             }
         };
 

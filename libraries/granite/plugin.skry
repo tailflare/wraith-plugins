@@ -3,7 +3,7 @@ namespace Granite;
 const plugin: Wraith.Plugin = {
     title: "Granite",
     id: "wraith.granite",
-    version: "0.0.11",
+    version: "0.0.12",
     summary: "Reads Granite tile sets. Used by game plugins.",
     author: "Wraith",
     library: true,

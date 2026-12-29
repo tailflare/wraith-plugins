@@ -241,9 +241,24 @@ opaque Camera: Behaviour {
     [Unity("UnityEngine.Camera::set_targetTexture")]
     fn set_targetTexture(value: ?*RenderTexture) void;
 
+    /// Its settings and place, but not whether it's on.
+    [Unity("UnityEngine.Camera::CopyFrom")]
+    fn CopyFrom(other: *Camera) void;
+
+    /// Back to its target's shape.
+    [Unity("UnityEngine.Camera::ResetAspect")]
+    fn ResetAspect() void;
+
+    /// Back to its lens and shape, from one that was set.
+    [Unity("UnityEngine.Camera::ResetProjectionMatrix")]
+    fn ResetProjectionMatrix() void;
+
     /// Its part of what it renders to, from 0 to 1.
     [Unity("UnityEngine.Camera::get_rect", "UnityEngine.Camera::INTERNAL_get_rect")]
     fn get_rect() Rect;
+
+    [Unity("UnityEngine.Camera::set_rect", "UnityEngine.Camera::INTERNAL_set_rect")]
+    fn set_rect(value: Rect) void;
 
     [Unity("UnityEngine.Camera::get_worldToCameraMatrix", "UnityEngine.Camera::INTERNAL_get_worldToCameraMatrix")]
     fn get_worldToCameraMatrix() Mat4f;
@@ -253,4 +268,7 @@ opaque Camera: Behaviour {
 
     [Unity("UnityEngine.Camera::get_nonJitteredProjectionMatrix", "UnityEngine.Camera::INTERNAL_get_nonJitteredProjectionMatrix")]
     fn get_nonJitteredProjectionMatrix() Mat4f;
+
+    [Unity("UnityEngine.Camera::set_nonJitteredProjectionMatrix", "UnityEngine.Camera::INTERNAL_set_nonJitteredProjectionMatrix")]
+    fn set_nonJitteredProjectionMatrix(value: Mat4f) void;
 }

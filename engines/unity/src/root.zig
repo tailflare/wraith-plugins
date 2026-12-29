@@ -3,12 +3,14 @@
 const std = @import("std");
 const sdk = @import("wraith_sdk");
 const Added = @import("Added.zig");
+const Camera = @import("Camera.zig");
 const CameraLook = @import("CameraLook.zig");
 const Engine = @import("Engine.zig");
 const Finding = @import("Finding.zig");
 const Hud = @import("Hud.zig");
 const Listing = @import("Listing.zig");
 const Loop = @import("Loop.zig");
+const Pictures = @import("Pictures.zig");
 const Posing = @import("Posing.zig");
 const Scene = @import("Scene.zig");
 const Speed = @import("Speed.zig");
@@ -44,7 +46,10 @@ const Unity = struct {
         u.scene.unfollow();
         u.textures.stop();
         u.listing.stop();
+        Pictures.stop();
         CameraLook.stop();
+        // First, so Wraith doesn't add them itself in between
+        Camera.stop();
         Added.stop();
         Hud.stop();
         Posing.stop();
@@ -83,6 +88,7 @@ const Unity = struct {
         Posing.start(u.api);
         Added.start(u.api);
         CameraLook.start(u.api);
+        Pictures.start(u.api);
         u.listing.start(u.api, runtime);
         u.textures.start(u.api, runtime);
     }

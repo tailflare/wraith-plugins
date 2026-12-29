@@ -74,7 +74,9 @@ end
 --- `r` and what's in it as rows, and whether there are any.
 local function rows_of(r, depth, out)
     local s, before = r[state], #out
-    local kind = s.address ~= "" and value_kinds[s.type]
+    local custom = s.type == vtCustom and customs.find(s.custom)
+    local big = custom and custom.kind or nil
+    local kind = s.address ~= "" and (big or value_kinds[s.type])
     local ok, location = pcall(M.location, r)
     local entry = s.is_made and kind and ok and {
         label = s.description,
@@ -82,6 +84,7 @@ local function rows_of(r, depth, out)
         kind = s.type == vtString and s.wide and "utf16" or kind[s.signed and 2 or 1] or kind[1],
         length = s.type == vtString and s.size * (s.wide and 2 or 1) or s.type == vtByteArray and s.size or 0,
         hex = s.hex,
+        bigEndian = big ~= nil,
     }
     if #s.children == 0 then
         if entry then
@@ -168,6 +171,12 @@ local numbers = {
     [vtPointer] = { string.packsize("T"), string.packsize("T") == 8 and "<i8" or "<I4", string.packsize("T") == 8 and "<i8" or "<I4" },
 }
 
+--- `s`'s in `numbers`, or its own type's.
+local function number_of(s)
+    local custom = s.type == vtCustom and customs.find(s.custom)
+    return numbers[s.type] or custom and custom.number, custom
+end
+
 --- The number it has, or nil.
 local function number(r)
     local s = r[state]
@@ -178,12 +187,12 @@ local function number(r)
         for i = #bytes, 1, -1 do v = v << 8 | bytes:byte(i) end
         return v >> s.first_bit & (1 << s.size) - 1
     end
-    local n, custom = numbers[s.type], s.type == vtCustom and customs.find(s.custom)
+    local n, custom = number_of(s)
     local at = current(r)
     if not at or not (n or custom) then return nil end
-    local bytes = memory.bytes(at, custom and custom.size or n[1])
+    local bytes = memory.bytes(at, n and n[1] or custom.size)
     if not bytes then return nil end
-    if custom then return custom.read(at, bytes:byte(1, -1)) end
+    if not n then return custom.read(at, bytes:byte(1, -1)) end
     return (string.unpack(n[s.signed and 3 or 2], bytes))
 end
 
@@ -206,7 +215,8 @@ local function read(r)
     if v == nil then return "??" end
     if math.type(v) == "float" then return ("%.10g"):format(v) end
     if s.hex then
-        local size = numbers[s.type] and numbers[s.type][1] or 4
+        local n = number_of(s)
+        local size = n and n[1] or 4
         return ("%0" .. size * 2 .. "X"):format(size == 8 and v or v & (1 << size * 8) - 1)
     end
     -- Lua's whole numbers are signed
@@ -216,8 +226,8 @@ end
 --- Typed text as a number, in hex if the record shows it.
 local function parsed(r, text)
     text = define.trim(text)
-    local custom = r[state].type == vtCustom and customs.find(r[state].custom)
-    local is_float = custom and custom.is_float or numbers[r[state].type] and numbers[r[state].type][4]
+    local n, custom = number_of(r[state])
+    local is_float = custom and custom.is_float or n and n[4]
     local digits = text:match("^%$(%x+)$") or text:match("^0[xX](%x+)$") or r[state].hex and not is_float and text:match("^%x+$")
     local v = digits and tonumber(digits, 16) or tonumber((text:gsub(",", ".")))
     if not v then error(('"%s" isn\'t a number'):format(text), 0) end
@@ -254,11 +264,11 @@ local function write(r, text)
         for i = 1, count do out[i] = string.char(now >> (i - 1) * 8 & 0xFF) end
         return memory.write(at, table.concat(out))
     end
-    local custom = s.type == vtCustom and customs.find(s.custom)
-    if custom then return memory.write(at, string.char(custom.write(v, at))) end
-    local n = numbers[s.type] or error("it has no value to set", 0)
+    local n, custom = number_of(s)
+    if custom and not n then return memory.write(at, string.char(custom.write(v, at))) end
+    n = n or error("it has no value to set", 0)
     if n[4] then return memory.write(at, n[2]:pack(v)) end
-    return memory.write(at, n[1] == 8 and ("<i8"):pack(v) or ("<I" .. n[1]):pack(v & (1 << n[1] * 8) - 1))
+    return memory.write(at, n[2]:pack(n[1] == 8 and v or v & (1 << n[1] * 8) - 1))
 end
 
 --------------------------------------------------------------------------------------------------

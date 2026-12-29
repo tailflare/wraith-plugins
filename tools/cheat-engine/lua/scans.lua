@@ -273,7 +273,7 @@ FoundList:property("Value", "text", {
     get = function(o, i)
         local at, s = address(o, i), o[state].scan[state]
         local bytes = at and memory.bytes(at, s.search:state().size)
-        return bytes and wraith:searches():show(s.kind, bytes) or "??"
+        return bytes and wraith:searches():show(s.kind, bytes, false) or "??"
     end,
 })
 FoundList:method("initialize", "", function() end)

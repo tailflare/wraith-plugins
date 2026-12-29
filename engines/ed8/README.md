@@ -11,4 +11,4 @@ The [Wraith](https://wraith.io) plugin for Falcom's games on PhyreEngine, known 
 
 ## Tweaks
 
-- **Don't fade characters:** they stay solid when the camera's close.
+- **Don't fade characters:** they stay solid when the camera's close. Also in Studio.

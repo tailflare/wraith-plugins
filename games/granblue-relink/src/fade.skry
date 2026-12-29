@@ -6,5 +6,5 @@ use Wraith;
 static fadeIsOn: u8;
 
 /// Characters stay solid when the camera's close or they're in its way.
-[Tweak("Don't fade characters")]
+[Component(state), Tweak("Don't fade characters"), Label("Don't fade characters"), Icon("person-standing")]
 struct NoFade {}

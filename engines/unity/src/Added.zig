@@ -28,6 +28,9 @@ var map: Skry.Owned = .none;
 /// Their GameObjects, by key. The main thread's.
 var made: std.array_hash_map.Auto(u32, Engine.Object) = .empty;
 
+/// Some had no camera to copy. The main thread's.
+var is_waiting: bool = false;
+
 /// After Scene's started.
 pub fn start(given: W.Api) void {
     if (!Scene.following()) return;
@@ -45,6 +48,7 @@ pub fn stop() void {
     sdk.drop(&map);
     made.deinit(gpa);
     made = .empty;
+    is_waiting = false;
     scene = .none;
 }
 
@@ -62,10 +66,23 @@ fn read(entity: W.EntityId, into: *W.AddedCamera) bool {
 fn apply(entity: W.EntityId, to: ?W.AddedCameras) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
     const now = if (to) |x| x.cameras.slice() else &.{};
-    const tasks = api.tasks();
-    tasks.toPhase(W.Update, .after) catch return error.Failed;
-    defer tasks.toWorker() catch {};
-    if (!Scene.isMain()) return error.Failed;
+    var asked: Asked = .{ .now = now };
+    api.tasks().within(W.Update, .after, .init(&asked, Asked.run)) catch |err| return failed(sdk.log.explain(err));
+    if (!asked.is_done) return failed("the update isn't on Unity's main thread");
+}
+
+const Asked = struct {
+    now: []const W.NewCamera,
+    is_done: bool = false,
+
+    fn run(x: *Asked) void {
+        if (!Scene.isMain()) return;
+        change(x.now);
+        x.is_done = true;
+    }
+};
+
+fn change(now: []const W.NewCamera) void {
     var i = made.count();
     while (i > 0) {
         i -= 1;
@@ -79,17 +96,34 @@ fn apply(entity: W.EntityId, to: ?W.AddedCameras) W.SceneError.Error!void {
     for (now) |w| if (!made.contains(w.key)) make(w);
 }
 
+/// Makes those that had no camera to copy yet, like as the scene's first read. Main thread.
+pub fn again() void {
+    if (!is_waiting) return;
+    is_waiting = false;
+    const v = scene.view();
+    if (v.table == null) return;
+    defer v.drop();
+    if (scene.components(W.AddedCameras).read(v, W.game_entity)) |x| change(x.cameras.slice());
+}
+
+fn failed(why: []const u8) W.SceneError.Error {
+    sdk.log.write(.warn, "Cameras can't be added or removed: {s}", .{why});
+    return error.Failed;
+}
+
 fn make(w: W.NewCamera) void {
     const b = Engine.current() orelse return;
+    const like = (if (w.like.get()) |e| (if (Scene.liveCamera(e)) |c| c.camera else null) else null) orelse Camera.activeHandle() orelse {
+        is_waiting = true;
+        return;
+    };
     const object = Handle.from(Engine.call("UnityEngine.GameObject:.ctor(System.String)", .{V{ .text = w.name }}) catch return);
     if (object == .none) return;
     const camera = addComponent(b, object, "UnityEngine.Camera");
     if (camera == .none) return destroy(object);
-    const like: ?Handle = if (w.like.get()) |e| (if (Scene.liveCamera(e)) |c| c.camera else null) else Camera.activeHandle();
-    if (like) |l| {
-        copy(b, l, object, camera);
-        placeAs(Scene.entityOfCamera(l.id()), object, camera);
-    }
+    copy(b, like, object, camera);
+    Camera.resetProjection(camera.as(U.Camera));
+    placeAs(Scene.entityOfCamera(like.id()), object, camera);
     // Whatever the other drew to, it's the screen's
     if (U.Camera.set_targetTexture_find()) |set| set(camera.as(U.Camera), null);
     // Off till it's shown
@@ -107,7 +141,7 @@ pub fn addComponent(b: *const Engine.Bindings, object: Handle, class: []const u8
 }
 
 /// Its settings and place, then its pipeline's camera data.
-fn copy(b: *const Engine.Bindings, from: Handle, object: Handle, camera: Handle) void {
+pub fn copy(b: *const Engine.Bindings, from: Handle, object: Handle, camera: Handle) void {
     const other = from.pin();
     defer other.release();
     if (other.at == 0) return;
@@ -146,6 +180,37 @@ fn copyLayer(b: *const Engine.Bindings, from: Handle, object: Handle, camera: Ha
     // Not every version has them
     for ([_][]const u8{ "antialiasingMode", "stopNaNPropagation", "finalBlitToCameraTarget" }) |name|
         b.runtime.set(y.at, name, b.runtime.get(x.at, name) catch continue) catch {};
+    smoothEdges(b, y.at) catch {};
+    for (layer_settings) |s| {
+        const theirs = objectIn(b, x.at, s[0]) orelse continue;
+        defer theirs.drop();
+        const ours = objectIn(b, y.at, s[0]) orelse continue;
+        defer ours.drop();
+        for (s[1]) |name| b.runtime.set(ours.address(), name, b.runtime.get(theirs.address(), name) catch continue) catch {};
+    }
+}
+
+/// SMAA, as a game's own in a script isn't copied, and a copy's temporal one smears as it moves.
+fn smoothEdges(b: *const Engine.Bindings, layer: usize) !void {
+    const mode = (try b.runtime.get(layer, "antialiasingMode")).get() orelse return;
+    if (mode == .integer and (mode.integer == none or mode.integer == temporal)) try b.runtime.set(layer, "antialiasingMode", .of(.{ .integer = smaa }));
+}
+
+const none = 0;
+const smaa = 2;
+const temporal = 3;
+
+/// The layer's settings that are objects, and their fields a copy takes.
+const layer_settings = [_]struct { []const u8, []const []const u8 }{
+    .{ "fastApproximateAntialiasing", &.{ "fastMode", "keepAlpha" } },
+    .{ "subpixelMorphologicalAntialiasing", &.{"quality"} },
+    .{ "fog", &.{ "enabled", "excludeSkybox" } },
+};
+
+fn objectIn(b: *const Engine.Bindings, at: usize, name: []const u8) ?W.ManagedHold {
+    const value = (b.runtime.get(at, name) catch return null).get() orelse return null;
+    if (value != .object or value.object == 0) return null;
+    return b.runtime.hold(value.object) catch null;
 }
 
 /// A `LayerMask`, one number in a struct, which is given by where it is.

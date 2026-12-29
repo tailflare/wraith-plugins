@@ -4,7 +4,7 @@ use Wraith;
 const plugin: Wraith.Plugin = {
     title: "Tales of Zestiria",
     id: "wraith.zestiria",
-    version: "0.0.1",
+    version: "0.0.2",
     summary: "Fixes for Tales of Zestiria.",
     author: "Wraith",
     native: { x86: "wraith-zestiria_x86.dll" },

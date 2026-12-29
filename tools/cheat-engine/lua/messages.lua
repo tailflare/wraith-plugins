@@ -29,10 +29,9 @@ function M.ask(title, size, build)
     local given
     local function answer(...) given = table.pack(...) end
     open = open + 1
-    local options = { key = "question" .. open, title = title, size = size, open = true, tile = false }
+    local options = { key = "question" .. open, title = title, icon = "circle-help", size = size, open = true, whileOpen = true }
     local panel <close> = wraith:panels():add(options, function(ui) build(ui, answer) end)
     panel:setOpen(true)
-    if not wraith:bar():isOpen() then wraith:bar():toggle() end
     while not given and panel:isOpen() do wraith:tasks():delay(50) end
     open = open - 1
     if given then return table.unpack(given, 1, given.n) end

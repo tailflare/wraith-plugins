@@ -12,4 +12,4 @@ In Nayuta, changing the game's speed changes its menus' too.
 
 ## Tweaks
 
-- **Don't fade characters:** party members stay solid when they're in the camera's way. Not in Nayuta.
+- **Don't fade characters:** party members stay solid when they're in the camera's way. Not in Nayuta. Also in Studio.

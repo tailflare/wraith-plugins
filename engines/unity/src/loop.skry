@@ -54,6 +54,12 @@ fn frameCount() i32;
 [UnityPlugin.Unity("UnityEngine.Camera:FireOnPreCull", exact: true)]
 fn fireOnPreCull(camera: usize, info: usize) void;
 
+[UnityPlugin.Unity("UnityEngine.Camera:FireOnPostRender", exact: true)]
+fn fireOnPostRender(camera: usize, info: usize) void;
+
 /// URP's and HDRP's, whose context is one pointer.
 [UnityPlugin.Unity("UnityEngine.Rendering.RenderPipelineManager:BeginCameraRendering", exact: true)]
 fn beginCameraRendering(context: usize, camera: usize, info: usize) void;
+
+[UnityPlugin.Unity("UnityEngine.Rendering.RenderPipelineManager:EndCameraRendering", exact: true)]
+fn endCameraRendering(context: usize, camera: usize, info: usize) void;

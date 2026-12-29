@@ -1,4 +1,4 @@
-//! Each camera's `CameraLens`, by its `Maps`, and its `CameraLook`, a global volume of ours that's on while it's drawn.
+//! Each camera's `CameraLens`, by its `Maps`, and its `CameraLook`, a global volume of ours that only counts while it's drawn.
 
 const std = @import("std");
 const sdk = @import("wraith_sdk");
@@ -18,6 +18,8 @@ const Handle = Engine.Handle;
 const Value = W.ManagedValue;
 const V = Value.Value;
 const gpa = sdk.allocator;
+
+pub const Reads = enum { post_render, begin_camera, end_camera };
 
 /// A pipeline with volumes, and what it calls their parts.
 const Pipeline = struct {
@@ -44,6 +46,9 @@ const Pipeline = struct {
 
     /// What gives a camera that has its own stack.
     camera_stack: ?[]const u8 = null,
+
+    /// Which call comes between reading a camera's volumes and the next one's.
+    reads: Reads,
 
     /// Post-Processing v2, whose effects are off till their `enabled` is set.
     is_v2: bool = false,
@@ -166,6 +171,7 @@ const pipelines = [_]Pipeline{
         .add = "UnityEngine.Rendering.VolumeProfile:Add",
         .camera_data = "UnityEngine.Rendering.Universal.UniversalAdditionalCameraData",
         .layers = "m_VolumeLayerMask",
+        .reads = .end_camera,
     },
     .{
         .name = "HDRP",
@@ -174,6 +180,7 @@ const pipelines = [_]Pipeline{
         .add = "UnityEngine.Rendering.VolumeProfile:Add",
         .camera_data = "UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData",
         .layers = "volumeLayerMask",
+        .reads = .begin_camera,
         .camera_stack = "UnityEngine.Rendering.HighDefinition.HDCamera:GetOrCreate",
     },
     .{
@@ -186,6 +193,7 @@ const pipelines = [_]Pipeline{
         .overrides = "overrideState",
         .camera_data = "UnityEngine.Rendering.PostProcessing.PostProcessLayer",
         .layers = "volumeLayer",
+        .reads = .post_render,
         .is_v2 = true,
     },
 };
@@ -294,6 +302,12 @@ const Volume = struct {
         v.effects.appendAssumeCapacity(.{ .name = name, .hold = hold });
         if (p.is_v2) try p.setParam(runtime, hold.address(), "enabled", .{ .flag = true });
         return hold.address();
+    }
+
+    /// By its weight, which is read each time a camera's drawn.
+    fn turn(v: *Volume, runtime: W.ManagedRuntime, on: bool) void {
+        runtime.set(v.holds[Volume.held_volume].address(), "weight", .of(.{ .number = if (on) 1 else 0 })) catch {};
+        v.on = on;
     }
 
     /// Ours, or the game's again for null.
@@ -616,17 +630,44 @@ fn apply(entity: W.EntityId, to: U.CameraLook) W.SceneError.Error!void {
     }
     const drawn = if (Camera.drawn()) |x| x.id == c.id else false;
     if (drawn != v.on) {
-        _ = v.object.invoke("UnityEngine.GameObject:SetActive", .{V{ .flag = drawn }}) catch return error.Failed;
-        v.on = drawn;
+        v.turn(runtime, drawn);
         changed = true;
         sdk.log.write(.debug, "Camera {d}'s volume is {s}, and its pipeline has post-processing {s}", .{ @backingInt(entity), if (drawn) "on" else "off", p.switchOf(runtime, c.camera) });
     }
-    // Some games' v2 only blends again when told, like Risk of Rain 2's
-    if (changed and p.is_v2 and can_tell) {
-        _ = runtime.invoke("UnityEngine.Rendering.PostProcessing.PostProcessVolume:DispatchVolumeSettingsChangedEvent", &.{}) catch {
-            can_tell = false;
-        };
+    if (changed) tell(runtime, p);
+}
+
+/// Some games' v2 only blends again when told, like Risk of Rain 2's.
+fn tell(runtime: W.ManagedRuntime, p: *const Pipeline) void {
+    if (!p.is_v2 or !can_tell) return;
+    _ = runtime.invoke("UnityEngine.Rendering.PostProcessing.PostProcessVolume:DispatchVolumeSettingsChangedEvent", &.{}) catch {
+        can_tell = false;
+    };
+}
+
+/// Whose volume is on. Main thread only.
+pub fn shown() ?W.EntityId {
+    for (volumes.keys(), volumes.values()) |key, *v| if (v.on) return key;
+    return null;
+}
+
+/// Has only `entity`'s volume on, if it has one. Main thread only.
+pub fn only(entity: ?W.EntityId) void {
+    const p = pipeline orelse return;
+    const runtime = (Engine.current() orelse return).runtime;
+    var changed = false;
+    for (volumes.keys(), volumes.values()) |key, *v| {
+        const on = entity != null and key == entity.?;
+        if (on == v.on or !v.object.stillIs(v.id)) continue;
+        v.turn(runtime, on);
+        changed = true;
     }
+    if (changed) tell(runtime, p);
+}
+
+/// What Unity calls once a camera's volumes are read, before the next one's are. Null without a pipeline.
+pub fn readsBy() ?Reads {
+    return (pipeline orelse return null).reads;
 }
 
 /// Off till it's drawn.
@@ -653,6 +694,8 @@ fn makeVolume(runtime: W.ManagedRuntime, p: *const Pipeline, layer: i64, entity:
     var buffer: [128]u8 = undefined;
     const got = try runtime.invoke(try std.fmt.bufPrint(&buffer, "{s}:get_profile", .{p.volume}), &.{.of(.{ .object = at })});
     v.holds[Volume.held_profile] = try runtime.hold(objectOf(got) orelse return error.NotFound);
+    try runtime.set(at, "weight", .of(.{ .number = 0 }));
+    _ = try object.invoke("UnityEngine.GameObject:SetActive", .{V{ .flag = true }});
 }
 
 fn dropVolume(entity: W.EntityId) void {

@@ -223,13 +223,10 @@ code lua {
                 same(states[0x1000] and states[0x2000] and states[0x10000], true)
                 for _, r in ipairs(enumMemoryRegions()) do
                     local first = (r.BaseAddress + 0xFFFF) // 0x10000 * 0x10000
-                    if r.State == 0x10000 and first > 0x1000000 and first + 0x1000 <= r.BaseAddress + r.RegionSize then
-                        local got = allocateMemory(0x1000, first, 0x40)
-                        same(got, first)
-                        at = got
-                        break
-                    end
+                    -- The last, as anything else allocated goes in the first
+                    if r.State == 0x10000 and first > 0x1000000 and first + 0x1000 <= r.BaseAddress + r.RegionSize then at = first end
                 end
+                same(allocateMemory(0x1000, at, 0x40), at)
                 same(at ~= nil, true)
                 writeInteger(at, 5)
                 same(allocateMemory(0x1000, at) ~= at, true)
@@ -952,6 +949,23 @@ code lua {
                 end, true)
                 same(half.scriptUsesFloat, true)
                 same(half.byteTableToValue(half.valueToByteTable(1.25)), 1.25)
+            end)
+            check("big endian types", function()
+                local r = getAddressList().createMemoryRecord()
+                r.Address, r.Type, r.CustomTypeName = "pOther", vtCustom, "2 Byte Big Endian"
+                r.Value = "258"
+                same(table.concat(readBytes("pOther", 2, true), " "), "1 2")
+                same(r.Value, "258")
+                r.ShowAsSigned = true
+                r.Value = "-2"
+                same(table.concat(readBytes("pOther", 2, true), " "), "255 254")
+                same(r.Value, "-2")
+                r.CustomTypeName = "Float Big Endian"
+                r.Value = "1.5"
+                same(table.concat(readBytes("pOther", 4, true), " "), "63 192 0 0")
+                same(r.Value, "1.5")
+                r.destroy()
+                same(getCustomType("4 byte big endian").byteTableToValue({ 0, 0, 1, 2 }), 258)
             end)
             check("objects as numbers", function()
                 local list = createStringlist()

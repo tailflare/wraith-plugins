@@ -843,6 +843,7 @@ impl<'a> Importer<'a> {
                             kind,
                             length,
                             is_hex: entry.hex,
+                            is_big: records::is_big(entry),
                             depth,
                         });
                     }

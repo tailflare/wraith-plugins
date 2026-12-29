@@ -2,7 +2,9 @@
 
 const std = @import("std");
 const sdk = @import("wraith_sdk");
+const AddedCameras = @import("Added.zig");
 const Camera = @import("Camera.zig");
+const Pictures = @import("Pictures.zig");
 const CameraLook = @import("CameraLook.zig");
 const Engine = @import("Engine.zig");
 const Hud = @import("Hud.zig");
@@ -228,9 +230,8 @@ pub fn unfollow(s: *Scene) void {
     sdk.drop(&rounds);
 }
 
-/// After `unfollow`.
+/// After `unfollow`, and Camera's stopped.
 pub fn stop(s: *Scene) void {
-    Camera.stop();
     s.hooks.deinit(gpa);
     sdk.drop(&making);
     working = false;
@@ -709,6 +710,7 @@ const News = struct {
         if (n.views) {
             Camera.picks();
             CameraLook.prune();
+            AddedCameras.again();
         }
         Hud.gone(n.canvases_gone.items);
         Hud.found(n.canvases_new.items);
@@ -769,12 +771,13 @@ pub fn allCameras(a: std.mem.Allocator) error{OutOfMemory}![]Viewer {
     lock.lockUncancelable(io);
     defer lock.unlock(io);
     var out: std.ArrayList(Viewer) = .empty;
+    errdefer out.deinit(a);
     for (cameras.keys()) |id| {
         const x = attached.get(id) orelse continue;
         const node = nodes.get(x.object) orelse continue;
         try out.append(a, .{ .id = id, .camera = x.component, .entity = node.entity, .transform = node.transform, .transform_id = node.transform_id });
     }
-    return out.items;
+    return out.toOwnedSlice(a);
 }
 
 /// Every `RawImage` there is, and its Transform, in `a`.
@@ -782,12 +785,13 @@ pub fn allImages(a: std.mem.Allocator) error{OutOfMemory}![]Image {
     lock.lockUncancelable(io);
     defer lock.unlock(io);
     var out: std.ArrayList(Image) = .empty;
+    errdefer out.deinit(a);
     for (images.keys()) |id| {
         const x = attached.get(id) orelse continue;
         const node = nodes.get(x.object) orelse continue;
         try out.append(a, .{ .id = id, .image = x.component, .transform = node.transform });
     }
-    return out.items;
+    return out.toOwnedSlice(a);
 }
 
 pub const Image = struct { id: u64, image: Handle, transform: Handle };
@@ -841,11 +845,12 @@ pub fn allCanvases(a: std.mem.Allocator) error{OutOfMemory}![]Engine.Object {
     lock.lockUncancelable(io);
     defer lock.unlock(io);
     var out: std.ArrayList(Engine.Object) = .empty;
+    errdefer out.deinit(a);
     for (canvases.keys()) |id| {
         const x = attached.get(id) orelse continue;
         try out.append(a, .{ .id = id, .handle = x.component });
     }
-    return out.items;
+    return out.toOwnedSlice(a);
 }
 
 /// The canvas with this id, if it's known and the lock is free.
@@ -1102,7 +1107,7 @@ fn destroyedOne(i: usize, first: usize) Seen {
 fn seen(i: usize, first: usize, got: usize, gone: Seen) void {
     const site = sites.slice()[i / 2];
     const saw = site.saw;
-    if (saw == .enable and Camera.isTurning()) return;
+    if (Pictures.isMaking() or (saw == .enable and Camera.isTurning())) return;
     if ((saw == .view or saw == .enable) and !showsView(i, site.name.slice(), first)) return;
     defer wake();
     events_lock.lockUncancelable(io);

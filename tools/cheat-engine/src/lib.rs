@@ -119,6 +119,7 @@ fn row(row: &Row) -> ListRow {
             kind: kind(row.kind),
             length: row.length,
             hex: row.is_hex,
+            bigEndian: row.is_big,
             expanded: false,
             ..Default::default()
         },

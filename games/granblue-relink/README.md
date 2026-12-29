@@ -6,4 +6,4 @@ The [Wraith](https://wraith.io) plugin for Granblue Fantasy: Relink. It makes Wr
 
 ## Tweaks
 
-- **Don't fade characters:** they stay solid when the camera's close.
+- **Don't fade characters:** they stay solid when the camera's close. Also in Studio.

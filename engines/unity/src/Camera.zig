@@ -307,6 +307,13 @@ fn projectionOf(camera: Handle) ?Mat4f {
     return null;
 }
 
+/// By its lens again, as a copy has the other's, which may be set for its shape.
+pub fn resetProjection(at: *U.Camera) void {
+    (U.Camera.ResetProjectionMatrix_find() orelse return)(at);
+    const get = U.Camera.get_projectionMatrix_find() orelse return;
+    if (U.Camera.set_nonJitteredProjectionMatrix_find()) |set| set(at, get(at));
+}
+
 /// Only on the main thread.
 fn read(entity: W.EntityId, into: *W.Camera) bool {
     if (!Scene.isMain()) return false;
@@ -316,7 +323,7 @@ fn read(entity: W.EntityId, into: *W.Camera) bool {
 }
 
 /// As Unity has it now. Main thread.
-fn lensOf(id: u64, camera: Handle) ?W.Camera {
+pub fn lensOf(id: u64, camera: Handle) ?W.Camera {
     const at = camera.as(U.Camera);
     var into = std.mem.zeroes(W.Camera);
     into.view = (U.Camera.get_worldToCameraMatrix_find() orelse return null)(at).cast(f64);

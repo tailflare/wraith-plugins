@@ -114,13 +114,13 @@ local function open(o)
             fixed = style ~= bsSizeable and style ~= bsSizeToolWin and style ~= "bsSizeable" and style ~= "bsSizeToolWin",
             flush = true,
             open = true,
+            whileOpen = true,
         }, function(ui) build(o, ui) end, function() close(o) end)
         if not s.panel then return end
         shape(o)
         call_each(s.on_first_show, o)
     end
     s.panel:setOpen(true)
-    if not wraith:bar():isOpen() then wraith:bar():toggle() end
     fire(o, "OnShow", o)
 end
 

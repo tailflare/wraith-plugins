@@ -12,5 +12,5 @@ use Wraith;
 static nearFadeSet: u8;
 
 /// Characters stay solid when the camera's close.
-[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Tweak("Don't fade characters")]
+[Only(Kai | Kuro | Kuro2 | Sora1 | Sora2), Component(state), Tweak("Don't fade characters"), Label("Don't fade characters"), Icon("person-standing")]
 struct NoFade {}

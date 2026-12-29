@@ -26,6 +26,22 @@ local function add(t)
     return o
 end
 
+--- The ones that are always there. `number` and `kind` are as `records` has them.
+for name, t in pairs({
+    ["2 Byte Big Endian"] = { number = { 2, ">I2", ">i2" }, kind = { "u16", "i16" } },
+    ["4 Byte Big Endian"] = { number = { 4, ">I4", ">i4" }, kind = { "u32", "i32" } },
+    ["Float Big Endian"] = { number = { 4, ">f", ">f", true }, kind = { "f32" } },
+}) do
+    local size, format, _, is_float = table.unpack(t.number, 1, 4)
+    t.name, t.script, t.size, t.is_float = name, "", size, is_float == true
+    t.read = function(_, ...) return (format:unpack(string.char(...))) end
+    t.write = function(value)
+        if not is_float then value = define.kinds.int(value) & (1 << size * 8) - 1 end
+        return format:pack(value):byte(1, -1)
+    end
+    add(t)
+end
+
 --- What `name` is, or nil.
 function M.find(name)
     local o = all[name:lower()]

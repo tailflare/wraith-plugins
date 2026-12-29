@@ -16,4 +16,4 @@ On the camera, in Studio or the workbench:
 
 ## Tweaks
 
-- **Don't fade characters:** they stay solid when the camera's close. Not in Ys X.
+- **Don't fade characters:** they stay solid when the camera's close. Not in Ys X. Also in Studio.

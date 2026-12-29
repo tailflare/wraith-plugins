@@ -4,7 +4,7 @@ use Wraith;
 const plugin: Wraith.Plugin = {
     title: "Tokyo Xanadu",
     id: "wraith.tokyo-xanadu",
-    version: "0.0.2",
+    version: "0.0.3",
     summary: "Tweaks for Tokyo Xanadu eX+.",
     author: "Wraith",
     native: { x86: "wraith-tokyo-xanadu_x86.dll" },

@@ -196,7 +196,21 @@ comptime {
     W.entry.give(&unreal);
 }
 
+const tests = struct {
+    test "version from the build string" {
+        const a = std.testing.allocator;
+        const plain = (try versionAt(a, "UE4+Release-4.27-CL-0", 1)).?;
+        defer a.free(plain);
+        try std.testing.expectEqualStrings("UE 4.27", plain);
+        const wide = widen("UE5+Release-5.3");
+        const from_wide = (try versionAt(a, &wide, 2)).?;
+        defer a.free(from_wide);
+        try std.testing.expectEqualStrings("UE 5.3", from_wide);
+    }
+};
+
 test {
+    _ = tests;
     _ = Api;
     _ = Mem;
     _ = Loop;
@@ -223,15 +237,4 @@ test {
     _ = @import("names.zig");
     _ = @import("objects.zig");
     _ = Reflection;
-}
-
-test "version from the build string" {
-    const a = std.testing.allocator;
-    const plain = (try versionAt(a, "UE4+Release-4.27-CL-0", 1)).?;
-    defer a.free(plain);
-    try std.testing.expectEqualStrings("UE 4.27", plain);
-    const wide = widen("UE5+Release-5.3");
-    const from_wide = (try versionAt(a, &wide, 2)).?;
-    defer a.free(from_wide);
-    try std.testing.expectEqualStrings("UE 5.3", from_wide);
 }

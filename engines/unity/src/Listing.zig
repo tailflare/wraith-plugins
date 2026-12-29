@@ -638,7 +638,7 @@ pub fn onMain(ctx: anytype, comptime work: fn (@TypeOf(ctx)) void) W.PhaseError.
 pub fn whyNot(err: W.PhaseError.Error) []const u8 {
     return switch (err) {
         error.NoFrames => "Unity's main thread hasn't run yet",
-        error.CantMove => "it was asked on Unity's main thread",
+        error.Deadlock => "it was asked on Unity's main thread",
         error.Cancelled => "it was cancelled",
         error.Unexpected => "of an unknown error",
     };

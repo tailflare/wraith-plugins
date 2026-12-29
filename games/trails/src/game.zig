@@ -44,10 +44,17 @@ pub const Choices = struct {
 pub fn setChoices(given: W.Api, comptime Values: type, field: []const u8, comptime fill: *const fn (*Choices) error{OutOfMemory}!bool) void {
     var choices: Choices = .init();
     defer choices.deinit();
-    while (true) {
-        given.tasks().toPhase(W.Update, .after) catch return;
-        if (fill(&choices) catch return given.log().write(.err, "out of memory for the list of " ++ @typeName(Values))) break;
+    const Filling = struct {
+        choices: *Choices,
+        is_done: error{OutOfMemory}!bool = false,
+
+        fn run(f: *@This()) void {
+            f.is_done = fill(f.choices);
+        }
+    };
+    var filling: Filling = .{ .choices = &choices };
+    while (!(filling.is_done catch return given.log().write(.err, "out of memory for the list of " ++ @typeName(Values)))) {
+        given.tasks().within(W.Update, .after, .init(&filling, Filling.run)) catch return;
     }
-    given.tasks().toWorker() catch return;
     given.tweaks().of(Values).setChoices(field, choices.all.items);
 }

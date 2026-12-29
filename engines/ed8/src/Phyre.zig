@@ -103,57 +103,63 @@ fn at(file: []const u8, offset: usize) Error!u32 {
     return std.mem.readInt(u32, file[offset..][0..4], .little);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// A file with a texture whose object is `object`.
-fn made(a: std.mem.Allocator, object: []const u8, names: []const u8, pixels: usize) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    try out.appendNTimes(a, 0, 84);
-    @memcpy(out.items[0..4], "RYHP");
-    for ([_][2]u32{ .{ 4, 84 }, .{ 8, 3 }, .{ 0x10, 2 }, .{ 0x34, @intCast(names.len) } }) |x| std.mem.writeInt(u32, out.items[x[0]..][0..4], x[1], .little);
-    try out.appendSlice(a, "abc");
-    for ([_]u32{ 5, @intCast(object.len) }) |size| {
-        const from = out.items.len;
-        try out.appendNTimes(a, 0, list_size);
-        std.mem.writeInt(u32, out.items[from + 8 ..][0..4], size, .little);
+    /// A file with a texture whose object is `object`.
+    fn made(a: std.mem.Allocator, object: []const u8, names: []const u8, pixels: usize) ![]u8 {
+        var out: std.ArrayList(u8) = .empty;
+        try out.appendNTimes(a, 0, 84);
+        @memcpy(out.items[0..4], "RYHP");
+        for ([_][2]u32{ .{ 4, 84 }, .{ 8, 3 }, .{ 0x10, 2 }, .{ 0x34, @intCast(names.len) } }) |x| std.mem.writeInt(u32, out.items[x[0]..][0..4], x[1], .little);
+        try out.appendSlice(a, "abc");
+        for ([_]u32{ 5, @intCast(object.len) }) |size| {
+            const from = out.items.len;
+            try out.appendNTimes(a, 0, list_size);
+            std.mem.writeInt(u32, out.items[from + 8 ..][0..4], size, .little);
+        }
+        try out.appendSlice(a, "other");
+        try out.appendSlice(a, object);
+        try out.appendSlice(a, names);
+        try out.appendNTimes(a, 9, 37);
+        for (0..pixels) |i| try out.append(a, @truncate(i));
+        return out.items;
     }
-    try out.appendSlice(a, "other");
-    try out.appendSlice(a, object);
-    try out.appendSlice(a, names);
-    try out.appendNTimes(a, 9, 37);
-    for (0..pixels) |i| try out.append(a, @truncate(i));
-    return out.items;
-}
 
-fn put(object: []u8, values: []const [2]u32) void {
-    @memset(object, 0);
-    for (values) |x| std.mem.writeInt(u32, object[x[0]..][0..4], x[1], .little);
-}
+    fn put(object: []u8, values: []const [2]u32) void {
+        @memset(object, 0);
+        for (values) |x| std.mem.writeInt(u32, object[x[0]..][0..4], x[1], .little);
+    }
 
-test Phyre {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var unknown: []const u8 = "";
-    // Cold Steel II's
-    var whole: [116]u8 = undefined;
-    put(&whole, &.{ .{ 0xC, 3 }, .{ 0x1C, 8 }, .{ 0x20, 4 } });
-    const old = (try read(try made(a, &whole, "PTexture2D\x00DXT1\x00", 16 + 8 * 3), &unknown)).?;
-    try testing.expectEqual(.{ Format.DXT1, 8, 4, 4, 1, 40 }, .{ old.format, old.width, old.height, old.levels, old.sides, old.pixels.len });
-    try testing.expectEqual(0, old.pixels[0]);
-    // Later ones'
-    var values: [22]u8 = undefined;
-    put(&values, &.{ .{ 2, 1 }, .{ 14, 2 }, .{ 18, 2 } });
-    const new = try made(a, &values, "PTexture2D\x00RGBA8\x00", 20);
-    try testing.expectEqual(20, (try read(new, &unknown)).?.pixels.len);
-    try testing.expectError(error.Unreadable, read(new[0 .. new.len - 60], &unknown));
-    // A cube has one size
-    var cube: [18]u8 = undefined;
-    put(&cube, &.{ .{ 2, 1 }, .{ 14, 4 } });
-    const sides = (try read(try made(a, &cube, "PTextureCubeMap\x00BC7\x00", 6 * 32), &unknown)).?;
-    try testing.expectEqual(.{ 6, 4, 4 }, .{ sides.sides, sides.width, sides.height });
-    try testing.expectEqual(6 * 32, sides.pixels.len);
-    try testing.expectEqual(null, try read(try made(a, &values, "PTexture2D\x00Other\x00", 20), &unknown));
-    try testing.expectEqualStrings("Other", unknown);
-    try testing.expectError(error.Unreadable, read("something else", &unknown));
+    test Phyre {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var unknown: []const u8 = "";
+        // Cold Steel II's
+        var whole: [116]u8 = undefined;
+        put(&whole, &.{ .{ 0xC, 3 }, .{ 0x1C, 8 }, .{ 0x20, 4 } });
+        const old = (try read(try made(a, &whole, "PTexture2D\x00DXT1\x00", 16 + 8 * 3), &unknown)).?;
+        try testing.expectEqual(.{ Format.DXT1, 8, 4, 4, 1, 40 }, .{ old.format, old.width, old.height, old.levels, old.sides, old.pixels.len });
+        try testing.expectEqual(0, old.pixels[0]);
+        // Later ones'
+        var values: [22]u8 = undefined;
+        put(&values, &.{ .{ 2, 1 }, .{ 14, 2 }, .{ 18, 2 } });
+        const new = try made(a, &values, "PTexture2D\x00RGBA8\x00", 20);
+        try testing.expectEqual(20, (try read(new, &unknown)).?.pixels.len);
+        try testing.expectError(error.Unreadable, read(new[0 .. new.len - 60], &unknown));
+        // A cube has one size
+        var cube: [18]u8 = undefined;
+        put(&cube, &.{ .{ 2, 1 }, .{ 14, 4 } });
+        const sides = (try read(try made(a, &cube, "PTextureCubeMap\x00BC7\x00", 6 * 32), &unknown)).?;
+        try testing.expectEqual(.{ 6, 4, 4 }, .{ sides.sides, sides.width, sides.height });
+        try testing.expectEqual(6 * 32, sides.pixels.len);
+        try testing.expectEqual(null, try read(try made(a, &values, "PTexture2D\x00Other\x00", 20), &unknown));
+        try testing.expectEqualStrings("Other", unknown);
+        try testing.expectError(error.Unreadable, read("something else", &unknown));
+    }
+};
+
+test {
+    _ = tests;
 }

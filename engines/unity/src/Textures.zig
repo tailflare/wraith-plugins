@@ -496,8 +496,14 @@ fn vulkanFormat(format: i64) u32 {
     };
 }
 
-test "Unity's graphics formats are Vulkan's" {
-    try std.testing.expectEqual(@as(u32, 37), vulkanFormat(8));
-    try std.testing.expectEqual(@as(u32, 146), vulkanFormat(108));
-    try std.testing.expectEqual(@as(u32, 0), vulkanFormat(3));
+const tests = struct {
+    test "Unity's graphics formats are Vulkan's" {
+        try std.testing.expectEqual(@as(u32, 37), vulkanFormat(8));
+        try std.testing.expectEqual(@as(u32, 146), vulkanFormat(108));
+        try std.testing.expectEqual(@as(u32, 0), vulkanFormat(3));
+    }
+};
+
+test {
+    _ = tests;
 }

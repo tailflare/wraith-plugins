@@ -70,13 +70,19 @@ fn between(low: u7, high: u7) u32 {
     return (43 * wide(low) + 21 * wide(high) + 32) >> 6;
 }
 
-test bc3 {
-    try std.testing.expectEqual([size]u8{ 9, 9, 0, 0, 0, 0, 0, 0, 0x1F, 0xF8, 0x1F, 0xF8, 0, 0, 0, 0 }, bc3(.{ 255, 0, 255, 9 }));
-}
-
-test endsOf {
-    for (0..256) |v| {
-        const ends = endsOf(@intCast(v));
-        try std.testing.expectEqual(v, between(ends[0], ends[1]));
+const tests = struct {
+    test bc3 {
+        try std.testing.expectEqual([size]u8{ 9, 9, 0, 0, 0, 0, 0, 0, 0x1F, 0xF8, 0x1F, 0xF8, 0, 0, 0, 0 }, bc3(.{ 255, 0, 255, 9 }));
     }
+
+    test endsOf {
+        for (0..256) |v| {
+            const ends = endsOf(@intCast(v));
+            try std.testing.expectEqual(v, between(ends[0], ends[1]));
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -27,15 +27,21 @@ fn wordAt(bytes: []const u8, at: usize) ?u32 {
     return std.mem.readInt(u32, bytes[at..][0..4], .little);
 }
 
-test textureIn {
-    var bytes: [0x68]u8 = @splat(0);
-    @memcpy(bytes[0..4], "WTB\x00");
-    for ([_][2]u32{ .{ 4, 3 }, .{ 8, 1 }, .{ 0x0C, 0x20 }, .{ 0x10, 0x40 }, .{ 0x20, 0x60 }, .{ 0x40, 4 } }) |word| std.mem.writeInt(u32, bytes[word[0]..][0..4], word[1], .little);
-    @memcpy(bytes[0x60..0x64], "DDS ");
-    try std.testing.expectEqualStrings("DDS ", textureIn(&bytes).?);
-    // Truncated, with no texture in it
-    try std.testing.expectEqual(null, textureIn(bytes[0..0x62]));
-    try std.testing.expectEqual(null, textureIn(bytes[0..0x30]));
-    bytes[8] = 0;
-    try std.testing.expectEqual(null, textureIn(&bytes));
+const tests = struct {
+    test textureIn {
+        var bytes: [0x68]u8 = @splat(0);
+        @memcpy(bytes[0..4], "WTB\x00");
+        for ([_][2]u32{ .{ 4, 3 }, .{ 8, 1 }, .{ 0x0C, 0x20 }, .{ 0x10, 0x40 }, .{ 0x20, 0x60 }, .{ 0x40, 4 } }) |word| std.mem.writeInt(u32, bytes[word[0]..][0..4], word[1], .little);
+        @memcpy(bytes[0x60..0x64], "DDS ");
+        try std.testing.expectEqualStrings("DDS ", textureIn(&bytes).?);
+        // Truncated, with no texture in it
+        try std.testing.expectEqual(null, textureIn(bytes[0..0x62]));
+        try std.testing.expectEqual(null, textureIn(bytes[0..0x30]));
+        bytes[8] = 0;
+        try std.testing.expectEqual(null, textureIn(&bytes));
+    }
+};
+
+test {
+    _ = tests;
 }

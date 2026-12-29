@@ -249,11 +249,6 @@ fn isReadable(text: []const u8) bool {
     return true;
 }
 
-test isReadable {
-    try std.testing.expect(isReadable("Agnès (Goddess)"));
-    try std.testing.expect(!isReadable("秘書"));
-}
-
 /// Whose model it is, like `chr0122` for `chr0122_c10`.
 fn baseOf(model: []const u8) []const u8 {
     return model[0 .. std.mem.findScalar(u8, model, '_') orelse return model];
@@ -265,32 +260,43 @@ fn isOther(model: []const u8, base: []const u8) bool {
     return model.len == base.len or model[base.len] == '_';
 }
 
-test isOther {
-    try std.testing.expect(isOther("chr0122", baseOf("chr0122_c10")));
-    try std.testing.expect(isOther("chr0000_c08", baseOf("chr0000")));
-    try std.testing.expect(isOther("chr5101_c97", baseOf("chr5101")));
-    try std.testing.expect(!isOther("chr0123", baseOf("chr0122")));
-}
-
 fn inBrackets(text: []const u8) ?[]const u8 {
     const all = std.mem.trimEnd(u8, text, " ");
     const at = std.mem.findScalar(u8, all, '(') orelse return null;
     return if (all[all.len - 1] == ')' and all.len > at + 2) all[at + 1 .. all.len - 1] else null;
 }
 
-test inBrackets {
-    try std.testing.expectEqualStrings("Remnant Outfit, Hood Up", inBrackets("Ixs (Remnant Outfit, Hood Up)").?);
-    try std.testing.expectEqual(null, inBrackets("Ixs the Glinting Bullet"));
-    try std.testing.expectEqual(null, inBrackets("Ixs ()"));
-}
+const tests = struct {
+    test isReadable {
+        try std.testing.expect(isReadable("Agnès (Goddess)"));
+        try std.testing.expect(!isReadable("秘書"));
+    }
 
-test nameIn {
-    try std.testing.expectEqualStrings("Hot Spring", nameIn("Estelle - Hot Spring", "Estelle"));
-    try std.testing.expectEqualStrings("Azure Knight", nameIn("Kloe - Azure Knight  ", "Kloe"));
-    try std.testing.expectEqualStrings("NEO Bracer Outfit", nameIn("NEO Bracer Outfit", "Estelle"));
-    try std.testing.expectEqualStrings("Old Outfit", nameIn("Van's Old Outfit", "Van"));
-    try std.testing.expectEqualStrings("Towel", nameIn("Agnès' Towel", "Agnès"));
-    try std.testing.expectEqualStrings("Wedding Dress", nameIn("◆Elaine's Wedding Dress", "Elaine"));
-    try std.testing.expectEqualStrings("Van Samue Attire", nameIn("Van Samue Attire", "Van"));
-    try std.testing.expectEqualStrings("Kloe -", nameIn("Kloe - ", "Kloe"));
+    test isOther {
+        try std.testing.expect(isOther("chr0122", baseOf("chr0122_c10")));
+        try std.testing.expect(isOther("chr0000_c08", baseOf("chr0000")));
+        try std.testing.expect(isOther("chr5101_c97", baseOf("chr5101")));
+        try std.testing.expect(!isOther("chr0123", baseOf("chr0122")));
+    }
+
+    test inBrackets {
+        try std.testing.expectEqualStrings("Remnant Outfit, Hood Up", inBrackets("Ixs (Remnant Outfit, Hood Up)").?);
+        try std.testing.expectEqual(null, inBrackets("Ixs the Glinting Bullet"));
+        try std.testing.expectEqual(null, inBrackets("Ixs ()"));
+    }
+
+    test nameIn {
+        try std.testing.expectEqualStrings("Hot Spring", nameIn("Estelle - Hot Spring", "Estelle"));
+        try std.testing.expectEqualStrings("Azure Knight", nameIn("Kloe - Azure Knight  ", "Kloe"));
+        try std.testing.expectEqualStrings("NEO Bracer Outfit", nameIn("NEO Bracer Outfit", "Estelle"));
+        try std.testing.expectEqualStrings("Old Outfit", nameIn("Van's Old Outfit", "Van"));
+        try std.testing.expectEqualStrings("Towel", nameIn("Agnès' Towel", "Agnès"));
+        try std.testing.expectEqualStrings("Wedding Dress", nameIn("◆Elaine's Wedding Dress", "Elaine"));
+        try std.testing.expectEqualStrings("Van Samue Attire", nameIn("Van Samue Attire", "Van"));
+        try std.testing.expectEqualStrings("Kloe -", nameIn("Kloe - ", "Kloe"));
+    }
+};
+
+test {
+    _ = tests;
 }

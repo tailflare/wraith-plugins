@@ -40,20 +40,26 @@ pub fn Saved(comptime T: type, comptime names: []const []const u8) type {
     };
 }
 
-test placeOf {
-    const place: W.Transform = .{ .position = .init(1, 2, 3), .rotation = .fromAxisAngle(.init(0, 1, 0), 0.7), .scale = .init(2, 2, 2) };
-    const same = placeOf(matrixOf(place));
-    try std.testing.expect(same.position.approxEql(place.position, 1e-9) and same.scale.approxEql(place.scale, 1e-9) and matrixOf(same).approxEql(matrixOf(place), 1e-9));
-}
+const tests = struct {
+    test placeOf {
+        const place: W.Transform = .{ .position = .init(1, 2, 3), .rotation = .fromAxisAngle(.init(0, 1, 0), 0.7), .scale = .init(2, 2, 2) };
+        const same = placeOf(matrixOf(place));
+        try std.testing.expect(same.position.approxEql(place.position, 1e-9) and same.scale.approxEql(place.scale, 1e-9) and matrixOf(same).approxEql(matrixOf(place), 1e-9));
+    }
 
-test Saved {
-    const T = struct { a: f32, b: f32, c: f32 };
-    var x: T = .{ .a = 1, .b = 2, .c = 3 };
-    var saved: Saved(T, &.{ "a", "b" }) = .init(&x);
-    x = .{ .a = 5, .b = 6, .c = 7 };
-    saved.now = x;
-    // The game's changed this one since
-    x.b = 9;
-    saved.putBack();
-    try std.testing.expectEqual(T{ .a = 1, .b = 9, .c = 7 }, x);
+    test Saved {
+        const T = struct { a: f32, b: f32, c: f32 };
+        var x: T = .{ .a = 1, .b = 2, .c = 3 };
+        var saved: Saved(T, &.{ "a", "b" }) = .init(&x);
+        x = .{ .a = 5, .b = 6, .c = 7 };
+        saved.now = x;
+        // The game's changed this one since
+        x.b = 9;
+        saved.putBack();
+        try std.testing.expectEqual(T{ .a = 1, .b = 9, .c = 7 }, x);
+    }
+};
+
+test {
+    _ = tests;
 }

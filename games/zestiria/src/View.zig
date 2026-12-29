@@ -1,6 +1,4 @@
 //! How much the game's cameras see: a wider view as you play, and the right shape on screens that aren't 16:9.
-
-const std = @import("std");
 const wraith = @import("wraith");
 const skry = @import("skry").skry;
 const state = @import("state.zig");
@@ -78,16 +76,24 @@ fn shaped(aspect: f32, width: u32, height: u32) f32 {
     return @as(f32, @floatFromInt(width)) / @as(f32, @floatFromInt(height));
 }
 
-test "a view's widened, but never inside out" {
-    try std.testing.expectApproxEqAbs(1.2, widened(0.8, 150), 0.0001);
-    try std.testing.expectApproxEqAbs(0.4, widened(0.5, 80), 0.0001);
-    try std.testing.expectEqual(0.8, widened(0.8, 100));
-    try std.testing.expectEqual(widest, widened(2, 160));
-    try std.testing.expectEqual(3, widened(3, 160));
-}
+const tests = struct {
+    const std = @import("std");
 
-test "only a 16:9 camera takes the screen's shape" {
-    try std.testing.expectApproxEqAbs(21.0 / 9.0, shaped(1.7778, 2100, 900), 0.0001);
-    try std.testing.expectEqual(1, shaped(1, 2100, 900));
-    try std.testing.expectEqual(1.7778, shaped(1.7778, 0, 0));
+    test "a view's widened, but never inside out" {
+        try std.testing.expectApproxEqAbs(1.2, widened(0.8, 150), 0.0001);
+        try std.testing.expectApproxEqAbs(0.4, widened(0.5, 80), 0.0001);
+        try std.testing.expectEqual(0.8, widened(0.8, 100));
+        try std.testing.expectEqual(widest, widened(2, 160));
+        try std.testing.expectEqual(3, widened(3, 160));
+    }
+
+    test "only a 16:9 camera takes the screen's shape" {
+        try std.testing.expectApproxEqAbs(21.0 / 9.0, shaped(1.7778, 2100, 900), 0.0001);
+        try std.testing.expectEqual(1, shaped(1, 2100, 900));
+        try std.testing.expectEqual(1.7778, shaped(1.7778, 0, 0));
+    }
+};
+
+test {
+    _ = tests;
 }

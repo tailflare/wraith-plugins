@@ -82,25 +82,31 @@ pub fn unpackLzss(from: []const u8, into: []u8) error{Unreadable}!void {
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test unpackLzss {
-    // "ab", then 5 from 2 back, then the marker itself
-    const from = "\x08\x00\x00\x00\x15\x00\x00\x00\x01\x00\x00\x00" ++ "ab" ++ "\x01\x03\x05" ++ "\x01\x01";
-    var into: [8]u8 = undefined;
-    try unpackLzss(from, &into);
-    try testing.expectEqualStrings("abababa\x01", &into);
-    try testing.expectError(error.Unreadable, unpackLzss(from[0 .. from.len - 1], &into));
-    // Further back than there is
-    try testing.expectError(error.Unreadable, unpackLzss("\x08\x00\x00\x00\x15\x00\x00\x00\x01\x00\x00\x00" ++ "a\x01\x09\x05", &into));
-    var small: [4]u8 = undefined;
-    try testing.expectError(error.Unreadable, unpackLzss(from, &small));
-}
+    test unpackLzss {
+        // "ab", then 5 from 2 back, then the marker itself
+        const from = "\x08\x00\x00\x00\x15\x00\x00\x00\x01\x00\x00\x00" ++ "ab" ++ "\x01\x03\x05" ++ "\x01\x01";
+        var into: [8]u8 = undefined;
+        try unpackLzss(from, &into);
+        try testing.expectEqualStrings("abababa\x01", &into);
+        try testing.expectError(error.Unreadable, unpackLzss(from[0 .. from.len - 1], &into));
+        // Further back than there is
+        try testing.expectError(error.Unreadable, unpackLzss("\x08\x00\x00\x00\x15\x00\x00\x00\x01\x00\x00\x00" ++ "a\x01\x09\x05", &into));
+        var small: [4]u8 = undefined;
+        try testing.expectError(error.Unreadable, unpackLzss(from, &small));
+    }
 
-test entryAt {
-    var bytes: [entry_size]u8 = undefined;
-    writeEntry(&bytes, .{ .name = "a.dds.phyre", .size = 5, .packed_size = 4, .start = 88, .compression = .lz4 });
-    const e = entryAt(&bytes);
-    try testing.expectEqualStrings("a.dds.phyre", e.name);
-    try testing.expectEqual(.{ 5, 4, 88, Compression.lz4 }, .{ e.size, e.packed_size, e.start, e.compression });
+    test entryAt {
+        var bytes: [entry_size]u8 = undefined;
+        writeEntry(&bytes, .{ .name = "a.dds.phyre", .size = 5, .packed_size = 4, .start = 88, .compression = .lz4 });
+        const e = entryAt(&bytes);
+        try testing.expectEqualStrings("a.dds.phyre", e.name);
+        try testing.expectEqual(.{ 5, 4, 88, Compression.lz4 }, .{ e.size, e.packed_size, e.start, e.compression });
+    }
+};
+
+test {
+    _ = tests;
 }

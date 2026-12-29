@@ -1,6 +1,4 @@
 //! Sharper shadows and effects: what the game draws them into is made bigger. The game works out the rest from its size.
-
-const std = @import("std");
 const wraith = @import("wraith");
 const Z = @import("zestiria").Zestiria;
 const W = wraith.Wraith;
@@ -134,23 +132,31 @@ fn volatileOf(at: anytype) *volatile @typeInfo(@TypeOf(at)).pointer.child {
     return @constCast(at);
 }
 
-test "only shadows and effects change size" {
-    const testing = std.testing;
-    const screen: Size = .{ .width = 3840, .height = 2160 };
-    const r: Rendering = .{ .character = 512, .scene = 4096, .effects = 2 };
-    const call = struct {
-        fn of(width: u32, height: u32, flags: u32) Call {
-            return .{ .returns_to = 0, .target = 0, .width = width, .height = height, .flags = flags };
-        }
-    }.of;
-    try testing.expectEqual(Size{ .width = 512, .height = 512 }, r.sizeOf(call(64, 64, 0x20), screen).?);
-    try testing.expectEqual(Size{ .width = 512, .height = 512 }, r.sizeOf(call(128, 128, 0x420), screen).?);
-    try testing.expectEqual(Size{ .width = 4096, .height = 4096 }, r.sizeOf(call(2048, 2048, 0x1041), screen).?);
-    try testing.expectEqual(Size{ .width = 1920, .height = 1080 }, r.sizeOf(call(512, 256, 0x1020), screen).?);
-    // The blur's own copies of a shadow
-    try testing.expectEqual(null, r.sizeOf(call(128, 128, 0x1020), screen));
-    try testing.expectEqual(null, r.sizeOf(call(3840, 2160, 0x30), screen));
-    const off: Rendering = .{};
-    try testing.expectEqual(null, off.sizeOf(call(64, 64, 0x20), screen));
-    try testing.expectEqual(null, off.sizeOf(call(512, 256, 0x1020), screen));
+const tests = struct {
+    const std = @import("std");
+
+    test "only shadows and effects change size" {
+        const testing = std.testing;
+        const screen: Size = .{ .width = 3840, .height = 2160 };
+        const r: Rendering = .{ .character = 512, .scene = 4096, .effects = 2 };
+        const call = struct {
+            fn of(width: u32, height: u32, flags: u32) Call {
+                return .{ .returns_to = 0, .target = 0, .width = width, .height = height, .flags = flags };
+            }
+        }.of;
+        try testing.expectEqual(Size{ .width = 512, .height = 512 }, r.sizeOf(call(64, 64, 0x20), screen).?);
+        try testing.expectEqual(Size{ .width = 512, .height = 512 }, r.sizeOf(call(128, 128, 0x420), screen).?);
+        try testing.expectEqual(Size{ .width = 4096, .height = 4096 }, r.sizeOf(call(2048, 2048, 0x1041), screen).?);
+        try testing.expectEqual(Size{ .width = 1920, .height = 1080 }, r.sizeOf(call(512, 256, 0x1020), screen).?);
+        // The blur's own copies of a shadow
+        try testing.expectEqual(null, r.sizeOf(call(128, 128, 0x1020), screen));
+        try testing.expectEqual(null, r.sizeOf(call(3840, 2160, 0x30), screen));
+        const off: Rendering = .{};
+        try testing.expectEqual(null, off.sizeOf(call(64, 64, 0x20), screen));
+        try testing.expectEqual(null, off.sizeOf(call(512, 256, 0x1020), screen));
+    }
+};
+
+test {
+    _ = tests;
 }

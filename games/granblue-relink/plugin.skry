@@ -4,7 +4,7 @@ use Wraith;
 const plugin: Wraith.Plugin = {
     title: "Granblue Relink",
     id: "wraith.granblue-relink",
-    version: "0.0.11",
+    version: "0.0.12",
     summary: "Granblue Fantasy: Relink.",
     author: "Wraith",
     native: { x64: "wraith-granblue_relink_x64.dll" },

@@ -257,78 +257,84 @@ fn nameEach(a: std.mem.Allocator, bones: []Shape.Bone) error{OutOfMemory}!void {
     }
 }
 
-test nameEach {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    var bones = [_]Shape.Bone{ .{ .name = "Hips", .parent = null }, .{ .name = "", .parent = 0 }, .{ .name = "Hips", .parent = 0 } };
-    try nameEach(arena.allocator(), &bones);
-    try std.testing.expectEqualStrings("Hips", bones[0].name);
-    try std.testing.expectEqualStrings("#1", bones[1].name);
-    try std.testing.expectEqualStrings("Hips#2", bones[2].name);
-}
+const tests = struct {
+    test nameEach {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        var bones = [_]Shape.Bone{ .{ .name = "Hips", .parent = null }, .{ .name = "", .parent = 0 }, .{ .name = "Hips", .parent = 0 } };
+        try nameEach(arena.allocator(), &bones);
+        try std.testing.expectEqualStrings("Hips", bones[0].name);
+        try std.testing.expectEqualStrings("#1", bones[1].name);
+        try std.testing.expectEqualStrings("Hips#2", bones[2].name);
+    }
 
-test learn {
-    const tag = F.FalcomEd8.here[0];
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const Joints = struct {
-        names: [3]?*u8,
-        parents: [3]i32,
-        locals: [3]Mat4f = @splat(.identity),
-        skeleton: Ed8.Skeleton = .{},
-        skin: Skin = .{},
+    test learn {
+        const tag = F.FalcomEd8.here[0];
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const Joints = struct {
+            names: [3]?*u8,
+            parents: [3]i32,
+            locals: [3]Mat4f = @splat(.identity),
+            skeleton: Ed8.Skeleton = .{},
+            skin: Skin = .{},
 
-        fn join(x: *@This(), n: u32, world: *u8) void {
-            // Its top bit's a flag
-            x.skeleton = .{ .jointCount = n | 0x8000_0000, .names = @ptrCast(&x.names), .parents = @ptrCast(&x.parents) };
-            x.skin = .{ .skeleton = &x.skeleton, .world = world, .locals = @ptrCast(&x.locals) };
-        }
-    };
-    const T = struct {
-        fn text(comptime s: [:0]const u8) ?*u8 {
-            const Text = struct {
-                var bytes: [s.len + 1]u8 align(2) = s[0 .. s.len + 1].*;
-            };
-            return &Text.bytes[0];
-        }
-    };
-    var world: u8 = 0;
-    var mesh: Node = .{ .world = &world, .local = .translation(.init(0, 1, 0)) };
-    var root: Node = .{ .child = &mesh, .local = .translation(.init(5, 0, 0)) };
-    mesh.parent = &root;
-    var face: Joints = .{ .names = .{ T.text("Head"), T.text("Jaw"), null }, .parents = .{ -1, 0, 0 } };
-    var body: Joints = .{ .names = .{ T.text("Hips"), T.text("Spine"), T.text("Head") }, .parents = .{ -1, 0, 1 } };
-    face.join(2, &world);
-    body.join(3, &world);
-    var skins = [_]?*Skin{ &face.skin, null, &body.skin };
-    var sword: Node = .{};
-    var hand: AttachPoint = .{ .skin = &face.skin, .joint = 0, .target = &sword };
-    var points = [_]?*AttachPoint{&hand};
-    var model: Ed8.Model(tag) = .{ .root = &root, .skins = @ptrCast(&skins), .skinCount = 3, .points = @ptrCast(&points), .pointCount = 1 };
+            fn join(x: *@This(), n: u32, world: *u8) void {
+                // Its top bit's a flag
+                x.skeleton = .{ .jointCount = n | 0x8000_0000, .names = @ptrCast(&x.names), .parents = @ptrCast(&x.parents) };
+                x.skin = .{ .skeleton = &x.skeleton, .world = world, .locals = @ptrCast(&x.locals) };
+            }
+        };
+        const T = struct {
+            fn text(comptime s: [:0]const u8) ?*u8 {
+                const Text = struct {
+                    var bytes: [s.len + 1]u8 align(2) = s[0 .. s.len + 1].*;
+                };
+                return &Text.bytes[0];
+            }
+        };
+        var world: u8 = 0;
+        var mesh: Node = .{ .world = &world, .local = .translation(.init(0, 1, 0)) };
+        var root: Node = .{ .child = &mesh, .local = .translation(.init(5, 0, 0)) };
+        mesh.parent = &root;
+        var face: Joints = .{ .names = .{ T.text("Head"), T.text("Jaw"), null }, .parents = .{ -1, 0, 0 } };
+        var body: Joints = .{ .names = .{ T.text("Hips"), T.text("Spine"), T.text("Head") }, .parents = .{ -1, 0, 1 } };
+        face.join(2, &world);
+        body.join(3, &world);
+        var skins = [_]?*Skin{ &face.skin, null, &body.skin };
+        var sword: Node = .{};
+        var hand: AttachPoint = .{ .skin = &face.skin, .joint = 0, .target = &sword };
+        var points = [_]?*AttachPoint{&hand};
+        var model: Ed8.Model(tag) = .{ .root = &root, .skins = @ptrCast(&skins), .skinCount = 3, .points = @ptrCast(&points), .pointCount = 1 };
 
-    const shape = try learn(tag, arena.allocator(), &model);
-    try std.testing.expectEqual(@as(usize, 2), shape.meshes.len);
-    try std.testing.expect(shape.meshes[0].skin == &body.skin);
-    try std.testing.expectEqualStrings("Head", shape.bones[2].name);
-    try std.testing.expectEqual(@as(?u32, 1), shape.bones[2].parent);
-    // The face's head goes with the body's, and nothing there has its jaw
-    try std.testing.expectEqualSlices(?u32, &.{ 2, null }, shape.meshes[1].follows);
-    try std.testing.expectEqual(@as(?usize, 2), shape.boneOf(&hand));
-    try std.testing.expect(owns(&root, &mesh) and !owns(&root, &sword));
-    try std.testing.expect(shape.meshes[0].place().getTranslation().approxEql(.init(5, 1, 0), 1e-6));
-    const mark = markOf(tag, &model);
-    skins[1] = &face.skin;
-    try std.testing.expect(mark != markOf(tag, &model));
+        const shape = try learn(tag, arena.allocator(), &model);
+        try std.testing.expectEqual(@as(usize, 2), shape.meshes.len);
+        try std.testing.expect(shape.meshes[0].skin == &body.skin);
+        try std.testing.expectEqualStrings("Head", shape.bones[2].name);
+        try std.testing.expectEqual(@as(?u32, 1), shape.bones[2].parent);
+        // The face's head goes with the body's, and nothing there has its jaw
+        try std.testing.expectEqualSlices(?u32, &.{ 2, null }, shape.meshes[1].follows);
+        try std.testing.expectEqual(@as(?usize, 2), shape.boneOf(&hand));
+        try std.testing.expect(owns(&root, &mesh) and !owns(&root, &sword));
+        try std.testing.expect(shape.meshes[0].place().getTranslation().approxEql(.init(5, 1, 0), 1e-6));
+        const mark = markOf(tag, &model);
+        skins[1] = &face.skin;
+        try std.testing.expect(mark != markOf(tag, &model));
 
-    // Without skins, its nodes are its bones, but for those nothing uses
-    model.skins = null;
-    var light: Node = .{ .parent = &root };
-    var grip: Node = .{ .parent = &root, .sibling = &light };
-    var group: Node = .{ .parent = &root, .child = &mesh, .sibling = &grip };
-    mesh.parent = &group;
-    root.child = &group;
-    hand = .{ .node = &grip };
-    const plain = try learn(tag, arena.allocator(), &model);
-    try std.testing.expectEqualSlices(*Node, &.{ &root, &group, &mesh, &grip }, plain.nodes);
-    try std.testing.expect(plain.bones[2].parent.? == 1 and plain.bones[3].parent.? == 0);
+        // Without skins, its nodes are its bones, but for those nothing uses
+        model.skins = null;
+        var light: Node = .{ .parent = &root };
+        var grip: Node = .{ .parent = &root, .sibling = &light };
+        var group: Node = .{ .parent = &root, .child = &mesh, .sibling = &grip };
+        mesh.parent = &group;
+        root.child = &group;
+        hand = .{ .node = &grip };
+        const plain = try learn(tag, arena.allocator(), &model);
+        try std.testing.expectEqualSlices(*Node, &.{ &root, &group, &mesh, &grip }, plain.nodes);
+        try std.testing.expect(plain.bones[2].parent.? == 1 and plain.bones[3].parent.? == 0);
+    }
+};
+
+test {
+    _ = tests;
 }

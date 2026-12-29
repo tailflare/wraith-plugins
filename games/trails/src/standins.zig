@@ -316,45 +316,51 @@ fn estelles(name: []const u8, buffer: *[16]u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buffer, "{s}{s}", .{ name[0 .. name.len - rest.len], estelle }, 0) catch unreachable;
 }
 
-test estelles {
-    var buffer: [16]u8 = undefined;
-    try std.testing.expectEqualStrings("st_c5000", estelles("st_c0100", &buffer).?);
-    try std.testing.expectEqualStrings("avfc5000", estelles("avfe0010", &buffer).?);
-    try std.testing.expectEqual(null, estelles("st_c5000", &buffer));
-    try std.testing.expectEqual(null, estelles("st_menu", &buffer));
-    try std.testing.expectEqual(null, estelles("bg_c0100", &buffer));
-}
-
-test Plainer {
-    var p: Plainer = .of(@ptrCast(@constCast("st_c0604_c02_4k")));
-    try std.testing.expectEqualStrings("st_c0604_c02", std.mem.span(@as([*:0]const u8, @ptrCast(p.next().?))));
-    try std.testing.expectEqualStrings("st_c0604", std.mem.span(@as([*:0]const u8, @ptrCast(p.next().?))));
-    try std.testing.expectEqual(null, p.next());
-    var none: Plainer = .of(@ptrCast(@constCast("st_menu_2")));
-    try std.testing.expectEqual(null, none.next());
-}
-
-test portraitOf {
-    var buffer: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("c0530", portraitOf("chr0530", &buffer).?);
-    try std.testing.expectEqualStrings("c0604_c02", portraitOf("chr0604_c02", &buffer).?);
-    try std.testing.expectEqualStrings("e0010", portraitOf("etc0010", &buffer).?);
-    try std.testing.expectEqual(null, portraitOf("npc", &buffer));
-}
-
-test shared {
-    for (shared) |x| {
-        for (kinds) |kind| {
-            if (std.mem.eql(u8, kind, x.kind)) break;
-        } else return error.NotAKind;
-        try std.testing.expect(std.mem.startsWith(u8, x.file, "\x1f\x8b"));
+const tests = struct {
+    test estelles {
+        var buffer: [16]u8 = undefined;
+        try std.testing.expectEqualStrings("st_c5000", estelles("st_c0100", &buffer).?);
+        try std.testing.expectEqualStrings("avfc5000", estelles("avfe0010", &buffer).?);
+        try std.testing.expectEqual(null, estelles("st_c5000", &buffer));
+        try std.testing.expectEqual(null, estelles("st_menu", &buffer));
+        try std.testing.expectEqual(null, estelles("bg_c0100", &buffer));
     }
-}
 
-test Rows {
-    const r: Rows = .{ .bytes = &.{ 0, 0, 7, 1, 0, 8, 0, 0, 9 }, .stride = 3 };
-    try std.testing.expectEqual(2, r.countOf(0));
-    var out: [6]u8 = undefined;
-    r.copyTo(&.{5}, &out);
-    try std.testing.expectEqualSlices(u8, &.{ 5, 0, 7, 5, 0, 9 }, &out);
+    test Plainer {
+        var p: Plainer = .of(@ptrCast(@constCast("st_c0604_c02_4k")));
+        try std.testing.expectEqualStrings("st_c0604_c02", std.mem.span(@as([*:0]const u8, @ptrCast(p.next().?))));
+        try std.testing.expectEqualStrings("st_c0604", std.mem.span(@as([*:0]const u8, @ptrCast(p.next().?))));
+        try std.testing.expectEqual(null, p.next());
+        var none: Plainer = .of(@ptrCast(@constCast("st_menu_2")));
+        try std.testing.expectEqual(null, none.next());
+    }
+
+    test portraitOf {
+        var buffer: [32]u8 = undefined;
+        try std.testing.expectEqualStrings("c0530", portraitOf("chr0530", &buffer).?);
+        try std.testing.expectEqualStrings("c0604_c02", portraitOf("chr0604_c02", &buffer).?);
+        try std.testing.expectEqualStrings("e0010", portraitOf("etc0010", &buffer).?);
+        try std.testing.expectEqual(null, portraitOf("npc", &buffer));
+    }
+
+    test shared {
+        for (shared) |x| {
+            for (kinds) |kind| {
+                if (std.mem.eql(u8, kind, x.kind)) break;
+            } else return error.NotAKind;
+            try std.testing.expect(std.mem.startsWith(u8, x.file, "\x1f\x8b"));
+        }
+    }
+
+    test Rows {
+        const r: Rows = .{ .bytes = &.{ 0, 0, 7, 1, 0, 8, 0, 0, 9 }, .stride = 3 };
+        try std.testing.expectEqual(2, r.countOf(0));
+        var out: [6]u8 = undefined;
+        r.copyTo(&.{5}, &out);
+        try std.testing.expectEqualSlices(u8, &.{ 5, 0, 7, 5, 0, 9 }, &out);
+    }
+};
+
+test {
+    _ = tests;
 }

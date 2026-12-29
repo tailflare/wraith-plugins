@@ -85,25 +85,31 @@ fn superFlips(ue: *const Reflection, f: usize, code: []const u8) bool {
     return false;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "FinalizeBoneTransform's flip, then the call on its anim instance" {
-    // Flips at +0x7e0 and +0x7e4, AnimScriptInstance at +0xab0
-    const code = [_]u8{
-        0x8B, 0x91, 0xE0, 0x07, 0x00, 0x00, // mov edx, [rcx+0x7e0]
-        0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
-        0x2B, 0xC2, // sub eax, edx
-        0x89, 0x91, 0xE4, 0x07, 0x00, 0x00, // mov [rcx+0x7e4], edx
-        0x89, 0x81, 0xE0, 0x07, 0x00, 0x00, // mov [rcx+0x7e0], eax
-        0x48, 0x8B, 0x8E, 0xB0, 0x0A, 0x00, 0x00, // mov rcx, [rsi+0xab0]
-        0x48, 0x85, 0xC9, // test rcx, rcx
-        0x74, 0x05, // je
-        0xE8, 0xBB, 0x52, 0xE9, 0xFF, // call
-    };
-    try testing.expect(flips(&code));
-    const call = callOnInstance(&code, 0xab0).?;
-    try testing.expectEqual(37, call.at);
-    try testing.expectEqual(null, callOnInstance(&code, 0xac8));
-    // Without the flip it's something else that calls on it
-    try testing.expect(!flips(code[25..]));
+    test "FinalizeBoneTransform's flip, then the call on its anim instance" {
+        // Flips at +0x7e0 and +0x7e4, AnimScriptInstance at +0xab0
+        const code = [_]u8{
+            0x8B, 0x91, 0xE0, 0x07, 0x00, 0x00, // mov edx, [rcx+0x7e0]
+            0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+            0x2B, 0xC2, // sub eax, edx
+            0x89, 0x91, 0xE4, 0x07, 0x00, 0x00, // mov [rcx+0x7e4], edx
+            0x89, 0x81, 0xE0, 0x07, 0x00, 0x00, // mov [rcx+0x7e0], eax
+            0x48, 0x8B, 0x8E, 0xB0, 0x0A, 0x00, 0x00, // mov rcx, [rsi+0xab0]
+            0x48, 0x85, 0xC9, // test rcx, rcx
+            0x74, 0x05, // je
+            0xE8, 0xBB, 0x52, 0xE9, 0xFF, // call
+        };
+        try testing.expect(flips(&code));
+        const call = callOnInstance(&code, 0xab0).?;
+        try testing.expectEqual(37, call.at);
+        try testing.expectEqual(null, callOnInstance(&code, 0xac8));
+        // Without the flip it's something else that calls on it
+        try testing.expect(!flips(code[25..]));
+    }
+};
+
+test {
+    _ = tests;
 }

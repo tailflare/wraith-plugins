@@ -170,9 +170,15 @@ const Votes = struct {
     }
 };
 
-test "the busiest thread wins" {
-    var v: Votes = .{};
-    var picked: ?std.Thread.Id = null;
-    for (0..vote_calls) |i| picked = v.add(if (i % 4 == 0) 7 else 3);
-    try std.testing.expectEqual(3, picked.?);
+const tests = struct {
+    test "the busiest thread wins" {
+        var v: Votes = .{};
+        var picked: ?std.Thread.Id = null;
+        for (0..vote_calls) |i| picked = v.add(if (i % 4 == 0) 7 else 3);
+        try std.testing.expectEqual(3, picked.?);
+    }
+};
+
+test {
+    _ = tests;
 }

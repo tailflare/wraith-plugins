@@ -189,8 +189,14 @@ fn fullOf(most: u32) u32 {
     return most - @as(u32, if (most > 101) 21 else if (most > 20) 10 else 0);
 }
 
-test fullOf {
-    try std.testing.expectEqual(5, fullOf(5));
-    try std.testing.expectEqual(89, fullOf(99));
-    try std.testing.expectEqual(978, fullOf(999));
+const tests = struct {
+    test fullOf {
+        try std.testing.expectEqual(5, fullOf(5));
+        try std.testing.expectEqual(89, fullOf(99));
+        try std.testing.expectEqual(978, fullOf(999));
+    }
+};
+
+test {
+    _ = tests;
 }

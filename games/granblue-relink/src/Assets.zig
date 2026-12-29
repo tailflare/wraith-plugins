@@ -544,15 +544,18 @@ fn normal(text: []const u8, into: []u8) ?[]u8 {
     return if (path.len == 0) null else path;
 }
 
-test "a path as the game hashes it" {
-    var into: [64]u8 = undefined;
-    for ([_][]const u8{ "C:\\Example\\Data\\Model\\A.bin", "data/data/b.bin", "other/c.bin", "data/" }, [_]?[]const u8{ "model/a.bin", "data/b.bin", null, null }) |text, path| {
-        const is = normal(text, into[0..text.len]);
-        if (path) |p| try std.testing.expectEqualStrings(p, is.?) else try std.testing.expectEqual(null, is);
+const tests = struct {
+    test "a path as the game hashes it" {
+        var into: [64]u8 = undefined;
+        for ([_][]const u8{ "C:\\Example\\Data\\Model\\A.bin", "data/data/b.bin", "other/c.bin", "data/" }, [_]?[]const u8{ "model/a.bin", "data/b.bin", null, null }) |text, path| {
+            const is = normal(text, into[0..text.len]);
+            if (path) |p| try std.testing.expectEqualStrings(p, is.?) else try std.testing.expectEqual(null, is);
+        }
     }
-}
+};
 
 test {
+    _ = tests;
     _ = Tiles;
     _ = textures;
 }

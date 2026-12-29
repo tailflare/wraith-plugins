@@ -407,11 +407,17 @@ fn idsOf(path: []const u8) [1]W.AssetId {
     return .{.{ .kind = .path, .scope = .empty, .text = .from(path), .value = 0 }};
 }
 
-test normal {
-    var into: [64]u8 = undefined;
-    for ([_][]const u8{ "asset\\dx11/image/a.dds", "./script/a.dat", "C:/Example/save.dat", "\\\\example\\a", "" }, [_]?[]const u8{ "asset/dx11/image/a.dds", "script/a.dat", null, null, null }) |given, is| {
-        const got = normal(given, into[0..given.len]);
-        if (is) |text| try std.testing.expectEqualStrings(text, got.?) else try std.testing.expectEqual(null, got);
+const tests = struct {
+    test normal {
+        var into: [64]u8 = undefined;
+        for ([_][]const u8{ "asset\\dx11/image/a.dds", "./script/a.dat", "C:/Example/save.dat", "\\\\example\\a", "" }, [_]?[]const u8{ "asset/dx11/image/a.dds", "script/a.dat", null, null, null }) |given, is| {
+            const got = normal(given, into[0..given.len]);
+            if (is) |text| try std.testing.expectEqualStrings(text, got.?) else try std.testing.expectEqual(null, got);
+        }
+        try std.testing.expectEqual(keyOf("a/b.DDS"), keyOf("A/B.dds"));
     }
-    try std.testing.expectEqual(keyOf("a/b.DDS"), keyOf("A/B.dds"));
+};
+
+test {
+    _ = tests;
 }

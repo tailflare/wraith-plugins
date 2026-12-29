@@ -73,12 +73,18 @@ comptime {
     W.entry.give(&plugin);
 }
 
+const tests = struct {
+    test {
+        _ = @import("places.zig");
+        _ = @import("Archive.zig");
+        _ = @import("assets.zig");
+        _ = @import("clips.zig");
+        _ = @import("Replaced.zig");
+        // Every game's code compiles
+        inline for (F.FalcomFdk.here) |tag| _ = Game.of(tag);
+    }
+};
+
 test {
-    _ = @import("places.zig");
-    _ = @import("Archive.zig");
-    _ = @import("assets.zig");
-    _ = @import("clips.zig");
-    _ = @import("Replaced.zig");
-    // Every game's code compiles
-    inline for (F.FalcomFdk.here) |tag| _ = Game.of(tag);
+    _ = tests;
 }

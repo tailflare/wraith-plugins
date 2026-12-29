@@ -828,23 +828,29 @@ fn quoted(w: *std.Io.Writer, text: []const u8, top: bool) !void {
     try std.json.Stringify.encodeJsonString(text, .{}, w);
 }
 
-test putInt {
-    var bytes: [8]u8 = @splat(0);
-    const at = @intFromPtr(&bytes);
-    putInt(at, 2, -2, true).?;
-    try std.testing.expectEqual(-2, get(i16, at));
-    try std.testing.expectEqual(null, putInt(at, 1, 300, false));
-    putInt(at, 4, 0xFFFF_FFFF, false).?;
-    try std.testing.expectEqual(0xFFFF_FFFF, get(u32, at));
-}
+const tests = struct {
+    test putInt {
+        var bytes: [8]u8 = @splat(0);
+        const at = @intFromPtr(&bytes);
+        putInt(at, 2, -2, true).?;
+        try std.testing.expectEqual(-2, get(i16, at));
+        try std.testing.expectEqual(null, putInt(at, 1, 300, false));
+        putInt(at, 4, 0xFFFF_FFFF, false).?;
+        try std.testing.expectEqual(0xFFFF_FFFF, get(u32, at));
+    }
 
-test addressOf {
-    try std.testing.expectEqual(0x1234, addressOf("0x1234").?);
-    try std.testing.expectEqual(0, addressOf("null").?);
-    try std.testing.expectEqual(null, addressOf("Foo"));
-}
+    test addressOf {
+        try std.testing.expectEqual(0x1234, addressOf("0x1234").?);
+        try std.testing.expectEqual(0, addressOf("null").?);
+        try std.testing.expectEqual(null, addressOf("Foo"));
+    }
 
-test shortEnum {
-    try std.testing.expectEqualStrings("Bar", shortEnum("EFoo::Bar"));
-    try std.testing.expectEqualStrings("Bar", shortEnum("Bar"));
+    test shortEnum {
+        try std.testing.expectEqualStrings("Bar", shortEnum("EFoo::Bar"));
+        try std.testing.expectEqualStrings("Bar", shortEnum("Bar"));
+    }
+};
+
+test {
+    _ = tests;
 }

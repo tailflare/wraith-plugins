@@ -192,24 +192,30 @@ const Local = struct {
     }
 };
 
-test "pointers into our own memory" {
-    var mem = try Mem.init(std.testing.allocator, local);
-    defer mem.deinit();
-    var target: u64 = 42;
-    var holder: usize = @intFromPtr(&target);
-    try std.testing.expectEqual(42, mem.read(u64, @intFromPtr(&target)).?);
-    try std.testing.expectEqual(@intFromPtr(&target), mem.ptr(@intFromPtr(&holder)).?);
-    holder = 0x1234;
-    try std.testing.expectEqual(null, mem.ptr(@intFromPtr(&holder)));
-    try std.testing.expect(!mem.readable(0, 8));
-    // The exe's own data, high up
-    try std.testing.expect(mem.readable(@intFromPtr(&global), 8));
+const tests = struct {
+    test "pointers into our own memory" {
+        var mem = try Mem.init(std.testing.allocator, local);
+        defer mem.deinit();
+        var target: u64 = 42;
+        var holder: usize = @intFromPtr(&target);
+        try std.testing.expectEqual(42, mem.read(u64, @intFromPtr(&target)).?);
+        try std.testing.expectEqual(@intFromPtr(&target), mem.ptr(@intFromPtr(&holder)).?);
+        holder = 0x1234;
+        try std.testing.expectEqual(null, mem.ptr(@intFromPtr(&holder)));
+        try std.testing.expect(!mem.readable(0, 8));
+        // The exe's own data, high up
+        try std.testing.expect(mem.readable(@intFromPtr(&global), 8));
 
-    // Made after the snapshot
-    const later = try std.testing.allocator.alloc(u64, 1 << 16);
-    defer std.testing.allocator.free(later);
-    later[0] = 9;
-    try std.testing.expectEqual(9, mem.read(u64, @intFromPtr(later.ptr)).?);
+        // Made after the snapshot
+        const later = try std.testing.allocator.alloc(u64, 1 << 16);
+        defer std.testing.allocator.free(later);
+        later[0] = 9;
+        try std.testing.expectEqual(9, mem.read(u64, @intFromPtr(later.ptr)).?);
+    }
+
+    var global: u64 = 7;
+};
+
+test {
+    _ = tests;
 }
-
-var global: u64 = 7;

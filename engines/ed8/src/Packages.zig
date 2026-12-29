@@ -137,101 +137,107 @@ fn find(file: W.ByteReader, list: Place, hash: *const [32]u8) Error![file_size]u
     return error.Unreadable;
 }
 
-/// Reads `bytes` in order, for tests.
-const Stream = struct {
-    of: sdk.reading.OfBytes,
-    at: u64 = 0,
+const tests = struct {
+    /// Reads `bytes` in order, for tests.
+    const Stream = struct {
+        of: sdk.reading.OfBytes,
+        at: u64 = 0,
 
-    pub fn drop(_: *Stream) void {}
+        pub fn drop(_: *Stream) void {}
 
-    pub fn size(s: *Stream) ?u64 {
-        return s.of.size();
+        pub fn size(s: *Stream) ?u64 {
+            return s.of.size();
+        }
+
+        pub fn position(s: *Stream) u64 {
+            return s.at;
+        }
+
+        pub fn seek(s: *Stream, to: u64) void {
+            s.at = to;
+        }
+
+        pub fn read(s: *Stream, count: u64) W.BytesError.Error!wraith.Skry.Blob {
+            const blob = try s.of.read(s.at, count);
+            s.at += blob.bytes.slice().len;
+            return blob;
+        }
+
+        pub fn readAsync(s: *Stream, count: u64) @TypeOf(s.of.readAsync(0, count)) {
+            return .none;
+        }
+    };
+
+    test Packages {
+        const testing = std.testing;
+        var bytes: [8 + 2 * (name_size + 4) + 3 * entry_size]u8 = @splat(0);
+        std.mem.writeInt(u32, bytes[0..4], magic, .little);
+        std.mem.writeInt(u32, bytes[4..8], 2, .little);
+        @memcpy(bytes[8..][0..5], "A.pkg");
+        std.mem.writeInt(u32, bytes[8 + name_size ..][0..4], 3, .little);
+        const second = 8 + name_size + 4 + 3 * entry_size;
+        @memcpy(bytes[second..][0..5], "B.pkg");
+        var name: [name_size]u8 = undefined;
+        for ([_]usize{ bytes.len, second + 4 }) |len| {
+            var stream: Stream = .{ .of = .{ .bytes = bytes[0..len] } };
+            var x: Packages = try .open(.from(&stream));
+            try testing.expectEqualStrings("A.pkg", (try x.next(&name)).?.name);
+            if (len < bytes.len) {
+                try testing.expectError(error.Unreadable, x.next(&name));
+                continue;
+            }
+            try testing.expectEqualStrings("B.pkg", (try x.next(&name)).?.name);
+            try testing.expectEqual(null, try x.next(&name));
+        }
+        var other: Stream = .{ .of = .{ .bytes = "something else" } };
+        try testing.expectError(error.Unreadable, open(.from(&other)));
     }
 
-    pub fn position(s: *Stream) u64 {
-        return s.at;
-    }
-
-    pub fn seek(s: *Stream, to: u64) void {
-        s.at = to;
-    }
-
-    pub fn read(s: *Stream, count: u64) W.BytesError.Error!wraith.Skry.Blob {
-        const blob = try s.of.read(s.at, count);
-        s.at += blob.bytes.slice().len;
-        return blob;
-    }
-
-    pub fn readAsync(s: *Stream, count: u64) @TypeOf(s.of.readAsync(0, count)) {
-        return .none;
+    test Plan {
+        const testing = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        // One package with two files, whose hashes are all 7s and all 3s
+        var out: std.ArrayList(u8) = .empty;
+        try out.appendNTimes(a, 0, 8 + name_size + 4 + 2 * entry_size + 4 + 2 * file_size);
+        const b = out.items;
+        std.mem.writeInt(u32, b[0..4], magic, .little);
+        std.mem.writeInt(u32, b[4..8], 1, .little);
+        @memcpy(b[8..][0..5], "A.pkg");
+        std.mem.writeInt(u32, b[8 + name_size ..][0..4], 2, .little);
+        const entries = 8 + name_size + 4;
+        for ([_][]const u8{ "one", "two" }, [_]u8{ 7, 3 }, 0..) |name, hash, i| {
+            @memcpy(b[entries + i * entry_size ..][0..3], name);
+            @memset(b[entries + i * entry_size + hash_at ..][0..32], hash);
+        }
+        const list = entries + 2 * entry_size;
+        std.mem.writeInt(u32, b[list..][0..4], 2, .little);
+        for ([_]u8{ 3, 7 }, [_]u32{ 0, 3 }, 0..) |hash, start, i| {
+            const one = b[list + 4 + i * file_size ..][0..file_size];
+            @memset(one[0..32], hash);
+            std.mem.writeInt(u64, one[32..40], b.len + start, .little);
+            for ([_]u32{ 3, 9, 4 }, 0..) |x, n| std.mem.writeInt(u32, one[40 + n * 4 ..][0..4], x, .little);
+        }
+        try out.appendSlice(a, "TWOONE");
+        var name: [name_size]u8 = undefined;
+        var stream: Stream = .{ .of = .{ .bytes = out.items } };
+        var x: Packages = try .open(.from(&stream));
+        const place = (try x.next(&name)).?.place;
+        try testing.expectEqual(null, try x.next(&name));
+        const plan: Plan = try .make(a, .from(&stream.of), try x.files(), place);
+        const into = try a.alloc(u8, @intCast(plan.size));
+        try plan.write(.from(&stream.of), into);
+        try testing.expectEqual(2, Package.countIn(into[0..Package.header_size]));
+        for ([_][]const u8{ "one", "two" }, [_][]const u8{ "ONE", "TWO" }, 0..) |called, has, i| {
+            const e = Package.entryAt(into[Package.header_size + i * Package.entry_size ..][0..Package.entry_size]);
+            try testing.expectEqualStrings(called, e.name);
+            try testing.expectEqual(.{ 9, Package.Compression.lz4 }, .{ e.size, e.compression });
+            try testing.expectEqualStrings(has, into[e.start..][0..e.packed_size]);
+        }
     }
 };
 
-test Packages {
-    const testing = std.testing;
-    var bytes: [8 + 2 * (name_size + 4) + 3 * entry_size]u8 = @splat(0);
-    std.mem.writeInt(u32, bytes[0..4], magic, .little);
-    std.mem.writeInt(u32, bytes[4..8], 2, .little);
-    @memcpy(bytes[8..][0..5], "A.pkg");
-    std.mem.writeInt(u32, bytes[8 + name_size ..][0..4], 3, .little);
-    const second = 8 + name_size + 4 + 3 * entry_size;
-    @memcpy(bytes[second..][0..5], "B.pkg");
-    var name: [name_size]u8 = undefined;
-    for ([_]usize{ bytes.len, second + 4 }) |len| {
-        var stream: Stream = .{ .of = .{ .bytes = bytes[0..len] } };
-        var x: Packages = try .open(.from(&stream));
-        try testing.expectEqualStrings("A.pkg", (try x.next(&name)).?.name);
-        if (len < bytes.len) {
-            try testing.expectError(error.Unreadable, x.next(&name));
-            continue;
-        }
-        try testing.expectEqualStrings("B.pkg", (try x.next(&name)).?.name);
-        try testing.expectEqual(null, try x.next(&name));
-    }
-    var other: Stream = .{ .of = .{ .bytes = "something else" } };
-    try testing.expectError(error.Unreadable, open(.from(&other)));
-}
-
-test Plan {
-    const testing = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    // One package with two files, whose hashes are all 7s and all 3s
-    var out: std.ArrayList(u8) = .empty;
-    try out.appendNTimes(a, 0, 8 + name_size + 4 + 2 * entry_size + 4 + 2 * file_size);
-    const b = out.items;
-    std.mem.writeInt(u32, b[0..4], magic, .little);
-    std.mem.writeInt(u32, b[4..8], 1, .little);
-    @memcpy(b[8..][0..5], "A.pkg");
-    std.mem.writeInt(u32, b[8 + name_size ..][0..4], 2, .little);
-    const entries = 8 + name_size + 4;
-    for ([_][]const u8{ "one", "two" }, [_]u8{ 7, 3 }, 0..) |name, hash, i| {
-        @memcpy(b[entries + i * entry_size ..][0..3], name);
-        @memset(b[entries + i * entry_size + hash_at ..][0..32], hash);
-    }
-    const list = entries + 2 * entry_size;
-    std.mem.writeInt(u32, b[list..][0..4], 2, .little);
-    for ([_]u8{ 3, 7 }, [_]u32{ 0, 3 }, 0..) |hash, start, i| {
-        const one = b[list + 4 + i * file_size ..][0..file_size];
-        @memset(one[0..32], hash);
-        std.mem.writeInt(u64, one[32..40], b.len + start, .little);
-        for ([_]u32{ 3, 9, 4 }, 0..) |x, n| std.mem.writeInt(u32, one[40 + n * 4 ..][0..4], x, .little);
-    }
-    try out.appendSlice(a, "TWOONE");
-    var name: [name_size]u8 = undefined;
-    var stream: Stream = .{ .of = .{ .bytes = out.items } };
-    var x: Packages = try .open(.from(&stream));
-    const place = (try x.next(&name)).?.place;
-    try testing.expectEqual(null, try x.next(&name));
-    const plan: Plan = try .make(a, .from(&stream.of), try x.files(), place);
-    const into = try a.alloc(u8, @intCast(plan.size));
-    try plan.write(.from(&stream.of), into);
-    try testing.expectEqual(2, Package.countIn(into[0..Package.header_size]));
-    for ([_][]const u8{ "one", "two" }, [_][]const u8{ "ONE", "TWO" }, 0..) |called, has, i| {
-        const e = Package.entryAt(into[Package.header_size + i * Package.entry_size ..][0..Package.entry_size]);
-        try testing.expectEqualStrings(called, e.name);
-        try testing.expectEqual(.{ 9, Package.Compression.lz4 }, .{ e.size, e.compression });
-        try testing.expectEqualStrings(has, into[e.start..][0..e.packed_size]);
-    }
+test {
+    _ = tests;
 }

@@ -408,26 +408,32 @@ fn titleOf(comptime tag: N.BandaiNts, file: []const u8) []const u8 {
     return file;
 }
 
-test isGood {
-    const serial: u32 = 5;
-    try std.testing.expect(isGood(&serial, 5) and !isGood(&serial, 4));
-    try std.testing.expect(isGood(null, 1) and !isGood(null, 0));
-}
+const tests = struct {
+    test isGood {
+        const serial: u32 = 5;
+        try std.testing.expect(isGood(&serial, 5) and !isGood(&serial, 4));
+        try std.testing.expect(isGood(null, 1) and !isGood(null, 0));
+    }
 
-test titleOf {
-    const testing = std.testing;
-    try testing.expectEqualStrings("Alisha", titleOf(.Zestiria, "CHR_BONE_ALI_ALL_000_MI"));
-    try testing.expectEqualStrings("CHR_BONE_DOG_000_MI", titleOf(.Zestiria, "CHR_BONE_DOG_000_MI"));
-    try testing.expectEqualStrings("MON_BONE_ALI_000_MI", titleOf(.Zestiria, "MON_BONE_ALI_000_MI"));
-    try testing.expectEqualStrings("Velvet", titleOf(.Berseria, "CDF_CHR_VEL_HUM_001_SYS_000"));
-    try testing.expectEqualStrings("CDF_CHR_LFI_HUM_000_SYS_000", titleOf(.Berseria, "CDF_CHR_LFI_HUM_000_SYS_000"));
-}
+    test titleOf {
+        const testing = std.testing;
+        try testing.expectEqualStrings("Alisha", titleOf(.Zestiria, "CHR_BONE_ALI_ALL_000_MI"));
+        try testing.expectEqualStrings("CHR_BONE_DOG_000_MI", titleOf(.Zestiria, "CHR_BONE_DOG_000_MI"));
+        try testing.expectEqualStrings("MON_BONE_ALI_000_MI", titleOf(.Zestiria, "MON_BONE_ALI_000_MI"));
+        try testing.expectEqualStrings("Velvet", titleOf(.Berseria, "CDF_CHR_VEL_HUM_001_SYS_000"));
+        try testing.expectEqualStrings("CDF_CHR_LFI_HUM_000_SYS_000", titleOf(.Berseria, "CDF_CHR_LFI_HUM_000_SYS_000"));
+    }
 
-test at {
-    const step = @sizeOf(usize);
-    var file = [_]usize{ 2 * step, 0, 41, 0 };
-    try std.testing.expectEqual(41, at(usize, &file[0]).?[0]);
-    try std.testing.expectEqual(null, at(usize, &file[1]));
-    file[3] = @intFromPtr(&file[2]) | 1;
-    try std.testing.expectEqual(41, at(usize, &file[3]).?[0]);
+    test at {
+        const step = @sizeOf(usize);
+        var file = [_]usize{ 2 * step, 0, 41, 0 };
+        try std.testing.expectEqual(41, at(usize, &file[0]).?[0]);
+        try std.testing.expectEqual(null, at(usize, &file[1]));
+        file[3] = @intFromPtr(&file[2]) | 1;
+        try std.testing.expectEqual(41, at(usize, &file[3]).?[0]);
+    }
+};
+
+test {
+    _ = tests;
 }

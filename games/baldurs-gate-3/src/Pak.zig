@@ -4,7 +4,6 @@ const std = @import("std");
 const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const W = wraith.Wraith;
-const Skry = wraith.Skry;
 const Allocator = std.mem.Allocator;
 
 const Pak = @This();
@@ -131,92 +130,100 @@ fn int(comptime T: type, bytes: []const u8, at: usize) T {
     return std.mem.readInt(T, bytes[at..][0..@sizeOf(T)], .little);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const Skry = wraith.Skry;
 
-/// LZ4 that packs nothing, and no other format.
-const Plain = struct {
-    pub fn decompress(_: *Plain, format: W.CompressionFormat, data: []const u8, into: []u8) W.BytesError.Error!u64 {
-        if (format != .lz4) return error.Unsupported;
-        const n = @min(data.len, into.len);
-        @memcpy(into[0..n], data[0..n]);
-        return n;
-    }
+    const testing = std.testing;
 
-    pub fn decompressAll(_: *Plain, _: W.CompressionFormat, _: []const u8) W.BytesError.Error!Skry.Blob {
-        return error.Failed;
-    }
+    /// LZ4 that packs nothing, and no other format.
+    const Plain = struct {
+        pub fn decompress(_: *Plain, format: W.CompressionFormat, data: []const u8, into: []u8) W.BytesError.Error!u64 {
+            if (format != .lz4) return error.Unsupported;
+            const n = @min(data.len, into.len);
+            @memcpy(into[0..n], data[0..n]);
+            return n;
+        }
 
-    pub fn sizeOf(_: *Plain, _: W.CompressionFormat, _: []const u8) ?u64 {
-        return null;
-    }
+        pub fn decompressAll(_: *Plain, _: W.CompressionFormat, _: []const u8) W.BytesError.Error!Skry.Blob {
+            return error.Failed;
+        }
 
-    pub fn compress(_: *Plain, _: W.CompressionFormat, _: []const u8, _: W.CompressionLevel) W.BytesError.Error!Skry.Blob {
-        return error.Failed;
-    }
+        pub fn sizeOf(_: *Plain, _: W.CompressionFormat, _: []const u8) ?u64 {
+            return null;
+        }
 
-    pub fn reader(_: *Plain, _: W.CompressionFormat, _: W.ByteReader) W.BytesError.Error!W.ByteReader {
-        return error.Failed;
-    }
+        pub fn compress(_: *Plain, _: W.CompressionFormat, _: []const u8, _: W.CompressionLevel) W.BytesError.Error!Skry.Blob {
+            return error.Failed;
+        }
 
-    pub fn writer(_: *Plain, _: W.CompressionFormat, _: W.ByteWriter, _: W.CompressionLevel) W.BytesError.Error!W.ByteWriter {
-        return error.Failed;
-    }
+        pub fn reader(_: *Plain, _: W.CompressionFormat, _: W.ByteReader) W.BytesError.Error!W.ByteReader {
+            return error.Failed;
+        }
 
-    pub fn openZip(_: *Plain, _: W.ByteReader) W.BytesError.Error!W.Zip {
-        return error.Failed;
-    }
+        pub fn writer(_: *Plain, _: W.CompressionFormat, _: W.ByteWriter, _: W.CompressionLevel) W.BytesError.Error!W.ByteWriter {
+            return error.Failed;
+        }
 
-    pub fn openZipAsync(_: *Plain, _: W.ByteReader) Skry.Promise(@import("wraith").skry.Result(W.BytesError, W.Zip)) {
-        return .none;
-    }
+        pub fn openZip(_: *Plain, _: W.ByteReader) W.BytesError.Error!W.Zip {
+            return error.Failed;
+        }
 
-    pub fn makeZip(_: *Plain, _: W.ByteWriter) W.BytesError.Error!W.ZipWriter {
-        return error.Failed;
+        pub fn openZipAsync(_: *Plain, _: W.ByteReader) Skry.Promise(@import("wraith").skry.Result(W.BytesError, W.Zip)) {
+            return .none;
+        }
+
+        pub fn makeZip(_: *Plain, _: W.ByteWriter) W.BytesError.Error!W.ZipWriter {
+            return error.Failed;
+        }
+    };
+
+    test "what's in one, and in its parts" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var plain: Plain = .{};
+        const c: W.Compression = .from(&plain);
+        const whole = "abcabcabcabcabcabcabcabxy";
+        const block = whole.*;
+        var items: [4][item_size]u8 = @splat(@splat(0));
+        const starts = [_]u64{ header_size, 3, 0xbeefdeadbeef, header_size };
+        for (&items, [_][]const u8{ "Public/a.lsf", "Public/b.lsf", "Public/gone.lsf", "Public/c.lsf" }, starts, [_]u8{ 0, 1, 0, 0 }, [_]u8{ 0x42, 0, 0, 0x43 }, [_]u32{ block.len, 4, 0, block.len }, [_]u32{ whole.len, 0, 0, whole.len }) |*item, path, start, part, packing, packed_size, size| {
+            @memcpy(item[0..path.len], path);
+            std.mem.writeInt(u48, item[256..262], @intCast(start), .little);
+            item[262] = part;
+            item[263] = packing;
+            std.mem.writeInt(u32, item[264..268], packed_size, .little);
+            std.mem.writeInt(u32, item[268..272], size, .little);
+        }
+        const list: []const u8 = @ptrCast(&items);
+        var header: [header_size]u8 = @splat(0);
+        @memcpy(header[0..4], "LSPK");
+        std.mem.writeInt(u32, header[4..8], version, .little);
+        std.mem.writeInt(u64, header[8..16], header_size + block.len, .little);
+        std.mem.writeInt(u32, header[16..20], @intCast(list.len + 8), .little);
+        var sizes: [8]u8 = undefined;
+        std.mem.writeInt(u32, sizes[0..4], items.len, .little);
+        std.mem.writeInt(u32, sizes[4..8], @intCast(list.len), .little);
+        var first: sdk.reading.OfBytes = .{ .bytes = try std.mem.concat(a, u8, &.{ &header, &block, &sizes, list }) };
+        var second: sdk.reading.OfBytes = .{ .bytes = "---part" };
+
+        const p: Pak = try .open(a, c, .from(&first));
+        try testing.expectEqual(4, p.len());
+        try testing.expect(!p.is_solid);
+        try testing.expectEqualStrings("Public/b.lsf", p.pathAt(1));
+        try testing.expectEqual(null, p.placeAt(2));
+        var into: [whole.len]u8 = undefined;
+        try read(c, .from(&first), p.placeAt(0).?, &into);
+        try testing.expectEqualStrings(whole, &into);
+        try read(c, .from(&second), p.placeAt(1).?, into[0..4]);
+        try testing.expectEqualStrings("part", into[0..4]);
+        try testing.expectError(error.Unsupported, read(c, .from(&first), p.placeAt(3).?, &into));
+
+        first.bytes = header[0..20];
+        try testing.expectError(error.Unreadable, open(a, c, .from(&first)));
     }
 };
 
-test "what's in one, and in its parts" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var plain: Plain = .{};
-    const c: W.Compression = .from(&plain);
-    const whole = "abcabcabcabcabcabcabcabxy";
-    const block = whole.*;
-    var items: [4][item_size]u8 = @splat(@splat(0));
-    const starts = [_]u64{ header_size, 3, 0xbeefdeadbeef, header_size };
-    for (&items, [_][]const u8{ "Public/a.lsf", "Public/b.lsf", "Public/gone.lsf", "Public/c.lsf" }, starts, [_]u8{ 0, 1, 0, 0 }, [_]u8{ 0x42, 0, 0, 0x43 }, [_]u32{ block.len, 4, 0, block.len }, [_]u32{ whole.len, 0, 0, whole.len }) |*item, path, start, part, packing, packed_size, size| {
-        @memcpy(item[0..path.len], path);
-        std.mem.writeInt(u48, item[256..262], @intCast(start), .little);
-        item[262] = part;
-        item[263] = packing;
-        std.mem.writeInt(u32, item[264..268], packed_size, .little);
-        std.mem.writeInt(u32, item[268..272], size, .little);
-    }
-    const list: []const u8 = @ptrCast(&items);
-    var header: [header_size]u8 = @splat(0);
-    @memcpy(header[0..4], "LSPK");
-    std.mem.writeInt(u32, header[4..8], version, .little);
-    std.mem.writeInt(u64, header[8..16], header_size + block.len, .little);
-    std.mem.writeInt(u32, header[16..20], @intCast(list.len + 8), .little);
-    var sizes: [8]u8 = undefined;
-    std.mem.writeInt(u32, sizes[0..4], items.len, .little);
-    std.mem.writeInt(u32, sizes[4..8], @intCast(list.len), .little);
-    var first: sdk.reading.OfBytes = .{ .bytes = try std.mem.concat(a, u8, &.{ &header, &block, &sizes, list }) };
-    var second: sdk.reading.OfBytes = .{ .bytes = "---part" };
-
-    const p: Pak = try .open(a, c, .from(&first));
-    try testing.expectEqual(4, p.len());
-    try testing.expect(!p.is_solid);
-    try testing.expectEqualStrings("Public/b.lsf", p.pathAt(1));
-    try testing.expectEqual(null, p.placeAt(2));
-    var into: [whole.len]u8 = undefined;
-    try read(c, .from(&first), p.placeAt(0).?, &into);
-    try testing.expectEqualStrings(whole, &into);
-    try read(c, .from(&second), p.placeAt(1).?, into[0..4]);
-    try testing.expectEqualStrings("part", into[0..4]);
-    try testing.expectError(error.Unsupported, read(c, .from(&first), p.placeAt(3).?, &into));
-
-    first.bytes = header[0..20];
-    try testing.expectError(error.Unreadable, open(a, c, .from(&first)));
+test {
+    _ = tests;
 }

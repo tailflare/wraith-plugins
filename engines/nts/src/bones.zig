@@ -89,9 +89,15 @@ pub fn nameOf(id: u32, text: *Text) []const u8 {
     return std.fmt.bufPrint(text, "Bone {d}", .{id}) catch unreachable;
 }
 
-test nameOf {
-    var text: Text = undefined;
-    try std.testing.expectEqualStrings("Left hand", nameOf(0x287D, &text));
-    try std.testing.expectEqualStrings("Right thumb 3", nameOf(0x289E, &text));
-    try std.testing.expectEqualStrings("Bone 4294967295", nameOf(std.math.maxInt(u32), &text));
+const tests = struct {
+    test nameOf {
+        var text: Text = undefined;
+        try std.testing.expectEqualStrings("Left hand", nameOf(0x287D, &text));
+        try std.testing.expectEqualStrings("Right thumb 3", nameOf(0x289E, &text));
+        try std.testing.expectEqualStrings("Bone 4294967295", nameOf(std.math.maxInt(u32), &text));
+    }
+};
+
+test {
+    _ = tests;
 }

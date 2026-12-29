@@ -70,13 +70,19 @@ comptime {
     W.entry.give(&plugin);
 }
 
+const tests = struct {
+    test {
+        _ = @import("battle.zig");
+        _ = @import("switches.zig");
+        _ = @import("items.zig");
+        _ = @import("outfits.zig");
+        _ = @import("standins.zig");
+        _ = @import("values.zig");
+        // Every game's code compiles
+        inline for (F.TrailsGames.here) |tag| _ = Game.of(tag);
+    }
+};
+
 test {
-    _ = @import("battle.zig");
-    _ = @import("switches.zig");
-    _ = @import("items.zig");
-    _ = @import("outfits.zig");
-    _ = @import("standins.zig");
-    _ = @import("values.zig");
-    // Every game's code compiles
-    inline for (F.TrailsGames.here) |tag| _ = Game.of(tag);
+    _ = tests;
 }

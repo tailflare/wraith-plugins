@@ -283,43 +283,49 @@ fn writeLens(_: W.EntityId, to: W.Camera) W.SceneError.Error!void {
     (editing() orelse return error.NotFound).setFov(to.fov);
 }
 
-test Lens {
-    const testing = std.testing;
-    var x: Lens = .{
-        .view = .lookAt(.init(10, 200, -300), .init(0, 100, 0), .unit_y, .left),
-        .projection = .perspective(0.8, 16.0 / 9.0, 10, 100000, .left),
-    };
-    try testing.expectApproxEqAbs(0.8, x.fov(), 1e-5);
-    try testing.expectApproxEqAbs(10, x.near(), 0.01);
-    try testing.expectApproxEqRel(100000, x.far(), 0.05);
-    const place = x.place().?;
-    try testing.expect(place.position.approxEql(.init(10, 200, -300), 0.01));
+const tests = struct {
+    test Lens {
+        const testing = std.testing;
+        var x: Lens = .{
+            .view = .lookAt(.init(10, 200, -300), .init(0, 100, 0), .unit_y, .left),
+            .projection = .perspective(0.8, 16.0 / 9.0, 10, 100000, .left),
+        };
+        try testing.expectApproxEqAbs(0.8, x.fov(), 1e-5);
+        try testing.expectApproxEqAbs(10, x.near(), 0.01);
+        try testing.expectApproxEqRel(100000, x.far(), 0.05);
+        const place = x.place().?;
+        try testing.expect(place.position.approxEql(.init(10, 200, -300), 0.01));
 
-    const shape = x.projection.m[5] / x.projection.m[0];
-    x.setFov(1.2);
-    try testing.expectApproxEqAbs(1.2, x.fov(), 1e-5);
-    try testing.expectApproxEqAbs(shape, x.projection.m[5] / x.projection.m[0], 1e-4);
+        const shape = x.projection.m[5] / x.projection.m[0];
+        x.setFov(1.2);
+        try testing.expectApproxEqAbs(1.2, x.fov(), 1e-5);
+        try testing.expectApproxEqAbs(shape, x.projection.m[5] / x.projection.m[0], 1e-4);
 
-    const was = x.view;
-    x.put(place);
-    try testing.expect(x.view.approxEql(was, 0.01));
-}
+        const was = x.view;
+        x.put(place);
+        try testing.expect(x.view.approxEql(was, 0.01));
+    }
 
-test Shot {
-    const testing = std.testing;
-    const lens: Lens = .{ .view = .identity, .projection = .perspective(0.8, 16.0 / 9.0, 10, 100000, .left) };
-    const shot: Shot = .{ .eye = .init(10, 200, -300), .target = .init(0, 100, 0), .up = .unit_y, .fov = 0.7 };
-    const seen = lens.of(shot);
-    const back = shot.seen(seen).?;
-    try testing.expect(back.eye.approxEql(shot.eye, 0.01));
-    try testing.expect(back.target.approxEql(shot.target, 0.01));
-    try testing.expectApproxEqAbs(0.7, back.fov, 1e-5);
-    // Its up needn't be square to where it looks, and makes the same view
-    try testing.expect(lens.of(back).view.approxEql(seen.view, 0.01));
+    test Shot {
+        const testing = std.testing;
+        const lens: Lens = .{ .view = .identity, .projection = .perspective(0.8, 16.0 / 9.0, 10, 100000, .left) };
+        const shot: Shot = .{ .eye = .init(10, 200, -300), .target = .init(0, 100, 0), .up = .unit_y, .fov = 0.7 };
+        const seen = lens.of(shot);
+        const back = shot.seen(seen).?;
+        try testing.expect(back.eye.approxEql(shot.eye, 0.01));
+        try testing.expect(back.target.approxEql(shot.target, 0.01));
+        try testing.expectApproxEqAbs(0.7, back.fov, 1e-5);
+        // Its up needn't be square to where it looks, and makes the same view
+        try testing.expect(lens.of(back).view.approxEql(seen.view, 0.01));
 
-    var turned = seen;
-    turned.put(.{ .position = .init(1, 2, 3), .rotation = .identity, .scale = .one });
-    const there = shot.seen(turned).?;
-    try testing.expect(there.eye.approxEql(.init(1, 2, 3), 0.001));
-    try testing.expect(there.target.approxEql(.init(1, 2, 3 + shot.target.sub(shot.eye).length()), 0.01));
+        var turned = seen;
+        turned.put(.{ .position = .init(1, 2, 3), .rotation = .identity, .scale = .one });
+        const there = shot.seen(turned).?;
+        try testing.expect(there.eye.approxEql(.init(1, 2, 3), 0.001));
+        try testing.expect(there.target.approxEql(.init(1, 2, 3 + shot.target.sub(shot.eye).length()), 0.01));
+    }
+};
+
+test {
+    _ = tests;
 }

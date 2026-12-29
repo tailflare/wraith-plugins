@@ -4,7 +4,7 @@ use Wraith;
 const plugin: Wraith.Plugin = {
     title: "Bandai Namco NTS",
     id: "wraith.nts",
-    version: "0.0.2",
+    version: "0.0.3",
     summary: "The engine of Tales of Zestiria, Tales of Berseria and its remaster.",
     author: "Wraith",
     native: { x86: "wraith-nts_x86.dll", x64: "wraith-nts_x64.dll" },

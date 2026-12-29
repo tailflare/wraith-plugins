@@ -447,15 +447,18 @@ fn put(s: *const Set, tile: []const u8, w: Wanted, out: []u8) void {
     }
 }
 
-test formatOf {
-    var is_bc3: std.StaticBitSet(256) = .empty;
-    for ([_]u32{ 1, 2, 4, 8, 300 }, [_]?Format{ .bc7_srgb, .bc5, .bc7, null, null }) |values, is| try std.testing.expectEqual(is, formatOf(values, is_bc3));
-    is_bc3.set(1);
-    is_bc3.set(8);
-    for ([_]u32{ 1, 2, 8 }, [_]?Format{ .bc3_srgb, .bc5, .bc3 }) |values, is| try std.testing.expectEqual(is, formatOf(values, is_bc3));
-}
+const tests = struct {
+    test formatOf {
+        var is_bc3: std.StaticBitSet(256) = .empty;
+        for ([_]u32{ 1, 2, 4, 8, 300 }, [_]?Format{ .bc7_srgb, .bc5, .bc7, null, null }) |values, is| try std.testing.expectEqual(is, formatOf(values, is_bc3));
+        is_bc3.set(1);
+        is_bc3.set(8);
+        for ([_]u32{ 1, 2, 8 }, [_]?Format{ .bc3_srgb, .bc5, .bc3 }) |values, is| try std.testing.expectEqual(is, formatOf(values, is_bc3));
+    }
+};
 
 test {
+    _ = tests;
     _ = blocks;
     _ = fastlz;
 }

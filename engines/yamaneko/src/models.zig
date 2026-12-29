@@ -529,19 +529,25 @@ fn order(comptime Node: type, a: std.mem.Allocator, listed: []const *Node, nodes
     }
 }
 
-test order {
-    const Node = struct { parent: ?*@This() = null };
-    const a = std.testing.allocator;
-    var outside: Node = .{};
-    var root: Node = .{ .parent = &outside };
-    var arm: Node = .{ .parent = &root };
-    var hand: Node = .{ .parent = &arm };
-    var nodes: [3]*Node = undefined;
-    var parents: [3]?u32 = undefined;
-    try order(Node, a, &.{ &root, &hand, &arm }, &nodes, &parents);
-    try std.testing.expectEqualSlices(*Node, &.{ &root, &arm, &hand }, &nodes);
-    try std.testing.expectEqualSlices(?u32, &.{ null, 0, 1 }, &parents);
-    // Round in a ring, which still ends
-    root.parent = &hand;
-    try order(Node, a, &.{ &root, &hand, &arm }, &nodes, &parents);
+const tests = struct {
+    test order {
+        const Node = struct { parent: ?*@This() = null };
+        const a = std.testing.allocator;
+        var outside: Node = .{};
+        var root: Node = .{ .parent = &outside };
+        var arm: Node = .{ .parent = &root };
+        var hand: Node = .{ .parent = &arm };
+        var nodes: [3]*Node = undefined;
+        var parents: [3]?u32 = undefined;
+        try order(Node, a, &.{ &root, &hand, &arm }, &nodes, &parents);
+        try std.testing.expectEqualSlices(*Node, &.{ &root, &arm, &hand }, &nodes);
+        try std.testing.expectEqualSlices(?u32, &.{ null, 0, 1 }, &parents);
+        // Round in a ring, which still ends
+        root.parent = &hand;
+        try order(Node, a, &.{ &root, &hand, &arm }, &nodes, &parents);
+    }
+};
+
+test {
+    _ = tests;
 }

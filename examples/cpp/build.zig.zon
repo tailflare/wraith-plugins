@@ -2,7 +2,7 @@
     .name = .examplecpp,
     .version = "0.0.0",
     .fingerprint = 0x7aca6809b1b3be8,
-    .minimum_zig_version = "0.18.0-dev.2034+ae71867f6",
+    .minimum_zig_version = "0.18.0-dev.2038+a539e62dd",
     .dependencies = .{
         .wraith = .{ .path = ".wraith/zig" },
     },

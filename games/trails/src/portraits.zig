@@ -86,18 +86,24 @@ fn over(below: Texel, above: Texel) Texel {
     return out;
 }
 
-test over {
-    const red: Texel = .{ 255, 0, 0, 255 };
-    try std.testing.expectEqual(red, over(.{ 1, 2, 3, 0 }, red));
-    try std.testing.expectEqual(red, over(red, .{ 1, 2, 3, 0 }));
-    try std.testing.expectEqual(Texel{ 127, 128, 0, 255 }, over(red, .{ 0, 255, 0, 128 }));
-}
+const tests = struct {
+    test over {
+        const red: Texel = .{ 255, 0, 0, 255 };
+        try std.testing.expectEqual(red, over(.{ 1, 2, 3, 0 }, red));
+        try std.testing.expectEqual(red, over(red, .{ 1, 2, 3, 0 }));
+        try std.testing.expectEqual(Texel{ 127, 128, 0, 255 }, over(red, .{ 0, 255, 0, 128 }));
+    }
 
-test drawRing {
-    var texels: [512 * 256]Texel = @splat(@splat(0));
-    try std.testing.expect(isBlank(&texels, 512, ring.to));
-    drawRing(&texels, 512);
-    try std.testing.expect(!isBlank(&texels, 512, ring.to));
-    try std.testing.expect(isBlank(&texels, 512, ring.from));
-    for (wide[1..]) |part| try std.testing.expect(isBlank(&texels, 512, part.to));
+    test drawRing {
+        var texels: [512 * 256]Texel = @splat(@splat(0));
+        try std.testing.expect(isBlank(&texels, 512, ring.to));
+        drawRing(&texels, 512);
+        try std.testing.expect(!isBlank(&texels, 512, ring.to));
+        try std.testing.expect(isBlank(&texels, 512, ring.from));
+        for (wide[1..]) |part| try std.testing.expect(isBlank(&texels, 512, part.to));
+    }
+};
+
+test {
+    _ = tests;
 }

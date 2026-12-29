@@ -444,50 +444,56 @@ fn setDepthOfField(settings: *Settings, to: bool) callconv(.c) void {
     if (to and Settings.DepthOfFieldFocalDistance_place_find() != null and settings.DepthOfFieldFocalDistance() <= 0) settings.DepthOfFieldFocalDistance_set(first_focus);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "settings blend by weight, and only what's changed goes in, with its override" {
-    const at = [_]Prop{
-        .{ .at = 16, .size = 4, .override = .{ .offset = 0, .mask = 1 } },
-        .{ .at = 32, .size = 16, .override = .{ .offset = 0, .mask = 2 } },
-        .{ .at = 64, .size = 32, .doubles = true, .override = .{ .offset = 1, .mask = 4 } },
-    };
-    try props.appendSlice(testing.allocator, &at);
-    defer props.clearAndFree(testing.allocator);
-    var game: [96]u8 align(16) = @splat(0);
-    var now: [96]u8 align(16) = @splat(0);
-    std.mem.bytesAsValue(f32, game[16..20]).* = 3;
-    std.mem.bytesAsValue([4]f32, game[32..48]).* = .{ 1, 2, 3, 4 };
-    std.mem.bytesAsValue([4]f64, game[64..96]).* = .{ 1, 2, 3, 8 };
-    game[0] = 1;
-    game[1] = 4;
-    over(&now, @ptrCast(&game), 0.5);
-    try testing.expectEqual(1.5, std.mem.bytesToValue(f32, now[16..20]));
-    // Not overridden
-    try testing.expectEqual([4]f32{ 0, 0, 0, 0 }, std.mem.bytesToValue([4]f32, now[32..48]));
-    try testing.expectEqual([4]f64{ 0.5, 1, 1.5, 4 }, std.mem.bytesToValue([4]f64, now[64..96]));
-    over(&now, @ptrCast(&game), 0);
-    try testing.expectEqual(1.5, std.mem.bytesToValue(f32, now[16..20]));
+    test "settings blend by weight, and only what's changed goes in, with its override" {
+        const at = [_]Prop{
+            .{ .at = 16, .size = 4, .override = .{ .offset = 0, .mask = 1 } },
+            .{ .at = 32, .size = 16, .override = .{ .offset = 0, .mask = 2 } },
+            .{ .at = 64, .size = 32, .doubles = true, .override = .{ .offset = 1, .mask = 4 } },
+        };
+        try props.appendSlice(testing.allocator, &at);
+        defer props.clearAndFree(testing.allocator);
+        var game: [96]u8 align(16) = @splat(0);
+        var now: [96]u8 align(16) = @splat(0);
+        std.mem.bytesAsValue(f32, game[16..20]).* = 3;
+        std.mem.bytesAsValue([4]f32, game[32..48]).* = .{ 1, 2, 3, 4 };
+        std.mem.bytesAsValue([4]f64, game[64..96]).* = .{ 1, 2, 3, 8 };
+        game[0] = 1;
+        game[1] = 4;
+        over(&now, @ptrCast(&game), 0.5);
+        try testing.expectEqual(1.5, std.mem.bytesToValue(f32, now[16..20]));
+        // Not overridden
+        try testing.expectEqual([4]f32{ 0, 0, 0, 0 }, std.mem.bytesToValue([4]f32, now[32..48]));
+        try testing.expectEqual([4]f64{ 0.5, 1, 1.5, 4 }, std.mem.bytesToValue([4]f64, now[64..96]));
+        over(&now, @ptrCast(&game), 0);
+        try testing.expectEqual(1.5, std.mem.bytesToValue(f32, now[16..20]));
 
-    blended = &now;
-    defer blended = null;
-    var edited: [96]u8 align(16) = now;
-    var copy: Copy = .{ .bytes = &edited };
-    var params: [96]u8 align(16) = @splat(0);
-    try testing.expect(!putChanged(@ptrCast(&params), &copy));
-    try testing.expectEqual(0, params[0] | params[1]);
-    std.mem.bytesAsValue([4]f32, edited[32..48])[3] = 0.25;
-    try testing.expect(putChanged(@ptrCast(&params), &copy));
-    try testing.expectEqual(2, params[0]);
-    try testing.expectEqual(0, params[1]);
-    try testing.expectEqual([4]f32{ 0, 0, 0, 0.25 }, std.mem.bytesToValue([4]f32, params[32..48]));
-    try testing.expectEqual(0, std.mem.bytesToValue(f32, params[16..20]));
-}
+        blended = &now;
+        defer blended = null;
+        var edited: [96]u8 align(16) = now;
+        var copy: Copy = .{ .bytes = &edited };
+        var params: [96]u8 align(16) = @splat(0);
+        try testing.expect(!putChanged(@ptrCast(&params), &copy));
+        try testing.expectEqual(0, params[0] | params[1]);
+        std.mem.bytesAsValue([4]f32, edited[32..48])[3] = 0.25;
+        try testing.expect(putChanged(@ptrCast(&params), &copy));
+        try testing.expectEqual(2, params[0]);
+        try testing.expectEqual(0, params[1]);
+        try testing.expectEqual([4]f32{ 0, 0, 0, 0.25 }, std.mem.bytesToValue([4]f32, params[32..48]));
+        try testing.expectEqual(0, std.mem.bytesToValue(f32, params[16..20]));
+    }
 
-test "a volume fades outside it" {
-    try testing.expectEqual(0.8, faded(0.8, 0, 100));
-    try testing.expectEqual(0.5, faded(1, 50, 100));
-    try testing.expectEqual(0, faded(1, 100, 100));
-    try testing.expectEqual(0, faded(1, 5, 0));
-    try testing.expectEqual(0, faded(1, -1, 100));
+    test "a volume fades outside it" {
+        try testing.expectEqual(0.8, faded(0.8, 0, 100));
+        try testing.expectEqual(0.5, faded(1, 50, 100));
+        try testing.expectEqual(0, faded(1, 100, 100));
+        try testing.expectEqual(0, faded(1, 5, 0));
+        try testing.expectEqual(0, faded(1, -1, 100));
+    }
+};
+
+test {
+    _ = tests;
 }

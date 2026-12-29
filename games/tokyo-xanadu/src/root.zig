@@ -1,6 +1,4 @@
 //! Tokyo Xanadu's own tweaks. What's in every ED8 game is in that plugin.
-
-const std = @import("std");
 const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const Party = @import("Party.zig");
@@ -34,6 +32,14 @@ comptime {
     W.entry.give(&plugin);
 }
 
+const tests = struct {
+    const std = @import("std");
+
+    test {
+        std.testing.refAllDecls(Party);
+    }
+};
+
 test {
-    std.testing.refAllDecls(Party);
+    _ = tests;
 }

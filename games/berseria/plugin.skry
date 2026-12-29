@@ -4,7 +4,7 @@ use Wraith;
 const plugin: Wraith.Plugin = {
     title: "Tales of Berseria",
     id: "wraith.berseria",
-    version: "0.0.2",
+    version: "0.0.3",
     summary: "Even frames for Tales of Berseria.",
     author: "Wraith",
     native: { x64: "wraith-berseria_x64.dll" },

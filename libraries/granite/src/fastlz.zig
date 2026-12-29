@@ -1,7 +1,5 @@
 //! FastLZ, its level 1, which is what Granite's tiles are packed with.
 
-const std = @import("std");
-
 pub const Error = error{ Corrupt, Unsupported };
 
 /// Unpacks `bytes` into `into`, and returns the length.
@@ -39,13 +37,21 @@ pub fn unpack(bytes: []const u8, into: []u8) Error!usize {
     }
 }
 
-test unpack {
-    var into: [32]u8 = undefined;
-    // Three literal bytes, the last one repeated, then a copy from the start
-    const there = [_]u8{ 2, 'a', 'b', 'c', 2 << 5, 0, 1 << 5, 6 };
-    try std.testing.expectEqualStrings("abcccccabc", into[0..try unpack(&there, &into)]);
-    try std.testing.expectError(error.Corrupt, unpack(there[0..3], &into));
-    try std.testing.expectError(error.Corrupt, unpack(&there, into[0..4]));
-    try std.testing.expectError(error.Corrupt, unpack(&.{ 0, 'a', 1 << 5, 1 }, &into));
-    try std.testing.expectError(error.Unsupported, unpack(&.{1 << 5}, &into));
+const tests = struct {
+    const std = @import("std");
+
+    test unpack {
+        var into: [32]u8 = undefined;
+        // Three literal bytes, the last one repeated, then a copy from the start
+        const there = [_]u8{ 2, 'a', 'b', 'c', 2 << 5, 0, 1 << 5, 6 };
+        try std.testing.expectEqualStrings("abcccccabc", into[0..try unpack(&there, &into)]);
+        try std.testing.expectError(error.Corrupt, unpack(there[0..3], &into));
+        try std.testing.expectError(error.Corrupt, unpack(&there, into[0..4]));
+        try std.testing.expectError(error.Corrupt, unpack(&.{ 0, 'a', 1 << 5, 1 }, &into));
+        try std.testing.expectError(error.Unsupported, unpack(&.{1 << 5}, &into));
+    }
+};
+
+test {
+    _ = tests;
 }

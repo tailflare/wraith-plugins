@@ -561,147 +561,153 @@ pub fn Clips(comptime tag: F.FalcomEd8) type {
     };
 }
 
-/// A model with two voices, the second playing alone.
-fn Fake(comptime tag: F.FalcomEd8) type {
-    return struct {
-        const X = Clips(tag);
-        const Fakes = @This();
+const tests = struct {
+    /// A model with two voices, the second playing alone.
+    fn Fake(comptime tag: F.FalcomEd8) type {
+        return struct {
+            const X = Clips(tag);
+            const Fakes = @This();
 
-        clips: [3]X.Clip = @splat(std.mem.zeroes(X.Clip)),
-        voices: [2]X.Voice = @splat(std.mem.zeroes(X.Voice)),
-        clocks: [2]X.ClockWas = @splat(std.mem.zeroes(X.ClockWas)),
-        weights: [2]f32 = .{ 0, 1 },
-        froms: [2]f32 = .{ 0.5, 0.25 },
-        layer: [1]X.Layer = @splat(if (X.has_layers) std.mem.zeroes(X.Layer) else {}),
-        blender: if (X.has_layers) void else Ed8.Blender = if (X.has_layers) {} else std.mem.zeroes(Ed8.Blender),
-        animator: X.Animator = std.mem.zeroes(X.Animator),
-        voice_list: [2]?*X.Voice = undefined,
-        intervals: if (X.has_layers) void else [2]?*Ed8.Interval = undefined,
-        scalers: if (X.has_layers) void else [2]?*Ed8.Scaler = undefined,
+            clips: [3]X.Clip = @splat(std.mem.zeroes(X.Clip)),
+            voices: [2]X.Voice = @splat(std.mem.zeroes(X.Voice)),
+            clocks: [2]X.ClockWas = @splat(std.mem.zeroes(X.ClockWas)),
+            weights: [2]f32 = .{ 0, 1 },
+            froms: [2]f32 = .{ 0.5, 0.25 },
+            layer: [1]X.Layer = @splat(if (X.has_layers) std.mem.zeroes(X.Layer) else {}),
+            blender: if (X.has_layers) void else Ed8.Blender = if (X.has_layers) {} else std.mem.zeroes(Ed8.Blender),
+            animator: X.Animator = std.mem.zeroes(X.Animator),
+            voice_list: [2]?*X.Voice = undefined,
+            intervals: if (X.has_layers) void else [2]?*Ed8.Interval = undefined,
+            scalers: if (X.has_layers) void else [2]?*Ed8.Scaler = undefined,
 
-        var seen: struct { weights: [2]f32, clip: ?*X.Clip, at: f32, was_stopped: bool } = undefined;
+            var seen: struct { weights: [2]f32, clip: ?*X.Clip, at: f32, was_stopped: bool } = undefined;
 
-        fn link(x: *Fakes) void {
-            x.voice_list = .{ &x.voices[0], &x.voices[1] };
-            x.animator.isStopped = true;
-            x.animator.ended = @ptrCast(x);
-            for (&x.voices) |*voice| voice.clip = &x.clips[0];
-            if (X.has_layers) {
-                for (&x.voices, &x.clocks) |*voice, *clock| voice.time = clock;
-                const layer = &x.layer[0];
-                layer.voiceCount = 2 | 0x8000_0000;
-                layer.voices = &x.voice_list[0];
-                layer.weights = &x.weights[0];
-                if (X.has_froms) layer.froms = &x.froms[0];
-                layer.weight = 1;
-                x.animator.layerCount = 1;
-                x.animator.layers = &x.layer[0];
-            } else {
-                for (&x.clocks, &x.intervals, &x.scalers) |*clock, *interval, *scaler| {
-                    interval.* = &clock.interval;
-                    scaler.* = &clock.scaler;
+            fn link(x: *Fakes) void {
+                x.voice_list = .{ &x.voices[0], &x.voices[1] };
+                x.animator.isStopped = true;
+                x.animator.ended = @ptrCast(x);
+                for (&x.voices) |*voice| voice.clip = &x.clips[0];
+                if (X.has_layers) {
+                    for (&x.voices, &x.clocks) |*voice, *clock| voice.time = clock;
+                    const layer = &x.layer[0];
+                    layer.voiceCount = 2 | 0x8000_0000;
+                    layer.voices = &x.voice_list[0];
+                    layer.weights = &x.weights[0];
+                    if (X.has_froms) layer.froms = &x.froms[0];
+                    layer.weight = 1;
+                    x.animator.layerCount = 1;
+                    x.animator.layers = &x.layer[0];
+                } else {
+                    for (&x.clocks, &x.intervals, &x.scalers) |*clock, *interval, *scaler| {
+                        interval.* = &clock.interval;
+                        scaler.* = &clock.scaler;
+                    }
+                    x.blender.count = 2;
+                    x.blender.weights = &x.weights[0];
+                    x.animator.blender = &x.blender;
+                    x.animator.voices = &x.voice_list[0];
+                    x.animator.intervals = &x.intervals[0];
+                    x.animator.scalers = &x.scalers[0];
                 }
-                x.blender.count = 2;
-                x.blender.weights = &x.weights[0];
-                x.animator.blender = &x.blender;
-                x.animator.voices = &x.voice_list[0];
-                x.animator.intervals = &x.intervals[0];
-                x.animator.scalers = &x.scalers[0];
-            }
-        }
-
-        fn advance(animator: *X.Animator, dt: f32) callconv(skry.thiscall) void {
-            std.testing.expectEqual(0, dt) catch unreachable;
-            const voices = if (X.has_layers) X.layersOf(animator)[0].voices else animator.voices;
-            const weights = if (X.has_froms) X.layersOf(animator)[0].froms else if (X.has_layers) X.layersOf(animator)[0].weights else animator.blender.?.weights;
-            const voice = voices.?.*.?;
-            seen = .{
-                .weights = X.many(f32, weights, 2)[0..2].*,
-                .clip = voice.clip,
-                .at = if (X.has_layers) voice.time.?.start + voice.time.?.position else animator.intervals.?.*.?.start + animator.scalers.?.*.?.offset,
-                .was_stopped = animator.isStopped,
-            };
-            // As it does at a clip's end
-            if (X.has_layers) voice.time.?.hasEnded = true;
-        }
-
-        fn check() !void {
-            const testing = std.testing;
-            var x: Fakes = .{};
-            x.link();
-            const was = x;
-            X.advance.original = Fakes.advance;
-            var entry: X.Entry = .{ .entity = undefined };
-            defer entry.wants.deinit(testing.allocator);
-            defer entry.slots.deinit(testing.allocator);
-            defer entry.layers.deinit(testing.allocator);
-            try entry.wants.append(testing.allocator, .{ .clip = &x.clips[1], .start = 1, .length = 4, .at = 1.5, .weight = 0.75 });
-            try X.find(testing.allocator, &entry, &x.animator);
-            X.sample(&entry, &x.animator);
-            try testing.expectEqual([2]f32{ 0.75, 0.25 }, seen.weights);
-            try testing.expectEqual(&x.clips[1], seen.clip.?);
-            try testing.expectEqual(2.5, seen.at);
-            try testing.expect(!seen.was_stopped);
-            inline for (.{ "clips", "voices", "clocks", "weights", "froms", "layer", "blender", "animator" }) |name| {
-                try testing.expectEqualSlices(u8, std.mem.asBytes(&@field(was, name)), std.mem.asBytes(&@field(x, name)));
             }
 
-            // More than it has voices for, with none left for the game's
-            for (0..2) |_| try entry.wants.append(testing.allocator, .{ .clip = &x.clips[2], .start = 0, .length = 1, .at = 0, .weight = 0.125 });
-            try X.find(testing.allocator, &entry, &x.animator);
-            X.sample(&entry, &x.animator);
-            try testing.expectApproxEqAbs(1, seen.weights[0] + seen.weights[1], 1e-6);
-            try testing.expectEqual([2]f32{ 0, 1 }, x.weights);
-        }
-    };
-}
+            fn advance(animator: *X.Animator, dt: f32) callconv(skry.thiscall) void {
+                std.testing.expectEqual(0, dt) catch unreachable;
+                const voices = if (X.has_layers) X.layersOf(animator)[0].voices else animator.voices;
+                const weights = if (X.has_froms) X.layersOf(animator)[0].froms else if (X.has_layers) X.layersOf(animator)[0].weights else animator.blender.?.weights;
+                const voice = voices.?.*.?;
+                seen = .{
+                    .weights = X.many(f32, weights, 2)[0..2].*,
+                    .clip = voice.clip,
+                    .at = if (X.has_layers) voice.time.?.start + voice.time.?.position else animator.intervals.?.*.?.start + animator.scalers.?.*.?.offset,
+                    .was_stopped = animator.isStopped,
+                };
+                // As it does at a clip's end
+                if (X.has_layers) voice.time.?.hasEnded = true;
+            }
 
-test "all of a character's animations are listed" {
-    const testing = std.testing;
-    inline for (F.FalcomEd8.here) |tag| {
-        const X = Clips(tag);
-        if (!X.has_table) continue;
-        const Row = X.Table.Row;
-        // Its rows aren't at a multiple of 4
-        const File = extern struct {
-            header: [0x18]u8 align(4) = @splat(0),
-            functions: [2]u32 = .{ 0x18, @offsetOf(@This(), "rows") },
-            names: [2]u16 = .{ @offsetOf(@This(), "first"), @offsetOf(@This(), "second") },
-            first: [4:0]u8 = "Init".*,
-            second: [14:0]u8 = "AnimeClipTable".*,
-            rows: [3 * @sizeOf(Row)]u8 = @splat(0),
+            fn check() !void {
+                const testing = std.testing;
+                var x: Fakes = .{};
+                x.link();
+                const was = x;
+                X.advance.original = Fakes.advance;
+                var entry: X.Entry = .{ .entity = undefined };
+                defer entry.wants.deinit(testing.allocator);
+                defer entry.slots.deinit(testing.allocator);
+                defer entry.layers.deinit(testing.allocator);
+                try entry.wants.append(testing.allocator, .{ .clip = &x.clips[1], .start = 1, .length = 4, .at = 1.5, .weight = 0.75 });
+                try X.find(testing.allocator, &entry, &x.animator);
+                X.sample(&entry, &x.animator);
+                try testing.expectEqual([2]f32{ 0.75, 0.25 }, seen.weights);
+                try testing.expectEqual(&x.clips[1], seen.clip.?);
+                try testing.expectEqual(2.5, seen.at);
+                try testing.expect(!seen.was_stopped);
+                inline for (.{ "clips", "voices", "clocks", "weights", "froms", "layer", "blender", "animator" }) |name| {
+                    try testing.expectEqualSlices(u8, std.mem.asBytes(&@field(was, name)), std.mem.asBytes(&@field(x, name)));
+                }
+
+                // More than it has voices for, with none left for the game's
+                for (0..2) |_| try entry.wants.append(testing.allocator, .{ .clip = &x.clips[2], .start = 0, .length = 1, .at = 0, .weight = 0.125 });
+                try X.find(testing.allocator, &entry, &x.animator);
+                X.sample(&entry, &x.animator);
+                try testing.expectApproxEqAbs(1, seen.weights[0] + seen.weights[1], 1e-6);
+                try testing.expectEqual([2]f32{ 0, 1 }, x.weights);
+            }
         };
-        const rowOf = struct {
-            fn rowOf(groups: u32, name: []const u8) Row {
-                var row: Row = std.mem.zeroes(Row);
-                row.groups = groups;
-                @memcpy(row.name[0..name.len], name);
-                return row;
-            }
-        }.rowOf;
-        const first = [_]Row{ rowOf(1, "AniWait"), rowOf(4, "AniEvClap") };
-        var added = [_]Row{rowOf(0, "AniBtlAttack")};
-        var bytes: File = .{};
-        const file: *Ed8.ScriptFile = @ptrCast(&bytes);
-        file.functions = @offsetOf(File, "functions");
-        file.names = @offsetOf(File, "names");
-        file.count = 2;
-        @memcpy(bytes.rows[0 .. 2 * @sizeOf(Row)], std.mem.sliceAsBytes(&first));
-        const script = try testing.allocator.create(Ed8.Script(tag));
-        defer testing.allocator.destroy(script);
-        script.file = file;
-        const who = try testing.allocator.create(X.Character);
-        defer testing.allocator.destroy(who);
-        who.* = std.mem.zeroes(X.Character);
-        who.script = script;
-        who.clips = &added[0];
-        who.clipCount = 1 | 0x8000_0000;
-        var all: X.Table = .of(who);
-        for ([_][]const u8{ "AniWait", "AniEvClap", "AniBtlAttack" }) |name| try testing.expectEqualStrings(name, X.nameOf(all.next().?));
-        try testing.expectEqual(null, all.next());
     }
-}
 
-test "the game's animation is as it was" {
-    inline for (F.FalcomEd8.here) |tag| try Fake(tag).check();
+    test "all of a character's animations are listed" {
+        const testing = std.testing;
+        inline for (F.FalcomEd8.here) |tag| {
+            const X = Clips(tag);
+            if (!X.has_table) continue;
+            const Row = X.Table.Row;
+            // Its rows aren't at a multiple of 4
+            const File = extern struct {
+                header: [0x18]u8 align(4) = @splat(0),
+                functions: [2]u32 = .{ 0x18, @offsetOf(@This(), "rows") },
+                names: [2]u16 = .{ @offsetOf(@This(), "first"), @offsetOf(@This(), "second") },
+                first: [4:0]u8 = "Init".*,
+                second: [14:0]u8 = "AnimeClipTable".*,
+                rows: [3 * @sizeOf(Row)]u8 = @splat(0),
+            };
+            const rowOf = struct {
+                fn rowOf(groups: u32, name: []const u8) Row {
+                    var row: Row = std.mem.zeroes(Row);
+                    row.groups = groups;
+                    @memcpy(row.name[0..name.len], name);
+                    return row;
+                }
+            }.rowOf;
+            const first = [_]Row{ rowOf(1, "AniWait"), rowOf(4, "AniEvClap") };
+            var added = [_]Row{rowOf(0, "AniBtlAttack")};
+            var bytes: File = .{};
+            const file: *Ed8.ScriptFile = @ptrCast(&bytes);
+            file.functions = @offsetOf(File, "functions");
+            file.names = @offsetOf(File, "names");
+            file.count = 2;
+            @memcpy(bytes.rows[0 .. 2 * @sizeOf(Row)], std.mem.sliceAsBytes(&first));
+            const script = try testing.allocator.create(Ed8.Script(tag));
+            defer testing.allocator.destroy(script);
+            script.file = file;
+            const who = try testing.allocator.create(X.Character);
+            defer testing.allocator.destroy(who);
+            who.* = std.mem.zeroes(X.Character);
+            who.script = script;
+            who.clips = &added[0];
+            who.clipCount = 1 | 0x8000_0000;
+            var all: X.Table = .of(who);
+            for ([_][]const u8{ "AniWait", "AniEvClap", "AniBtlAttack" }) |name| try testing.expectEqualStrings(name, X.nameOf(all.next().?));
+            try testing.expectEqual(null, all.next());
+        }
+    }
+
+    test "the game's animation is as it was" {
+        inline for (F.FalcomEd8.here) |tag| try Fake(tag).check();
+    }
+};
+
+test {
+    _ = tests;
 }

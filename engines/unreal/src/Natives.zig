@@ -84,7 +84,13 @@ pub fn vtableOf(ue: *const Reflection, class: usize) usize {
     return ue.mem.ptr(default) orelse 0;
 }
 
-test "calls go from their end, back too" {
-    try std.testing.expectEqual(0x1015, targetOf(0x1000, 0x10));
-    try std.testing.expectEqual(0xF05, targetOf(0x1000, -0x100));
+const tests = struct {
+    test "calls go from their end, back too" {
+        try std.testing.expectEqual(0x1015, targetOf(0x1000, 0x10));
+        try std.testing.expectEqual(0xF05, targetOf(0x1000, -0x100));
+    }
+};
+
+test {
+    _ = tests;
 }

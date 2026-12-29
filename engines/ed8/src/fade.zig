@@ -1,6 +1,4 @@
 //! The field asks characters near the camera to fade out. `NoFade` has it ask them back in.
-
-const std = @import("std");
 const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const F = @import("ed8plugin");
@@ -104,10 +102,18 @@ fn localAt(code: *const [32]u8) ?i8 {
     return null;
 }
 
-test localAt {
-    const cs1 = [_]u8{ 0x8B, 0x4D, 0xF3, 0xD9, 0x1C, 0x24, 0x51, 0x8B, 0xCF } ++ @as([23]u8, @splat(0));
-    const cs2 = [_]u8{ 0x51, 0x8B, 0xCB, 0xF3, 0x0F, 0x11, 0x04, 0x24, 0xFF, 0x75, 0x0B } ++ @as([21]u8, @splat(0));
-    try std.testing.expectEqual(@as(?i8, -13), localAt(&cs1));
-    try std.testing.expectEqual(@as(?i8, 11), localAt(&cs2));
-    try std.testing.expectEqual(@as(?i8, null), localAt(&@splat(0)));
+const tests = struct {
+    const std = @import("std");
+
+    test localAt {
+        const cs1 = [_]u8{ 0x8B, 0x4D, 0xF3, 0xD9, 0x1C, 0x24, 0x51, 0x8B, 0xCF } ++ @as([23]u8, @splat(0));
+        const cs2 = [_]u8{ 0x51, 0x8B, 0xCB, 0xF3, 0x0F, 0x11, 0x04, 0x24, 0xFF, 0x75, 0x0B } ++ @as([21]u8, @splat(0));
+        try std.testing.expectEqual(@as(?i8, -13), localAt(&cs1));
+        try std.testing.expectEqual(@as(?i8, 11), localAt(&cs2));
+        try std.testing.expectEqual(@as(?i8, null), localAt(&@splat(0)));
+    }
+};
+
+test {
+    _ = tests;
 }

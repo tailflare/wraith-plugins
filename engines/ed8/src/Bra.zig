@@ -69,34 +69,40 @@ fn intAt(bytes: []const u8, at: usize) u32 {
     return std.mem.readInt(u32, bytes[at..][0..4], .little);
 }
 
-test Bra {
-    const testing = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const names = [_][]const u8{ "A.pkg", "dlc\\B.pkg\x00" };
-    var out: std.ArrayList(u8) = .empty;
-    try out.appendSlice(a, "PDA\x00");
-    for ([_]u32{ 2, 50, names.len }) |x| try out.appendSlice(a, std.mem.asBytes(&x));
-    try out.appendNTimes(a, 0, 34);
-    // The time, a hash, its size there and unpacked, its name's and flags, and where it is
-    for (names, [_]u32{ 16, 33 }) |name, start| {
-        for ([_]u32{ 1, 2, 17, 9, @as(u32, @intCast(name.len)) | 0x20_0000, start }) |x| try out.appendSlice(a, std.mem.asBytes(&x));
-        try out.appendSlice(a, name);
+const tests = struct {
+    test Bra {
+        const testing = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const names = [_][]const u8{ "A.pkg", "dlc\\B.pkg\x00" };
+        var out: std.ArrayList(u8) = .empty;
+        try out.appendSlice(a, "PDA\x00");
+        for ([_]u32{ 2, 50, names.len }) |x| try out.appendSlice(a, std.mem.asBytes(&x));
+        try out.appendNTimes(a, 0, 34);
+        // The time, a hash, its size there and unpacked, its name's and flags, and where it is
+        for (names, [_]u32{ 16, 33 }) |name, start| {
+            for ([_]u32{ 1, 2, 17, 9, @as(u32, @intCast(name.len)) | 0x20_0000, start }) |x| try out.appendSlice(a, std.mem.asBytes(&x));
+            try out.appendSlice(a, name);
+        }
+        var bytes: sdk.reading.OfBytes = .{ .bytes = out.items };
+        var x: Bra = try .open(a, .from(&bytes));
+        for ([_][]const u8{ "A.pkg", "dlc\\B.pkg" }, [_]u64{ 32, 49 }) |name, at| {
+            const one = (try x.next()).?;
+            try testing.expectEqualStrings(name, one.name);
+            try testing.expectEqual(Place{ .at = at, .packed_size = 1, .size = 9 }, one.place);
+        }
+        try testing.expectEqual(null, try x.next());
+        // Cut short, and something else
+        bytes.bytes = out.items[0 .. out.items.len - 3];
+        var short: Bra = try .open(a, .from(&bytes));
+        _ = try short.next();
+        try testing.expectError(error.Unreadable, short.next());
+        bytes.bytes = "something else, longer";
+        try testing.expectError(error.Unreadable, open(a, .from(&bytes)));
     }
-    var bytes: sdk.reading.OfBytes = .{ .bytes = out.items };
-    var x: Bra = try .open(a, .from(&bytes));
-    for ([_][]const u8{ "A.pkg", "dlc\\B.pkg" }, [_]u64{ 32, 49 }) |name, at| {
-        const one = (try x.next()).?;
-        try testing.expectEqualStrings(name, one.name);
-        try testing.expectEqual(Place{ .at = at, .packed_size = 1, .size = 9 }, one.place);
-    }
-    try testing.expectEqual(null, try x.next());
-    // Cut short, and something else
-    bytes.bytes = out.items[0 .. out.items.len - 3];
-    var short: Bra = try .open(a, .from(&bytes));
-    _ = try short.next();
-    try testing.expectError(error.Unreadable, short.next());
-    bytes.bytes = "something else, longer";
-    try testing.expectError(error.Unreadable, open(a, .from(&bytes)));
+};
+
+test {
+    _ = tests;
 }

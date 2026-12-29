@@ -103,51 +103,57 @@ fn int(comptime T: type, bytes: []const u8, from: usize) T {
     return std.mem.readInt(T, bytes[from..][0..@sizeOf(T)], .little);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn opened(bytes: []const u8) Error!Archive {
-    var of: sdk.reading.OfBytes = .{ .bytes = bytes };
-    return open(testing.allocator, .from(&of));
-}
+    fn opened(bytes: []const u8) Error!Archive {
+        var of: sdk.reading.OfBytes = .{ .bytes = bytes };
+        return open(testing.allocator, .from(&of));
+    }
 
-test "a p3a's files" {
-    const a = testing.allocator;
-    var bytes: [p3a_header + 2 * p3a_entry]u8 = @splat(0);
-    @memcpy(bytes[0..8], p3a_magic);
-    std.mem.writeInt(u32, bytes[12..16], 1200, .little);
-    std.mem.writeInt(u64, bytes[16..24], 2, .little);
-    std.mem.writeInt(u32, bytes[44..48], p3a_entry, .little);
-    const e = bytes[p3a_header..][0..p3a_entry];
-    @memcpy(e[0..12], "table/a.json");
-    for ([_]u64{ 3, 10, 40, 1000 }, 0..) |value, i| std.mem.writeInt(u64, e[p3a_name + i * 8 ..][0..8], value, .little);
-    const x = try opened(&bytes);
-    defer x.deinit(a);
-    try testing.expectEqual(2, x.count);
-    const first = x.at(0).?;
-    try testing.expectEqualStrings("table/a.json", first.path);
-    try testing.expectEqual([3]u64{ 10, 40, 1000 }, [3]u64{ first.packed_size, first.size, first.start });
-    try testing.expectEqual(null, x.at(1));
+    test "a p3a's files" {
+        const a = testing.allocator;
+        var bytes: [p3a_header + 2 * p3a_entry]u8 = @splat(0);
+        @memcpy(bytes[0..8], p3a_magic);
+        std.mem.writeInt(u32, bytes[12..16], 1200, .little);
+        std.mem.writeInt(u64, bytes[16..24], 2, .little);
+        std.mem.writeInt(u32, bytes[44..48], p3a_entry, .little);
+        const e = bytes[p3a_header..][0..p3a_entry];
+        @memcpy(e[0..12], "table/a.json");
+        for ([_]u64{ 3, 10, 40, 1000 }, 0..) |value, i| std.mem.writeInt(u64, e[p3a_name + i * 8 ..][0..8], value, .little);
+        const x = try opened(&bytes);
+        defer x.deinit(a);
+        try testing.expectEqual(2, x.count);
+        const first = x.at(0).?;
+        try testing.expectEqualStrings("table/a.json", first.path);
+        try testing.expectEqual([3]u64{ 10, 40, 1000 }, [3]u64{ first.packed_size, first.size, first.start });
+        try testing.expectEqual(null, x.at(1));
 
-    try testing.expectError(error.Unreadable, opened(bytes[0 .. bytes.len - 1]));
-    std.mem.writeInt(u32, bytes[12..16], 1100, .little);
-    try testing.expectError(error.Unsupported, opened(&bytes));
-}
+        try testing.expectError(error.Unreadable, opened(bytes[0 .. bytes.len - 1]));
+        std.mem.writeInt(u32, bytes[12..16], 1100, .little);
+        try testing.expectError(error.Unsupported, opened(&bytes));
+    }
 
-test "a pac's files" {
-    const a = testing.allocator;
-    const names = "table/a.tbl\x00";
-    var bytes: [pac_header + 2 * pac_entry + names.len]u8 = @splat(0);
-    @memcpy(bytes[0..4], "FPAC");
-    std.mem.writeInt(u32, bytes[4..8], 2, .little);
-    std.mem.writeInt(u32, bytes[8..12], bytes.len, .little);
-    for ([_]u64{ 5, bytes.len - names.len, 40, 1000, 6, 0xffff, 1, 1 }, 0..) |value, i| std.mem.writeInt(u64, bytes[pac_header + i * 8 ..][0..8], value, .little);
-    @memcpy(bytes[bytes.len - names.len ..], names);
-    const x = try opened(&bytes);
-    defer x.deinit(a);
-    try testing.expectEqualStrings("table/a.tbl", x.at(0).?.path);
-    try testing.expectEqual([2]u64{ 40, 1000 }, [2]u64{ x.at(0).?.size, x.at(0).?.start });
-    // Its name is outside it
-    try testing.expectEqual(null, x.at(1));
+    test "a pac's files" {
+        const a = testing.allocator;
+        const names = "table/a.tbl\x00";
+        var bytes: [pac_header + 2 * pac_entry + names.len]u8 = @splat(0);
+        @memcpy(bytes[0..4], "FPAC");
+        std.mem.writeInt(u32, bytes[4..8], 2, .little);
+        std.mem.writeInt(u32, bytes[8..12], bytes.len, .little);
+        for ([_]u64{ 5, bytes.len - names.len, 40, 1000, 6, 0xffff, 1, 1 }, 0..) |value, i| std.mem.writeInt(u64, bytes[pac_header + i * 8 ..][0..8], value, .little);
+        @memcpy(bytes[bytes.len - names.len ..], names);
+        const x = try opened(&bytes);
+        defer x.deinit(a);
+        try testing.expectEqualStrings("table/a.tbl", x.at(0).?.path);
+        try testing.expectEqual([2]u64{ 40, 1000 }, [2]u64{ x.at(0).?.size, x.at(0).?.start });
+        // Its name is outside it
+        try testing.expectEqual(null, x.at(1));
 
-    try testing.expectError(error.Unreadable, opened("not one of them at all"));
+        try testing.expectError(error.Unreadable, opened("not one of them at all"));
+    }
+};
+
+test {
+    _ = tests;
 }

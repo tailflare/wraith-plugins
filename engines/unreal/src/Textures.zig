@@ -462,16 +462,22 @@ const Listing = struct {
 fn whyNot(err: W.PhaseError.Error) []const u8 {
     return switch (err) {
         error.NoFrames => "Unreal's update hasn't run yet",
-        error.CantMove => "it was asked where it can't wait for the game thread",
+        error.Deadlock => "it was asked where it can't wait for the game thread",
         error.Cancelled => "it was cancelled",
         error.Unexpected => "of an unknown error",
     };
 }
 
-test "base colours first, else by name" {
-    try std.testing.expect(colourScore("BaseColor_Tex") > colourScore("Normal"));
-    try std.testing.expect(colourScore("Albedo") > colourScore("Tint Color"));
-    try std.testing.expect(colourScore("Detail") > colourScore("ORM"));
-    try std.testing.expectEqual(1, scoreOf("T_Sky", idOf("T_Sky")));
-    try std.testing.expectEqual(0, scoreOf("T_Clouds", idOf("T_Sky")));
+const tests = struct {
+    test "base colours first, else by name" {
+        try std.testing.expect(colourScore("BaseColor_Tex") > colourScore("Normal"));
+        try std.testing.expect(colourScore("Albedo") > colourScore("Tint Color"));
+        try std.testing.expect(colourScore("Detail") > colourScore("ORM"));
+        try std.testing.expectEqual(1, scoreOf("T_Sky", idOf("T_Sky")));
+        try std.testing.expectEqual(0, scoreOf("T_Clouds", idOf("T_Sky")));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -197,11 +197,17 @@ pub fn release(object: usize) void {
     _ = method(o, 2, fn (*anyopaque) callconv(.winapi) u32)(o);
 }
 
-test "mips fit" {
-    try std.testing.expect(mipFits(2048, 1024, 2048, 1024));
-    try std.testing.expect(mipFits(2048, 1024, 256, 128));
-    try std.testing.expect(mipFits(2048, 1024, 2, 1));
-    try std.testing.expect(mipFits(2048, 1024, 1, 1));
-    try std.testing.expect(!mipFits(2048, 1024, 1024, 1024));
-    try std.testing.expect(!mipFits(2048, 1024, 4096, 2048));
+const tests = struct {
+    test "mips fit" {
+        try std.testing.expect(mipFits(2048, 1024, 2048, 1024));
+        try std.testing.expect(mipFits(2048, 1024, 256, 128));
+        try std.testing.expect(mipFits(2048, 1024, 2, 1));
+        try std.testing.expect(mipFits(2048, 1024, 1, 1));
+        try std.testing.expect(!mipFits(2048, 1024, 1024, 1024));
+        try std.testing.expect(!mipFits(2048, 1024, 4096, 2048));
+    }
+};
+
+test {
+    _ = tests;
 }

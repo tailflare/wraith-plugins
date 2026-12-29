@@ -322,13 +322,19 @@ fn remove(array: usize, item: usize) void {
     list.num -= 1;
 }
 
-test "one's put in an array with room, and taken out keeping the others' order" {
-    var items = [_]usize{ 1, 2, 3, 0 };
-    var list: U.TArray(i32) = .{ .data = @ptrCast(&items), .num = 3, .max = 4 };
-    try std.testing.expect(insert(@intFromPtr(&list), 9));
-    try std.testing.expectEqual(4, list.num);
-    try std.testing.expectEqual([_]usize{ 1, 2, 3, 9 }, items);
-    remove(@intFromPtr(&list), 2);
-    try std.testing.expectEqual(3, list.num);
-    try std.testing.expectEqualSlices(usize, &.{ 1, 3, 9 }, items[0..3]);
+const tests = struct {
+    test "one's put in an array with room, and taken out keeping the others' order" {
+        var items = [_]usize{ 1, 2, 3, 0 };
+        var list: U.TArray(i32) = .{ .data = @ptrCast(&items), .num = 3, .max = 4 };
+        try std.testing.expect(insert(@intFromPtr(&list), 9));
+        try std.testing.expectEqual(4, list.num);
+        try std.testing.expectEqual([_]usize{ 1, 2, 3, 9 }, items);
+        remove(@intFromPtr(&list), 2);
+        try std.testing.expectEqual(3, list.num);
+        try std.testing.expectEqualSlices(usize, &.{ 1, 3, 9 }, items[0..3]);
+    }
+};
+
+test {
+    _ = tests;
 }

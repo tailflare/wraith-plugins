@@ -17,6 +17,8 @@ With this repo as a dev folder they don't load, as `.wraithignore` lists them. `
 `--optimize fast` builds them as they're released, and `--wraith ..\wraith` builds against a Wraith checkout's own
 build and SDK.
 
+`node scripts/bump.mjs` bumps the patch version of every plugin that's published, so not those at 0.0.0. `--dry-run` only lists them.
+
 ## License
 
 AGPL-3.0, see [LICENSE](LICENSE), unless a package has a license of its own.

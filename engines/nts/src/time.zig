@@ -1,6 +1,4 @@
 //! The game's update, and the world's speed. Its menus and camera go on as it's slowed or stopped.
-
-const std = @import("std");
 const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const N = @import("ntsplugin");
@@ -90,12 +88,20 @@ pub fn Time(comptime tag: N.BandaiNts) type {
     };
 }
 
-test factorOf {
-    try std.testing.expectEqual(1, factorOf(.{}));
-    try std.testing.expectEqual(0.5, factorOf(.{ .simulation = 0.5 }));
-    // Never 0, which it divides by
-    try std.testing.expect(factorOf(.{ .simulation = 0 }) > 0);
-    try std.testing.expect(factorOf(.{ .paused = true }) > 0);
-    // And 33 ms of it is lost in a second's worth
-    try std.testing.expectEqual(1, @as(f32, 1) + 0.033 * factorOf(.{ .paused = true }));
+const tests = struct {
+    const std = @import("std");
+
+    test factorOf {
+        try std.testing.expectEqual(1, factorOf(.{}));
+        try std.testing.expectEqual(0.5, factorOf(.{ .simulation = 0.5 }));
+        // Never 0, which it divides by
+        try std.testing.expect(factorOf(.{ .simulation = 0 }) > 0);
+        try std.testing.expect(factorOf(.{ .paused = true }) > 0);
+        // And 33 ms of it is lost in a second's worth
+        try std.testing.expectEqual(1, @as(f32, 1) + 0.033 * factorOf(.{ .paused = true }));
+    }
+};
+
+test {
+    _ = tests;
 }

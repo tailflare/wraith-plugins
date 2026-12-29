@@ -70,29 +70,35 @@ comptime {
     }
 }
 
-test "exposure goes over the game's, and back" {
-    const a = std.testing.allocator;
-    defer {
-        changed.deinit(a);
-        changed = .empty;
+const tests = struct {
+    test "exposure goes over the game's, and back" {
+        const a = std.testing.allocator;
+        defer {
+            changed.deinit(a);
+            changed = .empty;
+        }
+        var bias: f32 = -13;
+        try std.testing.expectEqual(0, brighterBy(&bias));
+        brighten(a, &bias, .brighter, 0.35);
+        try std.testing.expectEqual(-12.65, bias);
+        try std.testing.expectEqual(0.35, brighterBy(&bias));
+        // Again without going back first
+        brighten(a, &bias, .brighter, 2);
+        try std.testing.expectEqual(-11, bias);
+        brighten(a, &bias, .brighter, 0);
+        try std.testing.expectEqual(-13, bias);
+        brighten(a, &bias, .brighter, 2);
+        // The game moves to another scene
+        bias = -8;
+        try std.testing.expectEqual(0, brighterBy(&bias));
+        brighten(a, &bias, .brighter, 2);
+        try std.testing.expectEqual(-6, bias);
+        brighten(a, &bias, .darker, 2);
+        try std.testing.expectEqual(-10, bias);
+        try std.testing.expectEqual(2, brighterBy(&bias));
     }
-    var bias: f32 = -13;
-    try std.testing.expectEqual(0, brighterBy(&bias));
-    brighten(a, &bias, .brighter, 0.35);
-    try std.testing.expectEqual(-12.65, bias);
-    try std.testing.expectEqual(0.35, brighterBy(&bias));
-    // Again without going back first
-    brighten(a, &bias, .brighter, 2);
-    try std.testing.expectEqual(-11, bias);
-    brighten(a, &bias, .brighter, 0);
-    try std.testing.expectEqual(-13, bias);
-    brighten(a, &bias, .brighter, 2);
-    // The game moves to another scene
-    bias = -8;
-    try std.testing.expectEqual(0, brighterBy(&bias));
-    brighten(a, &bias, .brighter, 2);
-    try std.testing.expectEqual(-6, bias);
-    brighten(a, &bias, .darker, 2);
-    try std.testing.expectEqual(-10, bias);
-    try std.testing.expectEqual(2, brighterBy(&bias));
+};
+
+test {
+    _ = tests;
 }

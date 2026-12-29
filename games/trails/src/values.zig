@@ -72,8 +72,14 @@ comptime {
     T.toScript.give(toScript);
 }
 
-test fromScript {
-    try std.testing.expectEqual(0, fromScript(@fromBackingInt(0)).get());
-    for ([_]i32{ 0, 7, -3 }) |n| try std.testing.expectEqual(n, fromScript(toScript(n)).get());
-    try std.testing.expectEqual(null, fromScript(@fromBackingInt(2 << 30)).get());
+const tests = struct {
+    test fromScript {
+        try std.testing.expectEqual(0, fromScript(@fromBackingInt(0)).get());
+        for ([_]i32{ 0, 7, -3 }) |n| try std.testing.expectEqual(n, fromScript(toScript(n)).get());
+        try std.testing.expectEqual(null, fromScript(@fromBackingInt(2 << 30)).get());
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -71,8 +71,14 @@ comptime {
     W.entry.give(&plugin);
 }
 
+const tests = struct {
+    test {
+        _ = @import("places.zig");
+        // Every game's code compiles
+        inline for (F.FalcomYamaneko.here) |tag| _ = Game.of(tag);
+    }
+};
+
 test {
-    _ = @import("places.zig");
-    // Every game's code compiles
-    inline for (F.FalcomYamaneko.here) |tag| _ = Game.of(tag);
+    _ = tests;
 }

@@ -35,9 +35,15 @@ pub fn nameOf(comptime tag: F.FalcomEd8, id: i16) ?[]const u8 {
     return null;
 }
 
-test textAt {
-    try std.testing.expectEqualStrings("", textAt(null));
-    const text: [5]u8 align(2) = "Rean".* ++ .{0};
-    try std.testing.expectEqualStrings("Rean", textAt(&text[0]));
-    try std.testing.expectEqualStrings("Rean", textAt(@ptrFromInt(@intFromPtr(&text) | 1)));
+const tests = struct {
+    test textAt {
+        try std.testing.expectEqualStrings("", textAt(null));
+        const text: [5]u8 align(2) = "Rean".* ++ .{0};
+        try std.testing.expectEqualStrings("Rean", textAt(&text[0]));
+        try std.testing.expectEqualStrings("Rean", textAt(@ptrFromInt(@intFromPtr(&text) | 1)));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -183,49 +183,55 @@ fn same(a: []const u8, b: []const u8) bool {
     return true;
 }
 
-fn pathIn(scope: []const u8, text: []const u8) W.AssetId {
-    return .{ .kind = .path, .scope = .from(scope), .text = .from(text), .value = 0 };
-}
+const tests = struct {
+    fn pathIn(scope: []const u8, text: []const u8) W.AssetId {
+        return .{ .kind = .path, .scope = .from(scope), .text = .from(text), .value = 0 };
+    }
 
-test "what shares an id is one, its oldest key kept, and a name others share tells nothing" {
-    start(std.testing.allocator);
-    defer stop();
-    var held: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer held.deinit();
-    const a = held.allocator();
-    const number: W.AssetId = .{ .kind = .number, .scope = .from(object_scope), .text = .empty, .value = 7 };
-    const named: W.AssetId = .{ .kind = .name, .scope = .from(object_scope), .text = .from("Hero"), .value = 0 };
-    const object = try place(a, .object, &.{ number, named }, "Texture2D", "", 4, true);
-    const asset = try place(a, .object, &.{pathIn("chars.bundle", "assets/hero.png")}, "", "", null, false);
-    try std.testing.expect(object.key != asset.key);
-    const other = try place(a, .object, &.{ .{ .kind = .number, .scope = .from(object_scope), .text = .empty, .value = 8 }, named }, "", "", null, true);
-    try std.testing.expect(other.key != object.key);
+    test "what shares an id is one, its oldest key kept, and a name others share tells nothing" {
+        start(std.testing.allocator);
+        defer stop();
+        var held: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer held.deinit();
+        const a = held.allocator();
+        const number: W.AssetId = .{ .kind = .number, .scope = .from(object_scope), .text = .empty, .value = 7 };
+        const named: W.AssetId = .{ .kind = .name, .scope = .from(object_scope), .text = .from("Hero"), .value = 0 };
+        const object = try place(a, .object, &.{ number, named }, "Texture2D", "", 4, true);
+        const asset = try place(a, .object, &.{pathIn("chars.bundle", "assets/hero.png")}, "", "", null, false);
+        try std.testing.expect(object.key != asset.key);
+        const other = try place(a, .object, &.{ .{ .kind = .number, .scope = .from(object_scope), .text = .empty, .value = 8 }, named }, "", "", null, true);
+        try std.testing.expect(other.key != object.key);
 
-    // The same path in another case and slash
-    const loaded = try place(a, .object, &.{ number, named, pathIn("Chars.bundle", "Assets\\Hero.png") }, "Texture2D", "chars.bundle", null, true);
-    try std.testing.expectEqual(object.key, loaded.key);
-    try std.testing.expectEqualSlices(u64, &.{asset.key}, loaded.replaced);
-    try std.testing.expectEqual(3, loaded.record.ids.len);
-    try std.testing.expectEqual(4, loaded.record.size.?);
-    try std.testing.expect(!loaded.lists);
+        // The same path in another case and slash
+        const loaded = try place(a, .object, &.{ number, named, pathIn("Chars.bundle", "Assets\\Hero.png") }, "Texture2D", "chars.bundle", null, true);
+        try std.testing.expectEqual(object.key, loaded.key);
+        try std.testing.expectEqualSlices(u64, &.{asset.key}, loaded.replaced);
+        try std.testing.expectEqual(3, loaded.record.ids.len);
+        try std.testing.expectEqual(4, loaded.record.size.?);
+        try std.testing.expect(!loaded.lists);
 
-    // Listed again without the path, it keeps it
-    const again = try place(a, .object, &.{ number, named }, "Texture2D", "", 4, true);
-    try std.testing.expectEqual(object.key, again.key);
-    try std.testing.expectEqual(3, again.record.ids.len);
-    try std.testing.expectEqual(0, again.replaced.len);
-}
+        // Listed again without the path, it keeps it
+        const again = try place(a, .object, &.{ number, named }, "Texture2D", "", 4, true);
+        try std.testing.expectEqual(object.key, again.key);
+        try std.testing.expectEqual(3, again.record.ids.len);
+        try std.testing.expectEqual(0, again.replaced.len);
+    }
 
-test "one only used, found listed, is listed" {
-    start(std.testing.allocator);
-    defer stop();
-    var held: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer held.deinit();
-    const a = held.allocator();
-    const used = try place(a, .container, &.{pathIn("AssetBundle", "C:/Example/aa/ui.bundle")}, "AssetBundle", "", null, false);
-    const listed = try place(a, .container, &.{pathIn("Addressables", "aa/ui.bundle")}, "AssetBundle", "", null, true);
-    const both = try place(a, .container, &.{ pathIn("AssetBundle", "c:\\example\\aa\\ui.bundle"), pathIn("Addressables", "aa/ui.bundle") }, "", "", null, false);
-    try std.testing.expectEqual(used.key, both.key);
-    try std.testing.expectEqualSlices(u64, &.{listed.key}, both.replaced);
-    try std.testing.expect(both.lists and both.record.listed);
+    test "one only used, found listed, is listed" {
+        start(std.testing.allocator);
+        defer stop();
+        var held: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer held.deinit();
+        const a = held.allocator();
+        const used = try place(a, .container, &.{pathIn("AssetBundle", "C:/Example/aa/ui.bundle")}, "AssetBundle", "", null, false);
+        const listed = try place(a, .container, &.{pathIn("Addressables", "aa/ui.bundle")}, "AssetBundle", "", null, true);
+        const both = try place(a, .container, &.{ pathIn("AssetBundle", "c:\\example\\aa\\ui.bundle"), pathIn("Addressables", "aa/ui.bundle") }, "", "", null, false);
+        try std.testing.expectEqual(used.key, both.key);
+        try std.testing.expectEqualSlices(u64, &.{listed.key}, both.replaced);
+        try std.testing.expect(both.lists and both.record.listed);
+    }
+};
+
+test {
+    _ = tests;
 }

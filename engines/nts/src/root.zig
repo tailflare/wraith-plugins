@@ -90,13 +90,19 @@ comptime {
     W.entry.give(&plugin);
 }
 
+const tests = struct {
+    test {
+        _ = @import("bones.zig");
+        _ = @import("camera.zig");
+        _ = @import("models.zig");
+        _ = @import("particles.zig");
+        _ = @import("places.zig");
+        _ = @import("time.zig");
+        // Every game's code compiles
+        inline for (N.BandaiNts.here) |tag| _ = Game.of(tag);
+    }
+};
+
 test {
-    _ = @import("bones.zig");
-    _ = @import("camera.zig");
-    _ = @import("models.zig");
-    _ = @import("particles.zig");
-    _ = @import("places.zig");
-    _ = @import("time.zig");
-    // Every game's code compiles
-    inline for (N.BandaiNts.here) |tag| _ = Game.of(tag);
+    _ = tests;
 }

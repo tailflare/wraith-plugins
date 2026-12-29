@@ -1,6 +1,4 @@
 //! Even frames: Wraith's limit in place of the game's, and a main thread that sleeps as it waits.
-
-const std = @import("std");
 const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const B = @import("berseria").Berseria;
@@ -108,8 +106,16 @@ fn end(p: *Pacing) void {
     p.limitTo(0);
 }
 
-test rateOf {
-    try std.testing.expectEqual(60, rateOf(1));
-    try std.testing.expectEqual(30, rateOf(2));
-    try std.testing.expectEqual(0, rateOf(0));
+const tests = struct {
+    const std = @import("std");
+
+    test rateOf {
+        try std.testing.expectEqual(60, rateOf(1));
+        try std.testing.expectEqual(30, rateOf(2));
+        try std.testing.expectEqual(0, rateOf(0));
+    }
+};
+
+test {
+    _ = tests;
 }

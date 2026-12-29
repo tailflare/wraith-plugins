@@ -406,18 +406,21 @@ comptime {
     W.entry.give(&plugin);
 }
 
+const tests = struct {
+    test layerNames {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        for (try layerNames(a, "Albedo_Normal_Physical_3", &.{ .bc7_srgb, .bc5_unorm, .bc7_unorm }), [_][]const u8{ "Albedo", "Normal", "Physical" }) |name, is| try std.testing.expectEqualStrings(is, name.slice());
+        for (try layerNames(a, "3", &.{ .bc7_srgb, .bc5_unorm, .bc7_unorm, .bc7_unorm }), [_][]const u8{ "Colour", "Normals", "Values 1", "Values 2" }) |name, is| try std.testing.expectEqualStrings(is, name.slice());
+    }
+
+    test setName {
+        for ([_][]const u8{ "Example/A_B_3.gts", "Example/A_B_3_0123.gtp" }) |path| try std.testing.expectEqualStrings("Example/A_B_3", setName(path));
+    }
+};
+
 test {
+    _ = tests;
     _ = Set;
-}
-
-test layerNames {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    for (try layerNames(a, "Albedo_Normal_Physical_3", &.{ .bc7_srgb, .bc5_unorm, .bc7_unorm }), [_][]const u8{ "Albedo", "Normal", "Physical" }) |name, is| try std.testing.expectEqualStrings(is, name.slice());
-    for (try layerNames(a, "3", &.{ .bc7_srgb, .bc5_unorm, .bc7_unorm, .bc7_unorm }), [_][]const u8{ "Colour", "Normals", "Values 1", "Values 2" }) |name, is| try std.testing.expectEqualStrings(is, name.slice());
-}
-
-test setName {
-    for ([_][]const u8{ "Example/A_B_3.gts", "Example/A_B_3_0123.gtp" }) |path| try std.testing.expectEqualStrings("Example/A_B_3", setName(path));
 }

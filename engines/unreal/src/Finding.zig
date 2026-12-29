@@ -474,21 +474,11 @@ fn isDoubles(t: []const u8) bool {
     return false;
 }
 
-test isDoubles {
-    try std.testing.expect(isDoubles("Wraith.Math.Vec3d") and isDoubles("UnrealPlugin.Transform"));
-    try std.testing.expect(!isDoubles("Wraith.Math.Vec3f") and !isDoubles("u64"));
-}
-
 /// What `UnrealPlugin.UnrealError!T` holds, or null if it's no such union.
 fn unionPayload(t: []const u8) ?[]const u8 {
     const bang = std.mem.indexOfScalar(u8, t, '!') orelse return null;
     if (!std.mem.eql(u8, t[0..bang], "UnrealPlugin.UnrealError")) return null;
     return t[bang + 1 ..];
-}
-
-test "an UnrealError union's payload" {
-    try std.testing.expectEqualStrings("i64", unionPayload("UnrealPlugin.UnrealError!i64").?);
-    try std.testing.expectEqual(null, unionPayload("i64"));
 }
 
 fn mismatch(decl: []const u8, declared: W.TypeParam, r: *const Result) MakeError {
@@ -602,15 +592,6 @@ fn widen(to: []u8, from: []const u8) void {
     }
 }
 
-test "doubles narrowed for the engine and widened back" {
-    const doubles = [_]f64{ 1.5, -2.25, 100000.125 };
-    var floats: [12]u8 = undefined;
-    narrow(&floats, std.mem.sliceAsBytes(&doubles));
-    var back: [3]f64 = undefined;
-    widen(std.mem.sliceAsBytes(&back), &floats);
-    try std.testing.expectEqual(doubles, back);
-}
-
 /// Gives the error to a union, or else logs it once.
 fn fail(m: *Made, out: [*]u8, err: U.UnrealError.Error) void {
     if (m.result.code_at) |at| {
@@ -620,4 +601,29 @@ fn fail(m: *Made, out: [*]u8, err: U.UnrealError.Error) void {
     if (m.said) return;
     m.said = true;
     sdk.log.write(.err, "{s} wasn't called: {t}", .{ m.decl, err });
+}
+
+const tests = struct {
+    test isDoubles {
+        try std.testing.expect(isDoubles("Wraith.Math.Vec3d") and isDoubles("UnrealPlugin.Transform"));
+        try std.testing.expect(!isDoubles("Wraith.Math.Vec3f") and !isDoubles("u64"));
+    }
+
+    test "an UnrealError union's payload" {
+        try std.testing.expectEqualStrings("i64", unionPayload("UnrealPlugin.UnrealError!i64").?);
+        try std.testing.expectEqual(null, unionPayload("i64"));
+    }
+
+    test "doubles narrowed for the engine and widened back" {
+        const doubles = [_]f64{ 1.5, -2.25, 100000.125 };
+        var floats: [12]u8 = undefined;
+        narrow(&floats, std.mem.sliceAsBytes(&doubles));
+        var back: [3]f64 = undefined;
+        widen(std.mem.sliceAsBytes(&back), &floats);
+        try std.testing.expectEqual(doubles, back);
+    }
+};
+
+test {
+    _ = tests;
 }

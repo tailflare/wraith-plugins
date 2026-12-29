@@ -353,12 +353,18 @@ pub fn relative(file: []const u8) []const u8 {
     return std.fs.path.basename(file);
 }
 
-test "bundles are named from their build folder on" {
-    const t = std.testing;
-    try t.expectEqualStrings("aa/StandaloneWindows64/chars.bundle", relative("C:/Games/Example/Example_Data/StreamingAssets/aa/StandaloneWindows64/chars.bundle"));
-    try t.expectEqualStrings("aa\\StandaloneWindows64\\ui.bundle", relative("D:\\Example_Data\\StreamingAssets\\aa\\StandaloneWindows64\\ui.bundle"));
-    try t.expectEqualStrings("remote/ui.bundle", relative("C:/Example_Data/StreamingAssets/remote/ui.bundle"));
-    try t.expectEqualStrings("ui.bundle", relative("https://example.com/content/ui.bundle"));
-    try t.expect(isBundle("UnityEngine.ResourceManagement.ResourceProviders.AssetBundleProvider"));
-    try t.expect(!isBundle("UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider"));
+const tests = struct {
+    test "bundles are named from their build folder on" {
+        const t = std.testing;
+        try t.expectEqualStrings("aa/StandaloneWindows64/chars.bundle", relative("C:/Games/Example/Example_Data/StreamingAssets/aa/StandaloneWindows64/chars.bundle"));
+        try t.expectEqualStrings("aa\\StandaloneWindows64\\ui.bundle", relative("D:\\Example_Data\\StreamingAssets\\aa\\StandaloneWindows64\\ui.bundle"));
+        try t.expectEqualStrings("remote/ui.bundle", relative("C:/Example_Data/StreamingAssets/remote/ui.bundle"));
+        try t.expectEqualStrings("ui.bundle", relative("https://example.com/content/ui.bundle"));
+        try t.expect(isBundle("UnityEngine.ResourceManagement.ResourceProviders.AssetBundleProvider"));
+        try t.expect(!isBundle("UnityEngine.ResourceManagement.ResourceProviders.BundledAssetProvider"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -76,15 +76,33 @@ fn apply(s: *Speed, entity: W.EntityId, value: ?W.Speed) !void {
     const asked: W.Speed = given orelse .{};
     const to: f32 = if (asked.paused) 0 else @floatCast(@max(asked.simulation, 0));
     if (entity == W.game_entity) return @atomicStore(f32, &s.ours, to, .monotonic);
-    s.tasks.toPhase(W.Update, .before) catch return error.Failed;
-    defer s.tasks.toWorker() catch {};
-    if (s.paces.get(entity)) |x| {
-        x.speed = to;
-        if (given != null) return;
-        putBack(entity, x);
-        s.paces.remove(entity);
-    } else if (given != null) try s.paces.add(entity, .{ .speed = to });
+    var change: Change = .{ .speed = s, .entity = entity, .to = if (given != null) to else null };
+    s.tasks.within(W.Update, .before, .init(&change, Change.run)) catch return error.Failed;
+    return change.result;
 }
+
+/// An actor's new rate, or null for the game's.
+const Change = struct {
+    speed: *Speed,
+    entity: W.EntityId,
+    to: ?f32,
+    result: W.SceneError.Error!void = {},
+
+    fn run(c: *Change) void {
+        c.result = c.put();
+    }
+
+    fn put(c: *Change) W.SceneError.Error!void {
+        const paces = &c.speed.paces;
+        const x = paces.get(c.entity) orelse return if (c.to) |to| paces.add(c.entity, .{ .speed = to }) catch error.Failed;
+        if (c.to) |to| {
+            x.speed = to;
+            return;
+        }
+        putBack(c.entity, x);
+        paces.remove(c.entity);
+    }
+};
 
 fn readRange(_: W.EntityId, into: *W.SpeedRange) bool {
     into.* = .{};

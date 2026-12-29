@@ -408,26 +408,32 @@ fn textOf(t: *const Game.Text) []const u8 {
     return bytes[0..@intCast(t.length)];
 }
 
-test normal {
-    var into: [64]u8 = undefined;
-    const folders = [_][]const u8{ "../Data/", "C:/Example/Data/", "" };
-    for ([_][]const u8{ "../Data/Public/A.lsf", "c:\\example\\data\\Public\\Data\\A.lsf", "C:/Example/Other/A.lsf", "../Data/" }, [_]?[]const u8{ "Public/A.lsf", "Public/Data/A.lsf", null, null }) |text, path| {
-        const is = normal(text, &folders, into[0..text.len]);
-        if (path) |p| try std.testing.expectEqualStrings(p, is.?) else try std.testing.expectEqual(null, is);
+const tests = struct {
+    test normal {
+        var into: [64]u8 = undefined;
+        const folders = [_][]const u8{ "../Data/", "C:/Example/Data/", "" };
+        for ([_][]const u8{ "../Data/Public/A.lsf", "c:\\example\\data\\Public\\Data\\A.lsf", "C:/Example/Other/A.lsf", "../Data/" }, [_]?[]const u8{ "Public/A.lsf", "Public/Data/A.lsf", null, null }) |text, path| {
+            const is = normal(text, &folders, into[0..text.len]);
+            if (path) |p| try std.testing.expectEqualStrings(p, is.?) else try std.testing.expectEqual(null, is);
+        }
     }
-}
 
-test textOf {
-    const long = "longer than fits in it";
-    var t: Game.Text = std.mem.zeroes(Game.Text);
-    t.length = long.len;
-    t.capacity = 31;
-    t.long = @ptrCast(@constCast(long.ptr));
-    try std.testing.expectEqualStrings(long, textOf(&t));
-    t.length = 3;
-    t.capacity = 15;
-    @memcpy(@as([*]u8, @ptrCast(&t))[0..3], "abc");
-    try std.testing.expectEqualStrings("abc", textOf(&t));
-    t.length = 0;
-    try std.testing.expectEqualStrings("", textOf(&t));
+    test textOf {
+        const long = "longer than fits in it";
+        var t: Game.Text = std.mem.zeroes(Game.Text);
+        t.length = long.len;
+        t.capacity = 31;
+        t.long = @ptrCast(@constCast(long.ptr));
+        try std.testing.expectEqualStrings(long, textOf(&t));
+        t.length = 3;
+        t.capacity = 15;
+        @memcpy(@as([*]u8, @ptrCast(&t))[0..3], "abc");
+        try std.testing.expectEqualStrings("abc", textOf(&t));
+        t.length = 0;
+        try std.testing.expectEqualStrings("", textOf(&t));
+    }
+};
+
+test {
+    _ = tests;
 }

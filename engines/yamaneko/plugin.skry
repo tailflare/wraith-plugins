@@ -4,7 +4,7 @@ use Wraith;
 const plugin: Wraith.Plugin = {
     title: "Falcom Yamaneko",
     id: "wraith.yamaneko",
-    version: "0.0.3",
+    version: "0.0.4",
     summary: "Falcom's engine for Ys VIII, Ys IX and The Legend of Nayuta.",
     author: "Wraith",
     native: { x64: "wraith-yamaneko_x64.dll" },

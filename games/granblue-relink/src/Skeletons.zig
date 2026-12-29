@@ -297,18 +297,24 @@ const names = made: {
     break :made all;
 };
 
-test "bones are after those they're on, whichever order the game has them in" {
-    const testing = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var joints: [4]Node = @splat(std.mem.zeroes(Node));
-    for (joints[1..], joints[0..3]) |*joint, *on| joint.parent = on;
-    try testing.expectEqual(0, (try orderOf(arena.allocator(), &joints)).len);
-    joints[0].parent = &joints[3];
-    joints[1].parent = null;
-    try testing.expectEqualSlices(u32, &.{ 1, 2, 3, 0 }, try orderOf(arena.allocator(), &joints));
-    // Each on the other
-    joints[1].parent = &joints[0];
-    try testing.expectEqual(4, (try orderOf(arena.allocator(), &joints)).len);
-    try testing.expectEqualStrings("_a3f", &names[0xa3f]);
+const tests = struct {
+    test "bones are after those they're on, whichever order the game has them in" {
+        const testing = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var joints: [4]Node = @splat(std.mem.zeroes(Node));
+        for (joints[1..], joints[0..3]) |*joint, *on| joint.parent = on;
+        try testing.expectEqual(0, (try orderOf(arena.allocator(), &joints)).len);
+        joints[0].parent = &joints[3];
+        joints[1].parent = null;
+        try testing.expectEqualSlices(u32, &.{ 1, 2, 3, 0 }, try orderOf(arena.allocator(), &joints));
+        // Each on the other
+        joints[1].parent = &joints[0];
+        try testing.expectEqual(4, (try orderOf(arena.allocator(), &joints)).len);
+        try testing.expectEqualStrings("_a3f", &names[0xa3f]);
+    }
+};
+
+test {
+    _ = tests;
 }

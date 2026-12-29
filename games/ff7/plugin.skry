@@ -4,7 +4,7 @@ use Wraith;
 const plugin: Wraith.Plugin = {
     title: "Final Fantasy VII Remake and Rebirth",
     id: "wraith.ff7",
-    version: "0.0.3",
+    version: "0.0.4",
     summary: "Camera settings for Remake Intergrade and Rebirth.",
     author: "Wraith",
     native: { x64: "wraith-ff7_x64.dll" },

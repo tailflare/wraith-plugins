@@ -97,12 +97,18 @@ pub fn ofFName(ue: *const Reflection, a: std.mem.Allocator, at: []const u8) erro
     return a.dupe(u8, ue.fname(@intFromPtr(at.ptr), &buf) orelse "");
 }
 
-test "an FString is its text in UTF-16, ended by a 0" {
-    var units: std.ArrayList(u16) = .empty;
-    defer units.deinit(std.testing.allocator);
-    const s = try fstring(std.testing.allocator, &units, "héllo");
-    try std.testing.expectEqual(6, s.num);
-    const back = try ofFString(std.testing.allocator, std.mem.asBytes(&s));
-    defer std.testing.allocator.free(back);
-    try std.testing.expectEqualStrings("héllo", back);
+const tests = struct {
+    test "an FString is its text in UTF-16, ended by a 0" {
+        var units: std.ArrayList(u16) = .empty;
+        defer units.deinit(std.testing.allocator);
+        const s = try fstring(std.testing.allocator, &units, "héllo");
+        try std.testing.expectEqual(6, s.num);
+        const back = try ofFString(std.testing.allocator, std.mem.asBytes(&s));
+        defer std.testing.allocator.free(back);
+        try std.testing.expectEqualStrings("héllo", back);
+    }
+};
+
+test {
+    _ = tests;
 }

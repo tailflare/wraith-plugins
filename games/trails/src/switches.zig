@@ -43,8 +43,14 @@ pub fn Times(comptime Values: type) type {
     };
 }
 
-test Times {
-    var t: Times(struct { times: u32 }) = .{ .times = 10 };
-    try std.testing.expectEqual(70, t.of(7));
-    try std.testing.expectEqual(std.math.maxInt(i32), t.of(std.math.maxInt(i32)));
+const tests = struct {
+    test Times {
+        var t: Times(struct { times: u32 }) = .{ .times = 10 };
+        try std.testing.expectEqual(70, t.of(7));
+        try std.testing.expectEqual(std.math.maxInt(i32), t.of(std.math.maxInt(i32)));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -196,15 +196,6 @@ fn pathOf(to: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]u8 {
     return path;
 }
 
-test pathOf {
-    const names = [_][]const u8{ "C_PLY000.pkg", "./dlc/asset/D3D11/A.pkg", "dlc\\asset\\D3D11\\A.pkg" };
-    for (names, [_][]const u8{ names[0], names[1][2..], names[1][2..] }) |name, to| {
-        const path = try pathOf(std.testing.allocator, name);
-        defer std.testing.allocator.free(path);
-        try std.testing.expectEqualStrings(to, path);
-    }
-}
-
 /// One `.pka` or `.bra` to list.
 const Packed = struct {
     arena: std.mem.Allocator,
@@ -378,4 +369,19 @@ fn keyOf(path: []const u8) u64 {
     var h: u64 = 14695981039346656037;
     for (path) |c| h = (h ^ std.ascii.toLower(c)) *% 1099511628211;
     return h;
+}
+
+const tests = struct {
+    test pathOf {
+        const names = [_][]const u8{ "C_PLY000.pkg", "./dlc/asset/D3D11/A.pkg", "dlc\\asset\\D3D11\\A.pkg" };
+        for (names, [_][]const u8{ names[0], names[1][2..], names[1][2..] }) |name, to| {
+            const path = try pathOf(std.testing.allocator, name);
+            defer std.testing.allocator.free(path);
+            try std.testing.expectEqualStrings(to, path);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

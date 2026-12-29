@@ -147,16 +147,22 @@ pub fn Battle(comptime tag: tables.Tag) type {
     };
 }
 
-test Rules {
-    const none: Rules = .{};
-    try std.testing.expectEqual(70, none.left(true, 100, 30));
-    try std.testing.expectEqual(130, none.left(true, 100, -30));
-    const all: Rules = .{ .one_hit = true, .no_damage = true, .no_dying = true };
-    try std.testing.expectEqual(100, all.left(true, 100, 30));
-    try std.testing.expectEqual(0, all.left(false, 100, 30));
-    try std.testing.expectEqual(130, all.left(false, 100, -30));
-    const alive: Rules = .{ .no_dying = true };
-    try std.testing.expectEqual(1, alive.left(true, 100, 500));
-    try std.testing.expectEqual(70, alive.left(true, 100, 30));
-    try std.testing.expectEqual(0, alive.left(true, 0, 30));
+const tests = struct {
+    test Rules {
+        const none: Rules = .{};
+        try std.testing.expectEqual(70, none.left(true, 100, 30));
+        try std.testing.expectEqual(130, none.left(true, 100, -30));
+        const all: Rules = .{ .one_hit = true, .no_damage = true, .no_dying = true };
+        try std.testing.expectEqual(100, all.left(true, 100, 30));
+        try std.testing.expectEqual(0, all.left(false, 100, 30));
+        try std.testing.expectEqual(130, all.left(false, 100, -30));
+        const alive: Rules = .{ .no_dying = true };
+        try std.testing.expectEqual(1, alive.left(true, 100, 500));
+        try std.testing.expectEqual(70, alive.left(true, 100, 30));
+        try std.testing.expectEqual(0, alive.left(true, 0, 30));
+    }
+};
+
+test {
+    _ = tests;
 }

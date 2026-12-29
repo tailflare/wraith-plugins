@@ -713,8 +713,14 @@ fn objectOf(value: Value) ?usize {
     };
 }
 
-test "each setting is a field of the component, in every pipeline" {
-    inline for (items) |item| try std.testing.expect(@hasField(U.CameraLook, item.name));
-    try std.testing.expectEqualStrings("shutterAngle", items[10].in(&pipelines[2]).field);
-    try std.testing.expectEqualStrings("FilmGrain", items[8].in(&pipelines[1]).effect);
+const tests = struct {
+    test "each setting is a field of the component, in every pipeline" {
+        inline for (items) |item| try std.testing.expect(@hasField(U.CameraLook, item.name));
+        try std.testing.expectEqualStrings("shutterAngle", items[10].in(&pipelines[2]).field);
+        try std.testing.expectEqualStrings("FilmGrain", items[8].in(&pipelines[1]).effect);
+    }
+};
+
+test {
+    _ = tests;
 }

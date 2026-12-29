@@ -53,8 +53,14 @@ fn isIt(script: []const u8) bool {
     return std.mem.find(u8, std.mem.sliceTo(script, 0), name) != null;
 }
 
-test "only the priest's scene is slow" {
-    try std.testing.expect(isIt("MEP_100_130_010_PF_Script\x00MEP"));
-    try std.testing.expect(!isIt("MEP_100_130_020_PF_Script\x00"));
-    try std.testing.expect(!isIt("MEP_100\x00_130_010 MEP_100_130_010"));
+const tests = struct {
+    test "only the priest's scene is slow" {
+        try std.testing.expect(isIt("MEP_100_130_010_PF_Script\x00MEP"));
+        try std.testing.expect(!isIt("MEP_100_130_020_PF_Script\x00"));
+        try std.testing.expect(!isIt("MEP_100\x00_130_010 MEP_100_130_010"));
+    }
+};
+
+test {
+    _ = tests;
 }

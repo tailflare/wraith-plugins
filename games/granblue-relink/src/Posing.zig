@@ -319,37 +319,43 @@ fn skinned(skin: *Relink.SkinnedModel, frame: u32) callconv(.c) void {
     call(skin, frame);
 }
 
-test follow {
-    const testing = std.testing;
-    const at = struct {
-        fn at(x: f64, y: f64) Mat4d {
-            return .translation(.init(x, y, 0));
+const tests = struct {
+    test follow {
+        const testing = std.testing;
+        const at = struct {
+            fn at(x: f64, y: f64) Mat4d {
+                return .translation(.init(x, y, 0));
+            }
+        }.at;
+        var theirs: [2]Node = @splat(std.mem.zeroes(Node));
+        for (&theirs, [_]i16{ 1, 2 }, [_]Mat4d{ at(0, 0), at(0, 1) }) |*x, number, world| {
+            x.number = number;
+            x.world = world.cast(f32);
         }
-    }.at;
-    var theirs: [2]Node = @splat(std.mem.zeroes(Node));
-    for (&theirs, [_]i16{ 1, 2 }, [_]Mat4d{ at(0, 0), at(0, 1) }) |*x, number, world| {
-        x.number = number;
-        x.world = world.cast(f32);
+        // The second's moved by 5
+        const posed = [_]Mat4d{ at(0, 0), at(5, 1) };
+        var joints: [4]Node = @splat(std.mem.zeroes(Node));
+        // Copies of both, one attached to the second, and one with only the first's number
+        for (&joints, [_]i16{ 2, 1, 9, 1 }, [_]Mat4d{ at(0, 1), at(0, 0), at(0, 3), at(7, 7) }) |*x, number, world| {
+            x.number = number;
+            x.world = world.cast(f32);
+        }
+        joints[2].parent = &joints[0];
+        var worlds: [4]Mat4d = undefined;
+        var numbered: [0x1000]u16 = undefined;
+        for (&worlds, &joints) |*world, *x| world.* = x.world.cast(f64);
+        follow(&worlds, &joints, null, &theirs, &posed, &numbered);
+        for (worlds, [_]Mat4d{ at(5, 1), at(0, 0), at(5, 3), at(7, 7) }) |got, want| try testing.expect(got.approxEql(want, 1e-5));
+        // Everything attached to the second, whatever its joints are
+        for (&worlds, &joints) |*world, *x| {
+            x.number = 50;
+            world.* = x.world.cast(f64);
+        }
+        follow(&worlds, &joints, at(0, 1), &theirs, &posed, &numbered);
+        for (worlds, [_]Mat4d{ at(5, 1), at(5, 0), at(5, 3), at(12, 7) }) |got, want| try testing.expect(got.approxEql(want, 1e-5));
     }
-    // The second's moved by 5
-    const posed = [_]Mat4d{ at(0, 0), at(5, 1) };
-    var joints: [4]Node = @splat(std.mem.zeroes(Node));
-    // Copies of both, one attached to the second, and one with only the first's number
-    for (&joints, [_]i16{ 2, 1, 9, 1 }, [_]Mat4d{ at(0, 1), at(0, 0), at(0, 3), at(7, 7) }) |*x, number, world| {
-        x.number = number;
-        x.world = world.cast(f32);
-    }
-    joints[2].parent = &joints[0];
-    var worlds: [4]Mat4d = undefined;
-    var numbered: [0x1000]u16 = undefined;
-    for (&worlds, &joints) |*world, *x| world.* = x.world.cast(f64);
-    follow(&worlds, &joints, null, &theirs, &posed, &numbered);
-    for (worlds, [_]Mat4d{ at(5, 1), at(0, 0), at(5, 3), at(7, 7) }) |got, want| try testing.expect(got.approxEql(want, 1e-5));
-    // Everything attached to the second, whatever its joints are
-    for (&worlds, &joints) |*world, *x| {
-        x.number = 50;
-        world.* = x.world.cast(f64);
-    }
-    follow(&worlds, &joints, at(0, 1), &theirs, &posed, &numbered);
-    for (worlds, [_]Mat4d{ at(5, 1), at(5, 0), at(5, 3), at(12, 7) }) |got, want| try testing.expect(got.approxEql(want, 1e-5));
+};
+
+test {
+    _ = tests;
 }

@@ -76,18 +76,24 @@ comptime {
     W.entry.give(&plugin);
 }
 
+const tests = struct {
+    test {
+        _ = assets;
+        _ = @import("Bra.zig");
+        _ = @import("Package.zig");
+        _ = @import("Packages.zig");
+        _ = @import("Phyre.zig");
+        _ = @import("clips.zig");
+        _ = @import("fade.zig");
+        _ = @import("names.zig");
+        _ = @import("outfits.zig");
+        _ = @import("places.zig");
+        _ = @import("shape.zig");
+        // Every game's code compiles
+        inline for (F.FalcomEd8.here) |tag| _ = Game.of(tag);
+    }
+};
+
 test {
-    _ = assets;
-    _ = @import("Bra.zig");
-    _ = @import("Package.zig");
-    _ = @import("Packages.zig");
-    _ = @import("Phyre.zig");
-    _ = @import("clips.zig");
-    _ = @import("fade.zig");
-    _ = @import("names.zig");
-    _ = @import("outfits.zig");
-    _ = @import("places.zig");
-    _ = @import("shape.zig");
-    // Every game's code compiles
-    inline for (F.FalcomEd8.here) |tag| _ = Game.of(tag);
+    _ = tests;
 }

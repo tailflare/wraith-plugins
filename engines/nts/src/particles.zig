@@ -1,6 +1,4 @@
 //! Keeps the game's particles to what it can draw, as the world's slowed or stopped.
-
-const std = @import("std");
 const sdk = @import("wraith_sdk");
 const wraith = @import("wraith");
 const Time = @import("time.zig").Time;
@@ -52,22 +50,30 @@ fn waitOf(wait: f32, steps: f32, whole: f32) f32 {
     return @max(wait, whole - steps);
 }
 
-test waitOf {
-    // At full speed the game's own stays
-    try std.testing.expectEqual(0, waitOf(0, 2, 2));
-    try std.testing.expectEqual(5, waitOf(5, 2, 2));
-    // Slowed ten times, one frame in ten makes some
-    var wait: f32 = 0;
-    var made: u32 = 0;
-    for (0..100) |_| {
-        if (wait == 0) {
-            made += 1;
-            wait = waitOf(0, 0.25, 2.5);
-        } else wait = @max(wait - 0.25, 0);
+const tests = struct {
+    const std = @import("std");
+
+    test waitOf {
+        // At full speed the game's own stays
+        try std.testing.expectEqual(0, waitOf(0, 2, 2));
+        try std.testing.expectEqual(5, waitOf(5, 2, 2));
+        // Slowed ten times, one frame in ten makes some
+        var wait: f32 = 0;
+        var made: u32 = 0;
+        for (0..100) |_| {
+            if (wait == 0) {
+                made += 1;
+                wait = waitOf(0, 0.25, 2.5);
+            } else wait = @max(wait - 0.25, 0);
+        }
+        try std.testing.expectEqual(10, made);
+        // Stopped, never again
+        wait = waitOf(0, 2e-9, 2);
+        for (0..1000) |_| wait = @max(wait - 2e-9, 0);
+        try std.testing.expectEqual(2, wait);
     }
-    try std.testing.expectEqual(10, made);
-    // Stopped, never again
-    wait = waitOf(0, 2e-9, 2);
-    for (0..1000) |_| wait = @max(wait - 2e-9, 0);
-    try std.testing.expectEqual(2, wait);
+};
+
+test {
+    _ = tests;
 }

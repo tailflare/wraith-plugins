@@ -464,80 +464,86 @@ pub fn Clips(comptime tag: F.FalcomFdk) type {
     };
 }
 
-test "all of a character's animations are listed" {
-    const testing = std.testing;
-    inline for (F.FalcomFdk.here) |tag| {
-        const X = Clips(tag);
-        var rows: [2]X.Table.Row = @splat(std.mem.zeroes(X.Table.Row));
-        const names = [_][]const u8{ "BTL_WAIT", "BTL_ATTACK_LONG_01" };
-        for (&rows, names) |*row, name| {
+const tests = struct {
+    test "all of a character's animations are listed" {
+        const testing = std.testing;
+        inline for (F.FalcomFdk.here) |tag| {
+            const X = Clips(tag);
+            var rows: [2]X.Table.Row = @splat(std.mem.zeroes(X.Table.Row));
+            const names = [_][]const u8{ "BTL_WAIT", "BTL_ATTACK_LONG_01" };
+            for (&rows, names) |*row, name| {
+                if (tag == .YsX) {
+                    row.nameLength = name.len;
+                    if (name.len < 16) @memcpy(row.name[0..name.len], name) else std.mem.writeInt(usize, row.name[0..8], @intFromPtr(name.ptr), .little);
+                } else @memcpy(row.name[0..name.len], name);
+            }
+            const who = try testing.allocator.create(X.Character);
+            defer testing.allocator.destroy(who);
+            who.* = std.mem.zeroes(X.Character);
+            var end: X.Table.Row = std.mem.zeroes(X.Table.Row);
             if (tag == .YsX) {
-                row.nameLength = name.len;
-                if (name.len < 16) @memcpy(row.name[0..name.len], name) else std.mem.writeInt(usize, row.name[0..8], @intFromPtr(name.ptr), .little);
-            } else @memcpy(row.name[0..name.len], name);
+                end.next = &rows[0];
+                rows[0].next = &rows[1];
+                rows[1].next = &end;
+                who.clipFiles = &end;
+                who.clipFileCount = 2;
+            } else {
+                who.clips = &rows[0];
+                who.clipCount = 2;
+            }
+            var all: X.Table = .of(who);
+            for (names) |name| try testing.expectEqualStrings(name, X.nameOf(all.next().?));
+            try testing.expectEqual(null, all.next());
         }
-        const who = try testing.allocator.create(X.Character);
-        defer testing.allocator.destroy(who);
-        who.* = std.mem.zeroes(X.Character);
-        var end: X.Table.Row = std.mem.zeroes(X.Table.Row);
-        if (tag == .YsX) {
-            end.next = &rows[0];
-            rows[0].next = &rows[1];
-            rows[1].next = &end;
-            who.clipFiles = &end;
-            who.clipFileCount = 2;
-        } else {
-            who.clips = &rows[0];
-            who.clipCount = 2;
-        }
-        var all: X.Table = .of(who);
-        for (names) |name| try testing.expectEqualStrings(name, X.nameOf(all.next().?));
-        try testing.expectEqual(null, all.next());
     }
-}
 
-test "the game's clips are as they were" {
-    const testing = std.testing;
-    const tag = F.FalcomFdk.here[0];
-    const X = Clips(tag);
-    const Seen = struct {
-        var weights: [2]f32 = undefined;
-        var elapsed: f32 = 0;
-        var count: u64 = 0;
+    test "the game's clips are as they were" {
+        const testing = std.testing;
+        const tag = F.FalcomFdk.here[0];
+        const X = Clips(tag);
+        const Seen = struct {
+            var weights: [2]f32 = undefined;
+            var elapsed: f32 = 0;
+            var count: u64 = 0;
 
-        fn advance(player: *X.Player, dt: f32) callconv(.c) void {
-            testing.expectEqual(0, dt) catch unreachable;
-            count = player.playingCount;
-            for (X.playingOf(player), &weights) |x, *to| to.* = x.?.weight;
-            elapsed = X.playingOf(player)[0].?.elapsed;
-            // As the player does with one that's over
-            player.playingCount -= 1;
-            X.playingOf(player)[0].?.isRunning = false;
-        }
-    };
-    var clips = [_]X.Clip{ std.mem.zeroes(X.Clip), std.mem.zeroes(X.Clip) };
-    clips[1].elapsed = 3;
-    clips[1].weight = 1;
-    clips[1].isRunning = true;
-    var playing = [_]?*X.Clip{&clips[1]};
-    var player = std.mem.zeroes(X.Player);
-    player.playing = &playing[0];
-    player.playingCount = 1;
-    const was = clips;
+            fn advance(player: *X.Player, dt: f32) callconv(.c) void {
+                testing.expectEqual(0, dt) catch unreachable;
+                count = player.playingCount;
+                for (X.playingOf(player), &weights) |x, *to| to.* = x.?.weight;
+                elapsed = X.playingOf(player)[0].?.elapsed;
+                // As the player does with one that's over
+                player.playingCount -= 1;
+                X.playingOf(player)[0].?.isRunning = false;
+            }
+        };
+        var clips = [_]X.Clip{ std.mem.zeroes(X.Clip), std.mem.zeroes(X.Clip) };
+        clips[1].elapsed = 3;
+        clips[1].weight = 1;
+        clips[1].isRunning = true;
+        var playing = [_]?*X.Clip{&clips[1]};
+        var player = std.mem.zeroes(X.Player);
+        player.playing = &playing[0];
+        player.playingCount = 1;
+        const was = clips;
 
-    const a = testing.allocator;
-    defer X.parts.clearAndFree(a);
-    defer X.pointers.clearAndFree(a);
-    try X.parts.append(a, .{ .clip = &clips[0], .weight = 0.75, .elapsed = 1.5, .is_ours = true, .was = clips[0] });
-    try X.parts.append(a, .{ .clip = &clips[1], .weight = 0.25, .elapsed = 3, .is_ours = false, .was = clips[1] });
-    try X.pointers.resize(a, 2);
-    X.advance.original = Seen.advance;
-    X.sample(&player);
+        const a = testing.allocator;
+        defer X.parts.clearAndFree(a);
+        defer X.pointers.clearAndFree(a);
+        try X.parts.append(a, .{ .clip = &clips[0], .weight = 0.75, .elapsed = 1.5, .is_ours = true, .was = clips[0] });
+        try X.parts.append(a, .{ .clip = &clips[1], .weight = 0.25, .elapsed = 3, .is_ours = false, .was = clips[1] });
+        try X.pointers.resize(a, 2);
+        X.advance.original = Seen.advance;
+        X.sample(&player);
 
-    try testing.expectEqual(2, Seen.count);
-    try testing.expectEqual([2]f32{ 0.75, 0.25 }, Seen.weights);
-    try testing.expectEqual(1.5, Seen.elapsed);
-    try testing.expectEqual(1, player.playingCount);
-    try testing.expectEqual(&playing[0], player.playing.?);
-    for (&was, &clips) |*x, *y| try testing.expectEqualSlices(u8, std.mem.asBytes(x), std.mem.asBytes(y));
+        try testing.expectEqual(2, Seen.count);
+        try testing.expectEqual([2]f32{ 0.75, 0.25 }, Seen.weights);
+        try testing.expectEqual(1.5, Seen.elapsed);
+        try testing.expectEqual(1, player.playingCount);
+        try testing.expectEqual(&playing[0], player.playing.?);
+        for (&was, &clips) |*x, *y| try testing.expectEqualSlices(u8, std.mem.asBytes(x), std.mem.asBytes(y));
+    }
+};
+
+test {
+    _ = tests;
 }

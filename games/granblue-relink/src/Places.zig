@@ -186,10 +186,16 @@ fn anglesOf(q: Quatd) Vec3d {
     );
 }
 
-test anglesOf {
-    const x: Quatd = .fromAxisAngle(.init(1, 0, 0), 0.4);
-    const y: Quatd = .fromAxisAngle(.init(0, 1, 0), -1.1);
-    const z: Quatd = .fromAxisAngle(.init(0, 0, 1), 2.3);
-    const turn = x.toMat4().mul(y.toMat4()).mul(z.toMat4()).rotation();
-    try std.testing.expect(anglesOf(turn).approxEql(.init(0.4, -1.1, 2.3), 1e-4));
+const tests = struct {
+    test anglesOf {
+        const x: Quatd = .fromAxisAngle(.init(1, 0, 0), 0.4);
+        const y: Quatd = .fromAxisAngle(.init(0, 1, 0), -1.1);
+        const z: Quatd = .fromAxisAngle(.init(0, 0, 1), 2.3);
+        const turn = x.toMat4().mul(y.toMat4()).mul(z.toMat4()).rotation();
+        try std.testing.expect(anglesOf(turn).approxEql(.init(0.4, -1.1, 2.3), 1e-4));
+    }
+};
+
+test {
+    _ = tests;
 }

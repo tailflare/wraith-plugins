@@ -9,7 +9,6 @@ const TArray = Reflection.TArray;
 const gpa = sdk.allocator;
 const Mat4d = math.Mat4d;
 const Vec3d = math.Vec3d;
-const Quatd = math.Quatd;
 
 /// More than this isn't a skeleton.
 pub const most_bones = 1 << 16;
@@ -270,13 +269,6 @@ fn isRequiredList(list: []const u16, count: u32) bool {
     return list[list.len - 1] < count;
 }
 
-test "a required list is sorted from 0 and under the count" {
-    try std.testing.expect(isRequiredList(&.{ 0, 1, 2, 7 }, 8));
-    try std.testing.expect(!isRequiredList(&.{ 1, 2 }, 8));
-    try std.testing.expect(!isRequiredList(&.{ 0, 2, 2 }, 8));
-    try std.testing.expect(!isRequiredList(&.{ 0, 9 }, 8));
-}
-
 /// What the game just animated into, drawn once flipped. Game thread, mesh live.
 pub fn justAnimated(b: *const Bones, component: usize) ?Array {
     return b.array(component, b.flips_after == true);
@@ -330,35 +322,50 @@ fn countIs(a: TArray, n: u32, or_empty: bool) bool {
     return a.num == @as(i32, @intCast(n)) and a.max >= a.num;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const Quatd = math.Quatd;
 
-test "transforms both ways, as floats and doubles" {
-    const m: Mat4d = .transform(.{ .x = 1, .y = 2, .z = 3 }, Quatd.fromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, 0.5), .{ .x = 1, .y = 1, .z = 2 });
-    inline for (.{ false, true }) |doubles| {
-        const layout: Layout = .{ .doubles = doubles };
-        var buf: [0x60]u8 align(16) = @splat(0);
-        layout.write(@intFromPtr(&buf), m);
-        try testing.expect(layout.read(@intFromPtr(&buf)).approxEql(m, 1e-5));
+    test "a required list is sorted from 0 and under the count" {
+        try std.testing.expect(isRequiredList(&.{ 0, 1, 2, 7 }, 8));
+        try std.testing.expect(!isRequiredList(&.{ 1, 2 }, 8));
+        try std.testing.expect(!isRequiredList(&.{ 0, 2, 2 }, 8));
+        try std.testing.expect(!isRequiredList(&.{ 0, 9 }, 8));
     }
-}
 
-test "the buffer indexes are the pair that swaps" {
-    var p: Probe = .{};
-    for (0..Probe.enough) |f| {
-        var v: [Probe.slots]i32 = @splat(0);
-        // A pair that never swaps, the real one, then a non-flag
-        v[2] = 1;
-        v[10] = @intCast(f % 2);
-        v[11] = @intCast(1 - f % 2);
-        v[12] = 248;
-        p.add(v);
+    const testing = std.testing;
+
+    test "transforms both ways, as floats and doubles" {
+        const m: Mat4d = .transform(.{ .x = 1, .y = 2, .z = 3 }, Quatd.fromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, 0.5), .{ .x = 1, .y = 1, .z = 2 });
+        inline for (.{ false, true }) |doubles| {
+            const layout: Layout = .{ .doubles = doubles };
+            var buf: [0x60]u8 align(16) = @splat(0);
+            layout.write(@intFromPtr(&buf), m);
+            try testing.expect(layout.read(@intFromPtr(&buf)).approxEql(m, 1e-5));
+        }
     }
-    try testing.expectEqual(10, p.pick().?);
-}
 
-test "bone counts in a TArray's header" {
-    try testing.expect(countIs(.{ .data = null, .num = 70, .max = 70 }, 70, false));
-    try testing.expect(!countIs(.{ .data = null, .num = 70, .max = 69 }, 70, false));
-    try testing.expect(countIs(.{ .data = null, .num = 0, .max = 0 }, 70, true));
-    try testing.expect(!countIs(.{ .data = null, .num = 0, .max = 0 }, 70, false));
+    test "the buffer indexes are the pair that swaps" {
+        var p: Probe = .{};
+        for (0..Probe.enough) |f| {
+            var v: [Probe.slots]i32 = @splat(0);
+            // A pair that never swaps, the real one, then a non-flag
+            v[2] = 1;
+            v[10] = @intCast(f % 2);
+            v[11] = @intCast(1 - f % 2);
+            v[12] = 248;
+            p.add(v);
+        }
+        try testing.expectEqual(10, p.pick().?);
+    }
+
+    test "bone counts in a TArray's header" {
+        try testing.expect(countIs(.{ .data = null, .num = 70, .max = 70 }, 70, false));
+        try testing.expect(!countIs(.{ .data = null, .num = 70, .max = 69 }, 70, false));
+        try testing.expect(countIs(.{ .data = null, .num = 0, .max = 0 }, 70, true));
+        try testing.expect(!countIs(.{ .data = null, .num = 0, .max = 0 }, 70, false));
+    }
+};
+
+test {
+    _ = tests;
 }

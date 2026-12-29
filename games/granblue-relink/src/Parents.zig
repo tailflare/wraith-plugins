@@ -254,45 +254,51 @@ fn actorIn(table: *const Relink.ActorTable, handle: *const Relink.ActorHandle) ?
     return if (stamps[i] == handle.stamp and actors[i] == handle.actor) handle.actor else null;
 }
 
-test actorIn {
-    var actor: Actor = undefined;
-    var actors = [_]?*Actor{ null, &actor };
-    var stamps = [_]u64{ 0, 7 };
-    var table: Relink.ActorTable = undefined;
-    table.actors = @ptrCast(&actors);
-    table.stamps = @ptrCast(&stamps);
-    var handle: Relink.ActorHandle = .{ .index = 2, .actor = &actor, .stamp = 7 };
-    try std.testing.expectEqual(&actor, actorIn(&table, &handle).?);
-    handle.stamp = 6;
-    try std.testing.expectEqual(null, actorIn(&table, &handle));
-    handle.index = 0;
-    try std.testing.expectEqual(null, actorIn(&table, &handle));
-}
+const tests = struct {
+    test actorIn {
+        var actor: Actor = undefined;
+        var actors = [_]?*Actor{ null, &actor };
+        var stamps = [_]u64{ 0, 7 };
+        var table: Relink.ActorTable = undefined;
+        table.actors = @ptrCast(&actors);
+        table.stamps = @ptrCast(&stamps);
+        var handle: Relink.ActorHandle = .{ .index = 2, .actor = &actor, .stamp = 7 };
+        try std.testing.expectEqual(&actor, actorIn(&table, &handle).?);
+        handle.stamp = 6;
+        try std.testing.expectEqual(null, actorIn(&table, &handle));
+        handle.index = 0;
+        try std.testing.expectEqual(null, actorIn(&table, &handle));
+    }
 
-test copy {
-    const testing = std.testing;
-    const at = struct {
-        fn at(x: f32) Mat4f {
-            return .translation(.init(x, 0, 0));
+    test copy {
+        const testing = std.testing;
+        const at = struct {
+            fn at(x: f32) Mat4f {
+                return .translation(.init(x, 0, 0));
+            }
+        }.at;
+        // A root, a neck and a head
+        var theirs: [3]Node = @splat(std.mem.zeroes(Node));
+        for (&theirs, 0..) |*x, i| {
+            x.number = @intCast(i);
+            x.world = at(@floatFromInt(i));
         }
-    }.at;
-    // A root, a neck and a head
-    var theirs: [3]Node = @splat(std.mem.zeroes(Node));
-    for (&theirs, 0..) |*x, i| {
-        x.number = @intCast(i);
-        x.world = at(@floatFromInt(i));
+        // All of them copied, then a jaw and two eyes on the head's, and one that only has the root's number
+        var its: [7]Node = @splat(std.mem.zeroes(Node));
+        for (&its, [_]i16{ 0, 1, 2, 50, 51, 52, 0 }, [_]f32{ 0, 1, 2, 2, 2, 2, 9 }) |*x, number, where| {
+            x.number = number;
+            x.world = at(where);
+        }
+        for ([_]usize{ 3, 4, 5 }) |i| its[i].parent = &its[2];
+        its[6].parent = &its[0];
+        var copies: [7]u32 = undefined;
+        try testing.expectEqual(2, copy(&copies, &its, &theirs));
+        try testing.expectEqualSlices(u32, &.{ 0, 1, 2, none, none, none, none }, &copies);
+        try testing.expectEqual(1, wholeOn(at(1), &theirs));
+        try testing.expectEqual(null, wholeOn(at(1.5), &theirs));
     }
-    // All of them copied, then a jaw and two eyes on the head's, and one that only has the root's number
-    var its: [7]Node = @splat(std.mem.zeroes(Node));
-    for (&its, [_]i16{ 0, 1, 2, 50, 51, 52, 0 }, [_]f32{ 0, 1, 2, 2, 2, 2, 9 }) |*x, number, where| {
-        x.number = number;
-        x.world = at(where);
-    }
-    for ([_]usize{ 3, 4, 5 }) |i| its[i].parent = &its[2];
-    its[6].parent = &its[0];
-    var copies: [7]u32 = undefined;
-    try testing.expectEqual(2, copy(&copies, &its, &theirs));
-    try testing.expectEqualSlices(u32, &.{ 0, 1, 2, none, none, none, none }, &copies);
-    try testing.expectEqual(1, wholeOn(at(1), &theirs));
-    try testing.expectEqual(null, wholeOn(at(1.5), &theirs));
+};
+
+test {
+    _ = tests;
 }

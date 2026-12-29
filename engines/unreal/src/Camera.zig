@@ -379,24 +379,30 @@ fn normalized(angle: f64) f64 {
     return if (a > 180) a - 360 else a;
 }
 
-test "rotators turn as Unreal's do, and back" {
-    // Yaw turns from +x, ahead, toward +y, right, and pitch looks up
-    try std.testing.expect(quatOf(.init(0, 90, 0)).rotate(.init(1, 0, 0)).approxEql(.init(0, 1, 0), 1e-9));
-    try std.testing.expect(quatOf(.init(30, 0, 0)).rotate(.init(1, 0, 0)).approxEql(.init(@cos(std.math.pi / 6.0), 0, 0.5), 1e-9));
-    for ([_]Vec3d{ .init(20, -135, 10), .init(-45, 60, 0), .init(0, 179, -30) }) |r| try std.testing.expect(rotatorOf(quatOf(r)).approxEql(r, 1e-6));
-}
+const tests = struct {
+    test "rotators turn as Unreal's do, and back" {
+        // Yaw turns from +x, ahead, toward +y, right, and pitch looks up
+        try std.testing.expect(quatOf(.init(0, 90, 0)).rotate(.init(1, 0, 0)).approxEql(.init(0, 1, 0), 1e-9));
+        try std.testing.expect(quatOf(.init(30, 0, 0)).rotate(.init(1, 0, 0)).approxEql(.init(@cos(std.math.pi / 6.0), 0, 0.5), 1e-9));
+        for ([_]Vec3d{ .init(20, -135, 10), .init(-45, 60, 0), .init(0, 179, -30) }) |r| try std.testing.expect(rotatorOf(quatOf(r)).approxEql(r, 1e-6));
+    }
 
-test "a field of view goes to vertical and back" {
-    const lens = lensOf(.{ .position = .init(0, 0, 0), .rotation = .identity }, 1.5, .{ .aspect = 16.0 / 9.0 });
-    try std.testing.expectApproxEqAbs(1.5, horizontal(lens.fov, 16.0 / 9.0), 1e-9);
-}
+    test "a field of view goes to vertical and back" {
+        const lens = lensOf(.{ .position = .init(0, 0, 0), .rotation = .identity }, 1.5, .{ .aspect = 16.0 / 9.0 });
+        try std.testing.expectApproxEqAbs(1.5, horizontal(lens.fov, 16.0 / 9.0), 1e-9);
+    }
 
-test "a constrained picture is letterboxed in the viewport" {
-    const wide = shapeIn(21.0 / 9.0, 16.0 / 9.0);
-    try std.testing.expectApproxEqAbs(16.0 / 21.0, wide.screen.transformPoint(.init(1, 1, 0)).x, 1e-9);
-    try std.testing.expectApproxEqAbs(1, wide.screen.transformPoint(.init(1, 1, 0)).y, 1e-9);
-    const tall = shapeIn(4.0 / 3.0, 16.0 / 9.0);
-    try std.testing.expectApproxEqAbs(0.75, tall.screen.transformPoint(.init(1, 1, 0)).y, 1e-9);
-    try std.testing.expectEqual(16.0 / 9.0, tall.aspect);
-    try std.testing.expectEqual(1.5, shapeIn(1.5, null).aspect);
+    test "a constrained picture is letterboxed in the viewport" {
+        const wide = shapeIn(21.0 / 9.0, 16.0 / 9.0);
+        try std.testing.expectApproxEqAbs(16.0 / 21.0, wide.screen.transformPoint(.init(1, 1, 0)).x, 1e-9);
+        try std.testing.expectApproxEqAbs(1, wide.screen.transformPoint(.init(1, 1, 0)).y, 1e-9);
+        const tall = shapeIn(4.0 / 3.0, 16.0 / 9.0);
+        try std.testing.expectApproxEqAbs(0.75, tall.screen.transformPoint(.init(1, 1, 0)).y, 1e-9);
+        try std.testing.expectEqual(16.0 / 9.0, tall.aspect);
+        try std.testing.expectEqual(1.5, shapeIn(1.5, null).aspect);
+    }
+};
+
+test {
+    _ = tests;
 }

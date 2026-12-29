@@ -139,11 +139,17 @@ fn end(p: *Pacing) void {
     p.limitTo(0);
 }
 
-test "the limit's what the step is worth" {
-    const testing = @import("std").testing;
-    try testing.expectEqual(60, rateOf(1));
-    try testing.expectEqual(30, rateOf(2));
-    try testing.expectEqual(20, rateOf(3));
-    // Not set yet, as the game starts
-    try testing.expectEqual(60, rateOf(0));
+const tests = struct {
+    test "the limit's what the step is worth" {
+        const testing = @import("std").testing;
+        try testing.expectEqual(60, rateOf(1));
+        try testing.expectEqual(30, rateOf(2));
+        try testing.expectEqual(20, rateOf(3));
+        // Not set yet, as the game starts
+        try testing.expectEqual(60, rateOf(0));
+    }
+};
+
+test {
+    _ = tests;
 }

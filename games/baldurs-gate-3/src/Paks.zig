@@ -114,35 +114,41 @@ fn keyOf(path: []const u8) u64 {
     return h.final();
 }
 
-test "the one the game looks in first counts, whichever's listed first" {
-    const testing = std.testing;
-    const place = struct {
-        fn place(size: u32) Pak.Place {
-            return .{ .start = 1, .packed_size = size, .size = size, .part = 0, .packing = .none };
-        }
-    }.place;
-    var p: Paks = .{ .allocator = testing.allocator };
-    defer p.deinit();
-    const old, const is_new = try p.add("Example.pak", .pak, 5);
-    try testing.expect(is_new);
-    var is_first: [2]bool = undefined;
-    try p.put(&.{ "Public/a.lsf", "Public/b.lsf" }, &.{ .{ .source = old, .place = place(1) }, .{ .source = old, .place = place(2) } }, &is_first);
-    try testing.expectEqual([2]bool{ true, true }, is_first);
-    const patch, _ = try p.add("Patch.pak", .pak, 4);
-    const last, _ = try p.add("Last.pak", .pak, 6);
-    const loose, _ = try p.add("Data/", .loose, 0);
-    try p.put(&.{"Public/A.lsf"}, &.{.{ .source = patch, .place = place(3) }}, is_first[0..1]);
-    try testing.expect(is_first[0]);
-    try p.put(&.{"Public/a.lsf"}, &.{.{ .source = last, .place = place(4) }}, is_first[0..1]);
-    try testing.expect(!is_first[0]);
-    const found = (try p.find("public/a.lsf")).?;
-    defer found.deinit();
-    try testing.expectEqualStrings("Patch.pak", found.path);
-    try testing.expectEqual(3, found.place.size);
-    try p.put(&.{"Public/b.lsf"}, &.{.{ .source = loose, .place = place(5) }}, is_first[0..1]);
-    const beside = (try p.find("Public/b.lsf")).?;
-    defer beside.deinit();
-    try testing.expectEqualStrings("Data/Public/b.lsf", beside.path);
-    try testing.expectEqual(null, try p.find("Public/c.lsf"));
-    try testing.expectEqual(.{ old, false }, try p.add("Example.pak", .pak, 7));
+const tests = struct {
+    test "the one the game looks in first counts, whichever's listed first" {
+        const testing = std.testing;
+        const place = struct {
+            fn place(size: u32) Pak.Place {
+                return .{ .start = 1, .packed_size = size, .size = size, .part = 0, .packing = .none };
+            }
+        }.place;
+        var p: Paks = .{ .allocator = testing.allocator };
+        defer p.deinit();
+        const old, const is_new = try p.add("Example.pak", .pak, 5);
+        try testing.expect(is_new);
+        var is_first: [2]bool = undefined;
+        try p.put(&.{ "Public/a.lsf", "Public/b.lsf" }, &.{ .{ .source = old, .place = place(1) }, .{ .source = old, .place = place(2) } }, &is_first);
+        try testing.expectEqual([2]bool{ true, true }, is_first);
+        const patch, _ = try p.add("Patch.pak", .pak, 4);
+        const last, _ = try p.add("Last.pak", .pak, 6);
+        const loose, _ = try p.add("Data/", .loose, 0);
+        try p.put(&.{"Public/A.lsf"}, &.{.{ .source = patch, .place = place(3) }}, is_first[0..1]);
+        try testing.expect(is_first[0]);
+        try p.put(&.{"Public/a.lsf"}, &.{.{ .source = last, .place = place(4) }}, is_first[0..1]);
+        try testing.expect(!is_first[0]);
+        const found = (try p.find("public/a.lsf")).?;
+        defer found.deinit();
+        try testing.expectEqualStrings("Patch.pak", found.path);
+        try testing.expectEqual(3, found.place.size);
+        try p.put(&.{"Public/b.lsf"}, &.{.{ .source = loose, .place = place(5) }}, is_first[0..1]);
+        const beside = (try p.find("Public/b.lsf")).?;
+        defer beside.deinit();
+        try testing.expectEqualStrings("Data/Public/b.lsf", beside.path);
+        try testing.expectEqual(null, try p.find("Public/c.lsf"));
+        try testing.expectEqual(.{ old, false }, try p.add("Example.pak", .pak, 7));
+    }
+};
+
+test {
+    _ = tests;
 }

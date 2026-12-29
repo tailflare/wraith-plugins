@@ -176,27 +176,33 @@ pub fn Replaced(comptime tag: F.FalcomFdk) type {
     };
 }
 
-test "one's read in place of the stream's file, which is back once it's closed" {
-    const testing = std.testing;
-    const tag: F.FalcomFdk = .Kai;
-    const R = Replaced(tag);
-    const Impl = F.FdkPlugin.FileStreamImpl(tag);
-    var games: Impl = undefined;
-    var stream: F.FdkPlugin.FileStream(tag) = .{ .file = &games };
-    const text = "abcdefgh";
-    for (0..2) |_| try R.open(testing.allocator, &stream, 0, .{ .bytes = .from(text), .owner = .none });
-    try testing.expectEqual(1, R.all.items.len);
-    try testing.expectEqual(text.len, stream.size);
-    var got: [6]u8 = undefined;
-    try testing.expectEqual(3, stream.file.read(&got[0], 3));
-    try testing.expectEqual(3, stream.file.position());
-    try testing.expect(stream.file.seek(-2, 2));
-    try testing.expectEqual(2, stream.file.read(&got[0], got.len));
-    try testing.expectEqualStrings("gh", got[0..2]);
-    try testing.expectEqual(6, stream.file.readAt(&got[0], got.len, 1));
-    try testing.expectEqualStrings("bcdefg", &got);
-    try testing.expectEqual(0, stream.file.close());
-    try testing.expectEqual(&games, stream.file);
-    try testing.expectEqual(0, stream.size);
-    R.closeAll(testing.allocator);
+const tests = struct {
+    test "one's read in place of the stream's file, which is back once it's closed" {
+        const testing = std.testing;
+        const tag: F.FalcomFdk = .Kai;
+        const R = Replaced(tag);
+        const Impl = F.FdkPlugin.FileStreamImpl(tag);
+        var games: Impl = undefined;
+        var stream: F.FdkPlugin.FileStream(tag) = .{ .file = &games };
+        const text = "abcdefgh";
+        for (0..2) |_| try R.open(testing.allocator, &stream, 0, .{ .bytes = .from(text), .owner = .none });
+        try testing.expectEqual(1, R.all.items.len);
+        try testing.expectEqual(text.len, stream.size);
+        var got: [6]u8 = undefined;
+        try testing.expectEqual(3, stream.file.read(&got[0], 3));
+        try testing.expectEqual(3, stream.file.position());
+        try testing.expect(stream.file.seek(-2, 2));
+        try testing.expectEqual(2, stream.file.read(&got[0], got.len));
+        try testing.expectEqualStrings("gh", got[0..2]);
+        try testing.expectEqual(6, stream.file.readAt(&got[0], got.len, 1));
+        try testing.expectEqualStrings("bcdefg", &got);
+        try testing.expectEqual(0, stream.file.close());
+        try testing.expectEqual(&games, stream.file);
+        try testing.expectEqual(0, stream.size);
+        R.closeAll(testing.allocator);
+    }
+};
+
+test {
+    _ = tests;
 }

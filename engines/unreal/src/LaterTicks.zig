@@ -45,24 +45,30 @@ fn startOf(mem: *const Mem, component: usize, o: usize, vtables: Mem.Range) ?usi
     return null;
 }
 
-test "finds the tick that waits for the main one" {
-    const a = std.testing.allocator;
-    var mem = try Mem.init(a, Mem.local);
-    defer mem.deinit();
-    const words = 64;
-    var component: [words]usize = @splat(0);
-    const at = @intFromPtr(&component);
-    const main = 4;
-    const later = 20;
-    const other = 40;
-    const list_at = 2;
-    var waits: [2]Prerequisite = .{ .{ .object = .{ 1, 1 }, .tick = 0x1234 }, .{ .object = .{ 1, 1 }, .tick = at + main * @sizeOf(usize) } };
-    var others: [1]Prerequisite = .{.{ .object = .{ 1, 1 }, .tick = 0x1234 }};
-    for ([_]usize{ main, later, other }) |i| component[i] = 0x5000;
-    std.mem.bytesAsValue(TArray, std.mem.sliceAsBytes(component[later + list_at ..])).* = .{ .data = @ptrCast(&waits), .num = 2, .max = 2 };
-    std.mem.bytesAsValue(TArray, std.mem.sliceAsBytes(component[other + list_at ..])).* = .{ .data = @ptrCast(&others), .num = 1, .max = 1 };
-    var out: std.ArrayList(u32) = .empty;
-    defer out.deinit(a);
-    try find(a, &mem, at, @sizeOf(@TypeOf(component)), main * @sizeOf(usize), .{ .start = 0x5000, .end = 0x6000 }, &out);
-    try std.testing.expectEqualSlices(u32, &.{later * @sizeOf(usize)}, out.items);
+const tests = struct {
+    test "finds the tick that waits for the main one" {
+        const a = std.testing.allocator;
+        var mem = try Mem.init(a, Mem.local);
+        defer mem.deinit();
+        const words = 64;
+        var component: [words]usize = @splat(0);
+        const at = @intFromPtr(&component);
+        const main = 4;
+        const later = 20;
+        const other = 40;
+        const list_at = 2;
+        var waits: [2]Prerequisite = .{ .{ .object = .{ 1, 1 }, .tick = 0x1234 }, .{ .object = .{ 1, 1 }, .tick = at + main * @sizeOf(usize) } };
+        var others: [1]Prerequisite = .{.{ .object = .{ 1, 1 }, .tick = 0x1234 }};
+        for ([_]usize{ main, later, other }) |i| component[i] = 0x5000;
+        std.mem.bytesAsValue(TArray, std.mem.sliceAsBytes(component[later + list_at ..])).* = .{ .data = @ptrCast(&waits), .num = 2, .max = 2 };
+        std.mem.bytesAsValue(TArray, std.mem.sliceAsBytes(component[other + list_at ..])).* = .{ .data = @ptrCast(&others), .num = 1, .max = 1 };
+        var out: std.ArrayList(u32) = .empty;
+        defer out.deinit(a);
+        try find(a, &mem, at, @sizeOf(@TypeOf(component)), main * @sizeOf(usize), .{ .start = 0x5000, .end = 0x6000 }, &out);
+        try std.testing.expectEqualSlices(u32, &.{later * @sizeOf(usize)}, out.items);
+    }
+};
+
+test {
+    _ = tests;
 }
